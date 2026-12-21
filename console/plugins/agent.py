@@ -63,7 +63,7 @@ def apply(ctx, config):
         payload = {
             "schema": SCHEMA,
             "name": "Relay",
-            "version": "3.0",
+            "version": VERSION,
             "publisher": my["name"],
             "fingerprint": ident.fingerprint(pub),
             "gateway": (f"{getattr(srv, 'host', '127.0.0.1')}:{getattr(srv, 'port', 8888)}"

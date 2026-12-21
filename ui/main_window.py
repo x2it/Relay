@@ -400,8 +400,7 @@ class MainWindow:
         over.pack(fill="both", expand=True, pady=(10, 0))
         oi = tk.Frame(over, bg=theme.COLOR_CARD, padx=18, pady=16)
         oi.pack(fill="both", expand=True)
-        tk.Label(oi, text="运行状态", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
-                 font=(FONT_FAMILY, 11, "bold")).pack(anchor="w", pady=(0, 10))
+        SectionTitle(oi, "运行状态", "出口与引擎").pack(anchor="w", pady=(0, 10))
 
         self.home_local_lbl = tk.Label(oi, text="", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
                                        font=(FONT_FAMILY, FONT_SIZE + 1))
@@ -547,8 +546,7 @@ class MainWindow:
         ci = tk.Frame(card, bg=theme.COLOR_CARD, padx=18, pady=16)
         ci.pack(fill="both", expand=True)
 
-        tk.Label(ci, text="配置", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
-                 font=(FONT_FAMILY, 11, "bold")).pack(anchor="w", pady=(0, 14))
+        SectionTitle(ci, "配置", "订阅、分流与监听").pack(anchor="w", pady=(0, 14))
 
         def conf_row(label, btn):
             r = tk.Frame(ci, bg=theme.COLOR_CARD)
@@ -562,12 +560,11 @@ class MainWindow:
         conf_row("智能分流规则（直连 / 代理清单）", RoundedButton(ci, "[ed] 规则", command=self._open_rules, kind="soft"))
 
         tk.Label(ci, text="", bg=theme.COLOR_CARD).pack(anchor="w", pady=2)
-        tk.Label(ci, text="关于", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
-                 font=(FONT_FAMILY, 11, "bold")).pack(anchor="w", pady=(14, 8))
-        tk.Label(ci, text="终端风格代理工具 · 对齐 Android 版",
+        SectionTitle(ci, "关于").pack(anchor="w", pady=(14, 8))
+        tk.Label(ci, text=f"版本 {APP_VERSION} · 版本元信息不进主视觉",
                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(anchor="w")
-        tk.Label(ci, text="支持 HTTP/HTTPS/SOCKS4/SOCKS5 与 SS/VMess/VLess/Trojan 加密节点订阅",
+        tk.Label(ci, text="HTTP/HTTPS/SOCKS4/SOCKS5 与 SS/VMess/VLess/Trojan 订阅节点统一调度",
                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(anchor="w", pady=(4, 0))
         tk.Label(ci, text="© 2026 知行工作室", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,

@@ -5,7 +5,7 @@
     <string name="connecting">连接中…</string>
     <string name="disconnecting">断开中…</string>
     <string name="tab_home">首页</string>
-    <string name="tab_proxies">代理</string>
+    <string name="tab_proxies">节点</string>
     <string name="tab_settings">设置</string>
     <string name="btn_discover">发现代理</string>
     <string name="btn_connect">连接</string>
@@ -27,7 +27,7 @@
     <string name="msg_no_vpn_prepare">需要系统VPN授权</string>
     <string name="msg_invalid_proxy">请先在「代理」页选一个节点，再点连接</string>
     <string name="vpn_notification_channel">VPN 连接状态</string>
-    <string name="vpn_notification_title">Relay VPN</string>
+    <string name="vpn_notification_title">relay · 代理隧道</string>
     <string name="vpn_notification_connected">代理隧道已建立</string>
     <string name="vpn_notification_connecting">正在建立隧道…</string>
     <string name="default_test_url">https://www.google.com</string>

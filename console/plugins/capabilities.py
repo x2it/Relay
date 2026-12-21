@@ -330,7 +330,11 @@ def apply(ctx, config):
         return json_res({"ok": True, "capability": cap_id, "data": data})
 
     def ui_manifest(c):
-        return json_res(REGISTRY.manifest("ui"))
+        body = REGISTRY.manifest("ui")
+        if isinstance(body, dict):
+            from config import APP_VERSION
+            body.setdefault("version", APP_VERSION)
+        return json_res(body)
 
     def events(c):
         """SSE：先给一帧现状，再按 interval 推心跳；n 控制帧数便于测试。
