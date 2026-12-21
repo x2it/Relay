@@ -182,8 +182,21 @@ def fetch_all(sources: List[Dict],
     total = len(active)
     done = 0
 
-    with ThreadPoolExecutor(max_workers=min(FETCH_WORKERS, total or 1)) as ex:
-        future_map = {ex.submit(fetch_source, src): src for src in active}
+    from core.concurrency import BUDGETS, bounded_workers, isolated
+    workers = bounded_workers(min(FETCH_WORKERS, total or 1), FETCH_WORKERS, 1, 32)
+    fetch_budget = BUDGETS("fetch")
+
+    def _fetch(src):
+        slot = fetch_budget.try_slot(1.0)
+        if slot is None:
+            raise RuntimeError("抓取配额已满，稍后重试")
+        try:
+            return fetch_source(src)
+        finally:
+            slot.release()
+
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        future_map = {ex.submit(_fetch, src): src for src in active}
         for fut in as_completed(future_map):
             src = future_map[fut]
             name = src.get("name", "")
@@ -199,5 +212,5 @@ def fetch_all(sources: List[Dict],
                 print(f"[fetcher] {name} 抓取失败: {e}")
             done += 1
             if on_progress:
-                on_progress(done, total, name, count, ok)
+                isolated(on_progress, done, total, name, count, ok)
     return all_items

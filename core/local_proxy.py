@@ -21,7 +21,7 @@ import secrets
 import atexit
 import ipaddress
 from collections import deque
-from typing import List, Dict, Optional, Callable
+from typing import List, Dict, Optional, Callable, Tuple
 
 from config import (DEFAULT_LOCAL_HOST, DEFAULT_LOCAL_PORT,
                     PROXY_MODE_GLOBAL, PROXY_MODE_SMART, PROXY_MODE_DIRECT,
@@ -347,6 +347,12 @@ def build_http_connect_request(host: str, port: int) -> bytes:
 
 # ---------- 上游代理选择 ----------
 
+def _tier_rank(proxy: Dict) -> int:
+    """选路优先级：0 = 自备订阅，1 = 公开源。旧数据里的 "paid" 等同自备。"""
+    from core.feeds import normalize_tier, TIER_OWN
+    return 0 if normalize_tier(proxy.get("tier")) == TIER_OWN else 1
+
+
 class ProxyRotator:
     """从存活代理列表中挑选并轮换上游代理。"""
 
@@ -390,8 +396,9 @@ class ProxyRotator:
 
     def _candidates(self) -> List[Dict]:
         alive = [p for p in self._get() if self._meets_gate(p)]
-        # HTTPS-capable 优先，然后按低延迟
-        alive.sort(key=lambda p: (not p.get("https_ok", False),
+        # 优先级：自备订阅（tier=own）> 公开源；再按 HTTPS 可用、延迟
+        alive.sort(key=lambda p: (0 if _tier_rank(p) == 0 else 1,
+                                  not p.get("https_ok", False),
                                   p.get("latency_ms", 99999)))
         return alive
 
@@ -567,12 +574,17 @@ class LocalProxyServer:
                  host: str = DEFAULT_LOCAL_HOST,
                  port: int = DEFAULT_LOCAL_PORT,
                  auth_token: str = "",
-                 rule_engine: Optional[RuleEngine] = None):
+                 rule_engine: Optional[RuleEngine] = None,
+                 privacy_mode: str = "encrypt-all"):
         self.rotator = rotator
         self.host = host
         self.port = port
         self.auth_token = auth_token
+        from core import privacy as _privacy
         self.rule_engine = rule_engine or RuleEngine(mode=PROXY_MODE_SMART)
+        # 隐私模式：默认全部走加密节点（域名/路径不出本机）；可切 smart / direct
+        self.privacy_mode = _privacy.normalize(privacy_mode)
+        self.rule_engine.update(mode=_privacy.rule_mode(self.privacy_mode))
         self._sock: Optional[socket.socket] = None
         self._thread: Optional[threading.Thread] = None
         self._running = False
@@ -583,6 +595,97 @@ class LocalProxyServer:
         self._recent_lock = threading.Lock()
         # 状态看板挂载路径
         self._status_paths = {"/", "/index.html", "/status", "/status.html"}
+        # 控制台（console.ConsoleApp）：挂到 /ui 与 /api/*，未挂载时行为与之前完全一致
+        self.console = None
+        # 订阅导出：最近一次生成的统计（看板展示 + 排查用）
+        self.last_sub_export: Optional[Dict] = None
+        # 并发票据：同时处理的客户端连接数有上限，满了快速拒绝而不是把线程堆爆
+        from core.concurrency import budget as _budget
+        self._conn_budget = _budget("proxy")
+        self.refused_conns = 0
+        self.peak_conns = 0
+        # 外接内核（sing-box）：设了它，所有出站走内核 socks 口，协议覆盖交给内核
+        self.engine_addr: Optional[Tuple[str, int]] = None
+
+    # ----- 订阅导出（GET /sub?target=clash&token=...） -----
+    def _handle_subscription(self, client: socket.socket, path: str,
+                             query: str) -> bool:
+        """把当前代理池导出为第三方客户端订阅。命中 /sub 返回 True。
+
+        token 校验：若设置了 auth_token，必须带 ?token=<值> 或 X-Relay-Token 头。
+        """
+        from urllib.parse import parse_qs, quote
+        from core import subscription as subs
+
+        q = parse_qs(query or "", keep_blank_values=False)
+
+        def _one(key, default=None):
+            v = q.get(key)
+            return v[0] if v else default
+
+        target = (_one("target") or "clash").lower()
+
+        def _int(key, default=0):
+            try:
+                return int(_one(key, default) or default)
+            except (TypeError, ValueError):
+                return default
+
+        def _float(key, default=0.0):
+            try:
+                return float(_one(key, default) or default)
+            except (TypeError, ValueError):
+                return default
+
+        if target not in subs.TARGETS:
+            body = ("# 未知的订阅格式\n# 可选：" +
+                    "、".join(f"{k}({v[0]})" for k, v in subs.TARGETS.items()) + "\n")
+            self._send_bytes(client, body.encode("utf-8"), "text/plain; charset=utf-8")
+            return True
+
+        proxies = []
+        if self.rotator:
+            try:
+                proxies = list(self.rotator._get())  # noqa: SLF001 - 只读取池子
+            except Exception:
+                proxies = []
+
+        try:
+            body, ctype, notes = subs.build(
+                target, proxies,
+                only_alive=_one("only_alive", "1") not in ("0", "false", "no"),
+                require_https=_one("https") in ("1", "true", "yes"),
+                max_latency_ms=_int("max_latency"),
+                min_speed_kbps=_float("min_speed"),
+                top=_int("top"),
+                smart=_one("smart", "1") not in ("0", "false", "no"),
+                mixed_port=_int("port", 7890),
+            )
+        except Exception as e:  # 生成失败也要给出可读原因，不能让客户端拿到空响应
+            body = f"# 订阅生成失败：{e}\n"
+            ctype = "text/plain; charset=utf-8"
+            notes = [str(e)]
+
+        self.last_sub_export = {
+            "target": target, "nodes": len([1 for p in proxies]),
+            "at": time.strftime("%H:%M:%S"), "notes": notes,
+        }
+        head_extra = "".join(
+            f"X-Relay-Note: {quote(n, safe='')}\r\n" for n in notes[:4])
+        self._send_bytes(client, body.encode("utf-8"), ctype,
+                         extra_headers=head_extra)
+        return True
+
+    def _send_bytes(self, client: socket.socket, body: bytes, ctype: str,
+                    extra_headers: str = ""):
+        head = (f"HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\n"
+                f"Content-Length: {len(body)}\r\n"
+                "Cache-Control: no-store\r\n"
+                f"X-Relay-Sub: 1\r\n{extra_headers}\r\n").encode("latin-1", "ignore")
+        try:
+            client.sendall(head + body)
+        except Exception:
+            pass
 
     # ----- 状态看板（GET / 或 /status 直接返回 HTML） -----
     def _build_status_page(self) -> bytes:
@@ -728,6 +831,26 @@ class LocalProxyServer:
             else:
                 recent_html = "\n".join(recent_rows)
 
+        # ---------- 订阅导出入口：直接把链接摊在看板上，方便复制到第三方客户端 ----------
+        sub_rows_html = ""
+        try:
+            from core import subscription as _subs
+            from urllib.parse import quote as _q
+            tok = f"&token={_q(self.auth_token, safe='')}" if self.auth_token else ""
+            for item in _subs.all_targets():
+                tid, tname = item["id"], item["name"]
+                url = f"http://{self.host}:{self.port}/sub?target={tid}{tok}"
+                if tid in ("clash", "hiddify"):
+                    url += f"&port={7890 if tid == 'clash' else 2080}"
+                sub_rows_html += (
+                    f'<div class="kv"><span class="k">{tname}</span>'
+                    f'<span class="v mono" style="text-align:right;font-size:12px">'
+                    f'<a href="{url}" style="color:var(--pri);text-decoration:none">{url}</a>'
+                    f'</span></div>'
+                )
+        except Exception:
+            sub_rows_html = ('<div style="color:var(--fg-faint)">订阅模块不可用</div>')
+
         s = self.stats
         req_rate = s["success"] / s["requests"] * 100 if s["requests"] else 0.0
         if s["requests"] == 0:
@@ -835,6 +958,19 @@ class LocalProxyServer:
     </div>
   </div>
 
+  <div class="card" style="margin-bottom:18px">
+    <h3>● 订阅导出（复制链接粘到第三方客户端）</h3>
+    {sub_rows_html}
+    <div class="sep"></div>
+    <div style="color:var(--fg-faint);font-size:12px">
+      参数：<code>top=N</code> 只导出评分前 N 个 · <code>max_latency=800</code> 延迟上限 ·
+      <code>min_speed=50</code> 速度下限 · <code>https=1</code> 仅导出能打 HTTPS 的节点 ·
+      <code>smart=0</code> 关闭国内直连规则。<br>
+      第三方客户端会用自己的 url-test 重新测速，<span style="color:var(--warn)">拿不到 Relay 的实时选优</span>；
+      这里通过「只导出已验证节点 + 按 Relay 评分排序」尽量把最优线路固化进订阅。
+    </div>
+  </div>
+
   <div class="note">
     <strong>自检清单（Google/YouTube 访问不了？按顺序查）</strong><br>
     ① <span style="color:var(--warn)">99% 的情况</span>：只点了「抓取代理」没点「验证全部」—— 回到 Relay 应用按 <code>[⚡ 一键流程]</code> 让验证筛出可用节点。<br>
@@ -887,7 +1023,22 @@ class LocalProxyServer:
         return False
 
     # ----- 处理一个客户端连接 -----
-    def _handle(self, client: socket.socket, addr):
+    def _handle(self, client: socket.socket, addr, slot=None):
+        try:
+            self._handle_inner(client, addr)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass          # 客户端半路断开是常态，不该打日志也不该崩
+        except Exception as e:      # 单个连接的任何意外都不能带走服务线程
+            print(f"[proxy] 连接处理异常: {type(e).__name__}: {e}")
+        finally:
+            try:
+                client.close()
+            except Exception:
+                pass
+            if slot is not None:
+                slot.release()
+
+    def _handle_inner(self, client: socket.socket, addr):
         ctx = {"start_ts": time.monotonic(), "host": "-", "via": "-",
                "ok": False, "record": False}
 
@@ -917,8 +1068,13 @@ class LocalProxyServer:
             if not first:
                 return
 
-            # 鉴权
-            if not self._check_auth(first):
+            # 鉴权（/sub 订阅走自己的 token 校验，见下方订阅分支）
+            _req_line = first.split(b"\r\n", 1)[0].decode("latin-1", "ignore").split()
+            _path0 = (_req_line[1].split("://")[-1].split("?")[0]) if len(_req_line) >= 2 else ""
+            _is_sub_req = _path0.rstrip("/").endswith("/sub")
+            _is_console = (_path0.startswith(("/api/", "/ui", "/go", "/pac"))
+                           or _path0 in ("/console", "/pac"))
+            if not (_is_sub_req or _is_console) and not self._check_auth(first):
                 try:
                     client.sendall(b"HTTP/1.1 407 Proxy Authentication Required\r\n"
                                    b"Proxy-Authenticate: Bearer\r\n\r\n")
@@ -939,6 +1095,92 @@ class LocalProxyServer:
             self.stats["requests"] += 1
             ctx["host"] = _extract_host_from_target(method_upper, target)
             ctx["record"] = True
+
+            # ----- 控制台：/ui 静态页 + /api/* 接口 -----
+            if self.console is not None:
+                from urllib.parse import urlsplit, parse_qs
+                c_url = urlsplit(target)
+                c_path = c_url.path if "://" in target else target.split("?")[0]
+                _is_console_path = (
+                    c_path.startswith(("/api/", "/go", "/pac"))
+                    or c_path == "/console"
+                    or c_path.rstrip("/") == "/ui" or c_path.startswith("/ui/"))
+                if c_path == "/console" or c_path.rstrip("/") == "/ui":
+                    c_path = "/"
+                elif c_path.startswith("/ui"):
+                    c_path = c_path[3:] or "/"
+                if _is_console_path:
+                    _body = b""
+                    if b"\r\n\r\n" in first:
+                        _body = first.split(b"\r\n\r\n", 1)[1]
+                    try:
+                        _clen = int(dict(
+                            (k.decode("latin-1").lower(), v.decode("latin-1").strip())
+                            for k, v in (ln.split(b":", 1) for ln in first.split(b"\r\n")[1:]
+                                         if b":" in ln)).get("content-length") or 0)
+                    except Exception:
+                        _clen = 0
+                    while len(_body) < _clen:
+                        _chunk = client.recv(min(65536, _clen - len(_body)))
+                        if not _chunk:
+                            break
+                        _body += _chunk
+                    _hdrs = {}
+                    for ln in first.split(b"\r\n")[1:]:
+                        if b":" in ln:
+                            _k, _v = ln.split(b":", 1)
+                            _hdrs[_k.decode("latin-1").lower()] = _v.decode("latin-1").strip()
+                    _resp = self.console.handle(
+                        method_upper, c_path,
+                        parse_qs(c_url.query, keep_blank_values=True), _body, _hdrs)
+                    try:
+                        _resp.send(client)
+                    except Exception:
+                        pass
+                    self.stats["success"] += 1
+                    ctx["via"] = "console"
+                    ctx["ok"] = True
+                    return
+
+            # ----- 订阅导出拦截：GET /sub?target=clash -----
+            if method_upper == "GET":
+                from urllib.parse import urlsplit, parse_qs
+                sub_path, _, sub_query = target.partition("?")
+                local_ok = True
+                if "://" in sub_path:
+                    u = urlsplit(target)
+                    local_ok = (u.netloc or "").lower() in {
+                        f"{self.host}:{self.port}", self.host,
+                        f"localhost:{self.port}", "localhost",
+                        f"127.0.0.1:{self.port}", "127.0.0.1"}
+                    sub_path = u.path or "/"
+                    sub_query = u.query
+                if local_ok and sub_path.rstrip("/") == "/sub":
+                    # Token 校验：与本地代理鉴权共用同一个 token
+                    if self.auth_token:
+                        tok = (parse_qs(sub_query).get("token") or [""])[0]
+                        hdr_ok = any(
+                            ln.lower().startswith(b"x-relay-token:")
+                            and secrets.compare_digest(
+                                ln.split(b":", 1)[1].strip().decode("latin-1", "ignore"),
+                                self.auth_token)
+                            for ln in first.split(b"\r\n"))
+                        if not (tok and secrets.compare_digest(tok, self.auth_token)) and not hdr_ok:
+                            try:
+                                client.sendall(b"HTTP/1.1 403 Forbidden\r\n"
+                                               b"Content-Length: 0\r\n"
+                                               b"X-Relay-Sub: 1\r\n\r\n")
+                            except Exception:
+                                pass
+                            self.stats["fail"] += 1
+                            ctx["via"] = "sub"
+                            ctx["ok"] = False
+                            return
+                    if self._handle_subscription(client, sub_path, sub_query):
+                        self.stats["success"] += 1
+                        ctx["via"] = "sub"
+                        ctx["ok"] = True
+                        return
 
             # ----- 状态看板拦截：GET /status 等直接返回 HTML -----
             panel_served = False
@@ -1011,6 +1253,20 @@ class LocalProxyServer:
                     ctx["ok"] = True
                     _pipe(client, up_sock)
                     return
+                # 有内核时优先走内核（协议覆盖更全：REALITY/Hysteria2/TUIC…）
+                if self.engine_addr:
+                    eng = self._connect_via_engine(host, port)
+                    if eng:
+                        try:
+                            client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                        except Exception:
+                            pass
+                        self.stats["success"] += 1
+                        self.stats["proxy"] += 1
+                        ctx["via"] = "engine"
+                        ctx["ok"] = True
+                        _pipe(client, eng)
+                        return
                 # CONNECT 隧道：优先使用 HTTPS 可用代理
                 upstream = self.rotator.pick_https()
                 if not upstream:
@@ -1039,6 +1295,16 @@ class LocalProxyServer:
                     upstream["https_ok"] = False
                     self.rotator.report_fail(upstream)
                     upstream = self.rotator.rotate_https()
+                if not ok and self.privacy_mode == "encrypt-all":
+                    # 全局加密模式：宁可失败，也不悄悄直连把域名暴露给链路
+                    try:
+                        client.sendall(b"HTTP/1.1 502 No Encrypted Upstream\r\n\r\n")
+                    except Exception:
+                        pass
+                    self.stats["fail"] += 1
+                    ctx["via"] = "proxy"
+                    ctx["ok"] = False
+                    return
                 if not ok:
                     direct_sock = self._connect_direct(host, port)
                     if direct_sock:
@@ -1121,6 +1387,20 @@ class LocalProxyServer:
                 ctx["ok"] = True
                 _pipe(client, up_sock)
                 return
+            if self.engine_addr:
+                eng = self._connect_via_engine(host, port)
+                if eng:
+                    first = self._to_relative_first(first, head_line, target)
+                    try:
+                        eng.sendall(first)
+                    except Exception:
+                        pass
+                    self.stats["success"] += 1
+                    self.stats["proxy"] += 1
+                    ctx["via"] = "engine"
+                    ctx["ok"] = True
+                    _pipe(client, eng)
+                    return
             max_retries = 5
             tried = set()
             upstream = self.rotator.pick()
@@ -1185,6 +1465,49 @@ class LocalProxyServer:
                 pass
 
     # ----- 直连目标服务器 -----
+    def set_privacy_mode(self, mode: str):
+        """切换隐私模式：encrypt-all（默认）/ smart / direct。返回生效后的模式。"""
+        from core import privacy as _privacy
+        self.privacy_mode = _privacy.normalize(mode)
+        self.rule_engine.update(mode=_privacy.rule_mode(self.privacy_mode))
+        return self.privacy_mode
+
+    def is_running(self) -> bool:
+        """服务是否在监听（看门狗/健康检查用，比读 _running 更可靠）。"""
+        if not self._running or self._sock is None:
+            return False
+        try:
+            import socket as _s
+            with _s.create_connection((self.host if self.host != "0.0.0.0" else "127.0.0.1",
+                                       self.port), timeout=0.6):
+                return True
+        except OSError:
+            return False
+
+    def set_engine(self, addr: Optional[Tuple[str, int]]) -> None:
+        """把出站切到外接内核的 socks5 口；传 None 回到内置协议栈。"""
+        self.engine_addr = addr
+
+    def _connect_via_engine(self, host: str, port: int):
+        """经内核 socks5 建立到目标的隧道（内核负责协议/传输/REALITY 等细节）。"""
+        if not self.engine_addr:
+            return None
+        ehost, eport = self.engine_addr
+        s = None
+        try:
+            s = socket.create_connection((ehost, eport), timeout=10)
+            s.settimeout(30)
+            if _socks5_connect(s, host, port):
+                return s
+        except Exception:
+            pass
+        if s is not None:
+            try:
+                s.close()
+            except Exception:
+                pass
+        return None
+
     def _connect_direct(self, host: str, port: int):
         """智能模式下命中直连规则，直接 TCP 连到目标服务器，不走上游代理。"""
         try:
@@ -1342,6 +1665,11 @@ class LocalProxyServer:
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._sock.bind((self.host, self.port))
+        try:
+            # port=0 时由系统分配，回读真实端口，后续日志/看门狗/console 才拿得到
+            self.port = self._sock.getsockname()[1]
+        except OSError:
+            pass
         self._sock.listen(128)
         self._sock.settimeout(1)
         self._running = True
@@ -1354,12 +1682,39 @@ class LocalProxyServer:
                     continue
                 except OSError:
                     break
+                slot = self._conn_budget.try_slot(0.2)
+                if slot is None:
+                    # 并发已到上限：回一个明确原因，然后断开。绝不无限开线程。
+                    self.refused_conns += 1
+                    try:
+                        client.settimeout(2)
+                        client.sendall(b"HTTP/1.1 503 Service Unavailable\r\n"
+                                       b"Content-Length: 0\r\n"
+                                       b"Retry-After: 1\r\n"
+                                       b"Connection: close\r\n\r\n")
+                    except OSError:
+                        pass
+                    try:
+                        client.close()
+                    except OSError:
+                        pass
+                    continue
+                self.peak_conns = max(self.peak_conns, self._conn_budget.inflight)
+                try:
+                    client.settimeout(120)   # 空闲/半死连接最多占 2 分钟
+                except OSError:
+                    pass
                 t = threading.Thread(target=self._handle,
-                                     args=(client, addr), daemon=True)
+                                     args=(client, addr, slot), daemon=True)
                 t.start()
 
         self._thread = threading.Thread(target=_serve, daemon=True)
         self._thread.start()
+
+    def concurrency_stats(self) -> Dict:
+        b = self._conn_budget.stats()
+        return {"inflight": b["inflight"], "limit": b["limit"], "peak": b["peak"],
+                "refused": self.refused_conns, "served": b["served"]}
 
     def stop(self):
         self._running = False

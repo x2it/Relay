@@ -18,6 +18,7 @@ import requests
 
 from config import CHECK_TIMEOUT, CHECK_TEST_URL, CHECK_WORKERS, SPEED_SAMPLE_BYTES
 from core import store
+from core.concurrency import BUDGETS, bounded_workers, isolated
 
 try:
     import urllib3
@@ -360,6 +361,8 @@ def check_batch(proxies: List[Dict],
     - 分块 submit：点取消后还没入池的任务不再提交，响应速度从"几万个任务全跑完"
       缩成"当前 chunk + worker 数"内即退出。
     """
+    workers = bounded_workers(workers, CHECK_WORKERS, 1, 96)
+    probe = BUDGETS("probe")
     targets = []
     for p in proxies:
         if only_unchecked and p.get("last_check"):
@@ -375,6 +378,16 @@ def check_batch(proxies: List[Dict],
     def _is_cancel():
         return cancel_event is not None and cancel_event.is_set()
 
+    def _check(p):
+        slot = probe.try_slot(1.0)
+        if slot is None:            # 探针配额满：跳过而不是排队堆积
+            p["alive"] = False
+            return None
+        try:
+            return check_one(p)
+        finally:
+            slot.release()
+
     with ThreadPoolExecutor(max_workers=workers) as ex:
         # 分块 submit：每块之前检查取消位
         for i in range(0, total, CHUNK):
@@ -382,7 +395,7 @@ def check_batch(proxies: List[Dict],
                 cancelled = True
                 break
             chunk = targets[i:i + CHUNK]
-            future_map = {ex.submit(check_one, p): p for p in chunk}
+            future_map = {ex.submit(_check, p): p for p in chunk}
             for fut in as_completed(future_map):
                 p = future_map[fut]
                 try:
@@ -393,7 +406,7 @@ def check_batch(proxies: List[Dict],
                 with lock:
                     done += 1
                 if on_done:
-                    on_done(p, done, total)
+                    isolated(on_done, p, done, total)   # 回调炸了不影响批处理
     # 取消后剩余 targets 里未处理的也标成未检测（不要留上次的 old alive 误导用户）
     if cancelled and done < total:
         for p in targets[done:]:

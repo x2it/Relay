@@ -1,0 +1,260 @@
+# -*- coding: utf-8 -*-
+"""agent：面向 AI 时代的机器接口。
+
+三件事：
+1. `/api/v1/meta`          —— 能力清单（capabilities），Agent 先探后调
+2. `/api/v1/federation/*`  —— 可验证节点包：本机签发 bundle，也接受别人的 bundle
+3. `/api/mcp/*`            —— 给 MCP 客户端的一键配置（Claude Desktop / Cursor / 任意 Agent）
+
+设计原则：机读优先。所有响应都是稳定字段的 JSON，带 `schema` 版本号，
+不依赖前端状态；人类界面只是这些接口的消费者之一。
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+
+from console.api import VERSION, Response, etag_for, json_res
+from core import identity as ident
+from core import webproxy as core_web
+
+SCHEMA = "relay.api.v1"
+
+
+def _data_dir(app) -> str:
+    from config import DATA_DIR
+    return DATA_DIR
+
+
+def _peer_file(app) -> str:
+    return os.path.join(_data_dir(app), "peers.json")
+
+
+def _load_peers(app) -> list:
+    try:
+        with open(_peer_file(app), "r", encoding="utf-8") as f:
+            return json.load(f).get("items", [])
+    except (OSError, ValueError):
+        return []
+
+
+def _save_peers(app, items: list) -> None:
+    path = _peer_file(app)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"items": items[-100:]}, f, ensure_ascii=False, indent=2)
+
+
+def apply(ctx, config):
+    router = ctx.require("router")
+    pool = ctx.require("pool")
+    app = ctx.require("app")
+
+    def _identity():
+        return ident.ensure_identity(os.path.join(_data_dir(app), ident.DEFAULT_IDENTITY))
+
+    # ---------------- 能力清单 ----------------
+    def meta(c):
+        srv = getattr(app, "proxy_server", None)
+
+        my = _identity()
+        pub = ident.public_key(my["seed"])
+        payload = {
+            "schema": SCHEMA,
+            "name": "Relay",
+            "version": "3.0",
+            "publisher": my["name"],
+            "fingerprint": ident.fingerprint(pub),
+            "gateway": (f"{getattr(srv, 'host', '127.0.0.1')}:{getattr(srv, 'port', 8888)}"
+                        if srv else None),
+            "capabilities": ["nodes", "verify", "subscription", "webproxy",
+                             "import", "federation", "mcp"],
+            "demo": bool(getattr(app, "demo", False)),
+            "engine": (lambda st: st.to_dict() if st is not None else None)(
+                getattr(getattr(app, "engine", None), "status", lambda: None)()),
+            "endpoints": {
+                "state": "/api/state",
+                "nodes": "/api/nodes",
+                "verify": "/api/nodes/check",
+                "subscription": "/sub?target=clash",
+                "web": "/go?url=",
+                "pac": "/pac",
+                "agent_fetch": "/api/agent/fetch?url=",
+                "bundle": "/api/v1/federation/bundle",
+                "exchange": "/api/v1/federation/exchange",
+                "mcp": "/api/mcp/config",
+            },
+            "counts": pool.stats(),
+            "generated_at": int(time.time()),
+        }
+        body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+        tag = etag_for(body)
+        if (c["headers"].get("if-none-match") or "") == tag:
+            return Response(b"", 304, "application/json", [("ETag", tag)])
+        return Response(body, 200, "application/json; charset=utf-8", [("ETag", tag)])
+
+    # ---------------- 可验证节点包 ----------------
+    def bundle_get(c):
+        q = c["query"]
+        limit = int(q.get("limit") or 500)
+        only_alive = str(q.get("alive") or "1") not in ("0", "false", "no")
+        my = _identity()
+        b = ident.build_bundle(pool.all(), my["seed"], name=my["name"],
+                               limit=limit, only_alive=only_alive)
+        return json_res(b)
+
+    def exchange(c):
+        """POST 一个 peer bundle：验签 + 校验哈希 + 合并进本机池。"""
+        raw = c["body"] or b""
+        try:
+            data = json.loads(raw or b"{}")
+            bundle = data.get("bundle") if isinstance(data, dict) and "bundle" in data else data
+        except ValueError:
+            return json_res({"ok": False, "error": "不是合法 JSON"}, 400)
+        ok, reason = ident.verify_bundle(bundle)
+        if not ok:
+            return json_res({"ok": False, "error": reason}, 400)
+        merged, stats = ident.merge_bundle(pool.all(), bundle)
+        pool.replace_all(merged)
+        peers = _load_peers(app)
+        summary = ident.bundle_summary(bundle)
+        summary.update({"seen_at": time.strftime("%Y-%m-%d %H:%M", time.localtime()),
+                        "added": stats["added"], "dup": stats["dup"]})
+        peers.append(summary)
+        _save_peers(app, peers)
+        return json_res({"ok": True, "accepted": True, **stats,
+                         "publisher": summary["publisher"],
+                         "fingerprint": summary["fingerprint"]})
+
+    def peers(c):
+        return json_res({"items": _load_peers(app), "fingerprint":
+                         ident.fingerprint(ident.public_key(_identity()["seed"]))})
+
+    # ---------------- MCP ----------------
+    def mcp_config(c):
+        srv = getattr(app, "proxy_server", None)
+        port = getattr(srv, "port", 8888) if srv else 8888
+        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        cfg = {
+            "mcpServers": {
+                "relay": {
+                    "command": "python",
+                    "args": ["-m", "relayctl", "mcp", "--api",
+                             f"http://127.0.0.1:{port}"],
+                    "cwd": repo,
+                }
+            }
+        }
+        return json_res({"config": cfg, "tools": ["relay_fetch", "relay_nodes",
+                                                  "relay_status", "relay_subscription"],
+                         "note": "把 config 整段贴进 Claude Desktop / Cursor 的 MCP 配置即可"})
+
+    ctx.effect(lambda: router.add("GET", "/api/v1/meta", meta), lambda off: off())
+    ctx.effect(lambda: router.add("GET", "/api/v1/federation/bundle", bundle_get),
+               lambda off: off())
+    ctx.effect(lambda: router.add("POST", "/api/v1/federation/exchange", exchange),
+               lambda off: off())
+    ctx.effect(lambda: router.add("GET", "/api/v1/federation/peers", peers),
+               lambda off: off())
+    # ---------------- 契约层 ----------------
+    def health(c):
+        from core.concurrency import BUDGETS
+        st = pool.stats()
+        healthy = int(st.get("alive") or 0) > 0
+        budgets = BUDGETS.stats()
+        saturated = [b for b, v in budgets.items()
+                     if v["limit"] and v["inflight"] >= v["limit"]]
+        srv = getattr(app, "proxy_server", None)
+        body = {
+            "status": "ok" if healthy and not saturated else (
+                "degraded" if healthy else "no_nodes"),
+            "version": VERSION,
+            "nodes": st.get("total"),
+            "alive": st.get("alive"),
+            "uptime_s": app.uptime(),
+            "saturated": saturated,
+            "budgets": budgets,
+            "tasks": getattr(app, "tasks", None).stats() if getattr(app, "tasks", None) else {},
+            "engine": (lambda s: s.to_dict() if s else None)(
+                getattr(getattr(app, "engine", None), "status", lambda: None)()),
+            "proxy": (srv.concurrency_stats() if hasattr(srv, "concurrency_stats") else None),
+            "demo": bool(getattr(app, "demo", False)),
+        }
+        return json_res(body, 200 if healthy else 503)
+
+    def openapi(c):
+        """自描述：任何 Agent/代码生成器都能从这一个文件推出全部接口。"""
+        spec = {
+            "openapi": "3.0.3",
+            "info": {"title": "Relay API", "version": VERSION,
+                     "description": "代理节点供给端：节点池、验证、订阅、Web 代理、联邦节点包"},
+            "servers": [{"url": "/"}],
+            "paths": {
+                "/api/v1/health": {"get": {"summary": "存活检查",
+                                           "responses": {"200": {"description": "ok"},
+                                                         "503": {"description": "无可用节点"}}}},
+                "/api/v1/meta": {"get": {"summary": "能力清单与身份指纹"}},
+                "/api/state": {"get": {"summary": "节点池统计与 Top 节点"}},
+                "/api/nodes": {"get": {"summary": "节点列表",
+                                       "parameters": [
+                                           {"name": "q", "in": "query", "schema": {"type": "string"}},
+                                           {"name": "proto", "in": "query", "schema": {"type": "string"}},
+                                           {"name": "country", "in": "query", "schema": {"type": "string"}},
+                                           {"name": "alive", "in": "query", "schema": {"type": "string"}},
+                                           {"name": "sort", "in": "query", "schema": {"type": "string"}},
+                                           {"name": "limit", "in": "query", "schema": {"type": "integer"}},
+                                           {"name": "offset", "in": "query", "schema": {"type": "integer"}}]}},
+                "/api/nodes/check": {"post": {"summary": "批量验证（异步任务）"}},
+                "/api/nodes/lock": {"post": {"summary": "锁定/解锁上游节点"}},
+                "/api/sub/formats": {"get": {"summary": "支持的订阅格式与协议矩阵"}},
+                "/api/sub/preview": {"get": {"summary": "预览订阅内容与地址"},
+                                     "post": {"summary": "同上（body 传参）"}},
+                "/api/agent/fetch": {"get": {"summary": "经节点取一个 URL",
+                                             "parameters": [{"name": "url", "in": "query", "required": True,
+                                                             "schema": {"type": "string"}},
+                                                            {"name": "format", "in": "query",
+                                                             "schema": {"type": "string",
+                                                                        "enum": ["json", "text", "base64"]}}]}},
+                "/api/v1/federation/bundle": {"get": {"summary": "导出可验签节点包"}},
+                "/api/v1/federation/exchange": {"post": {"summary": "导入并验签他人节点包"}},
+                "/go": {"get": {"summary": "经节点打开网页（HTML 已改写）"}},
+                "/pac": {"get": {"summary": "浏览器 PAC"}},
+                "/sub": {"get": {"summary": "第三方客户端订阅"}},
+            },
+            "x-relay-capabilities": ["nodes", "verify", "subscription", "webproxy",
+                                     "import", "federation", "mcp"],
+        }
+        return json_res(spec)
+
+    def skill(c):
+        """把 Skill 文档直接发给客户端，Agent/人都能拿到同一份说明。"""
+        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        path = os.path.join(repo, "skills", "relay-proxy", "SKILL.md")
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                body = f.read()
+        except OSError:
+            body = "# Relay Skill\n（未找到 skills/relay-proxy/SKILL.md）"
+        from console.api import Response
+        return Response(body.encode("utf-8"), 200, "text/markdown; charset=utf-8",
+                        [("Content-Disposition", 'inline; filename="SKILL.md"')])
+
+    ctx.effect(lambda: router.add("GET", "/api/v1/health", health), lambda off: off())
+    ctx.effect(lambda: router.add("GET", "/api/v1/openapi.json", openapi), lambda off: off())
+    ctx.effect(lambda: router.add("GET", "/api/skill", skill), lambda off: off())
+    ctx.effect(lambda: router.add("GET", "/api/mcp/config", mcp_config), lambda off: off())
+
+    ctx.set_service("identity", {"ensure": _identity, "module": ident,
+                                 "webproxy": core_web})
+
+
+PLUGIN = {
+    "id": "agent",
+    "name": "Agent 接口",
+    "version": "1.0.0",
+    "description": "能力清单、可验签节点包、联邦交换、MCP 配置",
+    "inject": ["router", "pool", "app"],
+    "provides": ["identity"],
+    "apply": apply,
+}

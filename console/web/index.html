@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Relay · 控制台</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h6l2-7 4 14 2-7h2"/></svg>
+      </span>
+      <span class="brand-name">Relay</span>
+      <span class="ver" id="verChip">3.0</span>
+    </div>
+
+    <nav class="nav" role="tablist">
+      <a class="nav-item" href="#overview" data-view="overview">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
+        总览
+      </a>
+      <a class="nav-item" href="#nodes" data-view="nodes">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M4 12h16M4 17h10"/><circle cx="19" cy="17" r="2"/></svg>
+        节点
+      </a>
+      <a class="nav-item" href="#web" data-view="web">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 3 2.5 15 0 18M12 3c-2.5 3-2.5 15 0 18"/></svg>
+        Web
+      </a>
+      <a class="nav-item" href="#distribute" data-view="distribute">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v6"/><path d="M5 21V12a7 7 0 0 1 14 0v9"/><path d="M9 21v-6h6v6"/></svg>
+        分发
+      </a>
+      <a class="nav-item" href="#import" data-view="import">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>
+        导入
+      </a>
+      <a class="nav-item" href="#agent" data-view="agent">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="7" width="16" height="12" rx="3"/><circle cx="9" cy="13" r="1.2"/><circle cx="15" cy="13" r="1.2"/><path d="M12 3v4"/></svg>
+        Agent
+      </a>
+      <a class="nav-item" href="#extensions" data-view="extensions">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4z"/><path d="M16.5 13v7M13 16.5h7"/></svg>
+        扩展
+      </a>
+      <a class="nav-item" href="#plugins" data-view="plugins">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 3v4M14 3v4"/><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M9 13h6"/></svg>
+        插件
+      </a>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="endpoint" title="本地代理入口">
+        <span class="dot" id="statusDot"></span>
+        <span class="mono" id="endpoint">127.0.0.1:8888</span>
+      </div>
+      <div class="foot-row">
+        <button class="icon-btn" id="themeBtn" title="切换主题" aria-label="切换主题">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+        </button>
+        <button class="icon-btn" id="refreshBtn" title="刷新数据" aria-label="刷新数据">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 5v6h-6"/></svg>
+        </button>
+        <span class="uptime" id="uptime"></span>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="titles">
+        <h1 id="pageTitle">总览</h1>
+        <p id="pageSub">代理池健康度与一键流程</p>
+      </div>
+      <div class="top-actions">
+        <div class="chip demo-chip" id="demoChip" hidden title="当前是演示数据，不是真实节点">演示数据</div>
+        <div class="task-chip" id="taskChip" hidden>
+          <span class="spinner"></span><span id="taskText">处理中</span>
+        </div>
+        <button class="btn ghost" id="btnCheck">验证未测节点</button>
+        <button class="btn primary" id="btnFlow">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m13 2-3 8h5l-3 12"/></svg>
+          一键流程
+        </button>
+      </div>
+    </header>
+
+    <div class="scroll">
+      <!-- ================= 总览 ================= -->
+      <section class="view" id="view-overview">
+        <div class="stats" id="statsGrid">
+          <div class="card stat"><div class="stat-label">节点总数</div><div class="stat-value" id="sTotal">—</div><div class="stat-foot" id="sTotalFoot">等待数据</div></div>
+          <div class="card stat"><div class="stat-label">可用节点</div><div class="stat-value" id="sAlive">—</div><div class="stat-foot" id="sAliveFoot">—</div></div>
+          <div class="card stat"><div class="stat-label">平均延迟</div><div class="stat-value" id="sLat">—</div><div class="stat-foot" id="sLatFoot">—</div></div>
+          <div class="card stat"><div class="stat-label">HTTPS 可用</div><div class="stat-value" id="sHttps">—</div><div class="stat-foot" id="sHttpsFoot">—</div></div>
+        </div>
+
+        <div class="cols">
+          <div class="card">
+            <div class="card-head">
+              <h3>协议分布</h3>
+              <span class="hint">抓取后未验证也算入</span>
+            </div>
+            <div id="protoBars" class="bars"><div class="skel"></div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>推荐节点前 5</h3><a class="link" href="#nodes">全部节点 →</a></div>
+            <div id="topList" class="toplist"><div class="skel"></div></div>
+          </div>
+        </div>
+
+        <div class="cols">
+          <div class="card">
+            <div class="card-head"><h3>最近请求</h3><span class="hint">来自本地代理</span></div>
+            <div id="recentList" class="recent"><div class="empty">还没有经过本机代理的请求</div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>任务</h3><span class="hint" id="taskHint">—</span></div>
+            <div id="taskList" class="tasks"><div class="empty">暂无任务</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 节点 ================= -->
+      <section class="view" id="view-nodes" hidden>
+        <div class="card toolbar">
+          <div class="search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="searchInput" placeholder="搜索 IP / 端口 / 协议 / 国家   按 / 聚焦" autocomplete="off">
+          </div>
+          <div class="filters" id="filters">
+            <button class="chip active" data-k="alive" data-v="">全部</button>
+            <button class="chip" data-k="alive" data-v="1">可用</button>
+            <button class="chip" data-k="https" data-v="1">HTTPS</button>
+            <button class="chip" data-k="proto" data-v="ss">SS</button>
+            <button class="chip" data-k="proto" data-v="vmess">VMess</button>
+            <button class="chip" data-k="proto" data-v="vless">VLESS</button>
+            <button class="chip" data-k="proto" data-v="trojan">Trojan</button>
+            <button class="chip" data-k="proto" data-v="http">HTTP</button>
+          </div>
+          <select id="sortSelect" class="select" aria-label="排序">
+            <option value="score">按评分</option>
+            <option value="latency">延迟最低</option>
+            <option value="speed">速度最快</option>
+            <option value="proto">按协议</option>
+            <option value="country">按国家</option>
+          </select>
+        </div>
+
+        <div class="table-wrap card">
+          <table class="table">
+            <thead>
+              <tr>
+                <th class="cb"><input type="checkbox" id="checkAll" aria-label="全选"></th>
+                <th>节点</th><th>协议</th><th>国家</th>
+                <th class="num">延迟</th><th class="num">速度</th><th>评分</th>
+                <th>状态</th><th class="num">操作</th>
+              </tr>
+            </thead>
+            <tbody id="nodeBody"></tbody>
+          </table>
+          <div class="table-foot">
+            <span id="tableInfo">—</span>
+            <button class="btn ghost sm" id="moreBtn" hidden>加载更多</button>
+          </div>
+        </div>
+
+        <div class="bulkbar" id="bulkbar" hidden>
+          <span id="bulkText">已选 0</span>
+          <div class="grow"></div>
+          <button class="btn ghost sm" id="bulkCheck">验证所选</button>
+          <button class="btn ghost sm" id="bulkExport">导出所选</button>
+          <button class="btn danger sm" id="bulkDelete">删除</button>
+          <button class="icon-btn" id="bulkClear" title="取消选择">✕</button>
+        </div>
+      </section>
+
+      <!-- ================= Web 端 ================= -->
+      <section class="view" id="view-web" hidden>
+        <div class="card">
+          <div class="card-head">
+            <h3>经节点访问受限站点</h3>
+            <span class="hint">由节点取回并改写链接，可直接点击</span>
+          </div>
+          <div class="go-bar">
+            <input class="input mono" id="goInput" placeholder="https://www.google.com/" spellcheck="false">
+            <button class="btn primary" id="btnGo">打开</button>
+            <button class="btn ghost" id="btnGoRaw" title="不改写，原始响应">原始</button>
+          </div>
+          <div class="chips" id="presetChips"></div>
+          <div class="go-foot">
+            <span class="hint" id="goGateway">—</span>
+            <div class="grow"></div>
+            <button class="btn soft sm" id="btnCopyPac">复制 PAC 地址</button>
+            <a class="btn ghost sm" id="pacLink" href="/pac" target="_blank" rel="noreferrer">查看 PAC</a>
+          </div>
+        </div>
+
+        <div class="cols">
+          <div class="card">
+            <div class="card-head"><h3>浏览器接入方式</h3><span class="hint">三种接入方式，按场景选择</span></div>
+            <div class="migrate">
+              <div class="mig-item"><strong>方式一：单页访问</strong><span>将地址填入上方输入框，或在<span class="mono">/go?url=</span> 前缀后拼接任意网址</span></div>
+              <div class="mig-item"><strong>方式二：全局 PAC</strong><span>系统或浏览器代理设为「自动配置」，填入上方 PAC 地址：内网直连，其余经节点</span></div>
+              <div class="mig-item"><strong>方式三：供 Agent 调用</strong><span>接口 <span class="mono">/api/agent/fetch?url=</span> 直接返回正文，调用方无需了解代理细节</span></div>
+              <div class="mig-item"><strong>限制</strong><span>依赖 XHR 渲染的站点内容可能不完整；登录态不会带入</span></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>最近打开</h3><span class="hint">只存在本机浏览器</span></div>
+            <div id="goHistory" class="go-history"><div class="empty">还没有记录</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 分发 ================= -->
+      <section class="view" id="view-distribute" hidden>
+        <div class="cols wide-left">
+          <div class="card">
+            <div class="card-head"><h3>选择客户端</h3><span class="hint">点击切换客户端预览</span></div>
+            <div class="formats" id="formatGrid"><div class="skel"></div></div>
+            <div class="params">
+              <label>只导出前 <input id="pTop" class="num-input" type="number" min="0" placeholder="不限"> 个</label>
+              <label>延迟 ≤ <input id="pLat" class="num-input" type="number" min="0" placeholder="不限"> ms</label>
+              <label class="switch-row"><span>仅 HTTPS 可用</span><input type="checkbox" id="pHttps"><i class="switch"></i></label>
+              <label class="switch-row"><span>国内直连规则</span><input type="checkbox" id="pSmart" checked><i class="switch"></i></label>
+            </div>
+          </div>
+
+          <div class="card preview-card">
+            <div class="card-head">
+              <h3 id="previewTitle">预览</h3>
+              <div class="head-actions">
+                <span class="badge" id="previewMeta">—</span>
+                <button class="btn ghost sm" id="btnCopyContent">复制内容</button>
+                <button class="btn ghost sm" id="btnDownload">下载</button>
+              </div>
+            </div>
+            <div class="urlbox">
+              <input id="subUrl" class="mono" readonly>
+              <button class="btn primary sm" id="btnCopyUrl">复制订阅地址</button>
+            </div>
+            <pre class="code" id="previewCode">—</pre>
+            <div class="notes" id="previewNotes"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>二维码</h3><span class="hint">移动端扫码导入</span></div>
+          <div class="qr-row">
+            <div class="qr-box" id="qrBox"><span class="empty">选择格式后生成</span></div>
+            <div class="qr-tip">
+              <ol class="steps">
+                <li><b>复制订阅地址</b><span>或直接用左边二维码扫码</span></li>
+                <li><b>客户端里添加订阅</b><span>Clash Verge、Shadowrocket、Quantumult X 均可</span></li>
+                <li><b>设置自动更新</b><span>Relay 侧节点变化后，订阅内容随之变化</span></li>
+              </ol>
+              <p><strong>做不到的部分说清楚：</strong>第三方客户端会用自己的 url-test 重新测速，拿不到 Relay 的实时选优。这里通过「只导出已验证节点 + 按 Relay 评分排序 + 生成 url-test 组」把最优线路尽量固化进订阅。</p>
+              <p class="mono dim" id="qrUrl">—</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 导入 ================= -->
+      <section class="view" id="view-import" hidden>
+        <div class="card">
+          <div class="card-head">
+            <h3>粘贴或拖入内容</h3>
+            <span class="badge" id="detectBadge">等待输入</span>
+            <span class="hint" style="margin-left:auto">识别在本机完成，内容不上传</span>
+          </div>
+          <textarea id="importText" class="drop" spellcheck="false"
+            placeholder="支持：Clash / mihomo YAML、sing-box / Hiddify JSON、Surge、Quantumult X、Shadowrocket / v2rayN 订阅（base64）、分享链接、CSV、纯 ip:port 列表。&#10;&#10;直接把文件拖进来也行。"></textarea>
+          <div class="import-actions">
+            <label class="btn ghost sm file-btn">
+              选择文件
+              <input type="file" id="fileInput" hidden accept=".yaml,.yml,.json,.conf,.txt,.csv">
+            </label>
+            <button class="btn ghost sm" id="btnPaste">从剪贴板粘贴</button>
+            <div class="grow"></div>
+            <button class="btn ghost sm" id="btnClearImport">清空</button>
+            <button class="btn primary" id="btnImport" disabled>一键导入</button>
+          </div>
+        </div>
+
+        <div class="cols">
+          <div class="card">
+            <div class="card-head"><h3>识别结果</h3><span class="hint" id="importHint">—</span></div>
+            <div id="importResult" class="import-result"><div class="empty">粘贴后自动识别，导入前给出新增与重复数量</div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>能识别什么</h3><span class="hint">可直接粘贴其他客户端的完整配置</span></div>
+            <div class="migrate">
+              <div class="mig-item"><strong>Clash / mihomo</strong><span>proxies 段，含 ws-opts / reality-opts</span></div>
+              <div class="mig-item"><strong>sing-box / Hiddify</strong><span>outbounds 里的节点出站</span></div>
+              <div class="mig-item"><strong>Surge / Surfboard</strong><span>[Proxy] 行式配置</span></div>
+              <div class="mig-item"><strong>Quantumult X</strong><span>[server_local] 段</span></div>
+              <div class="mig-item"><strong>订阅链接</strong><span>base64 包裹的链接列表</span></div>
+              <div class="mig-item"><strong>纯列表</strong><span>ip:port / CSV / Relay JSON</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= Agent ================= -->
+      <section class="view" id="view-agent" hidden>
+        <div class="card">
+          <div class="card-head">
+            <h3>MCP 配置</h3>
+            <span class="hint">Claude Desktop / Cursor / 任意支持 MCP 的 Agent</span>
+            <div class="grow"></div>
+            <button class="btn ghost sm" id="btnCopyMcp">复制配置</button>
+            <button class="btn soft sm" id="btnSkill">下载 Skill</button>
+          </div>
+          <pre class="code" id="mcpConfig">加载中</pre>
+          <div class="tool-grid" id="mcpTools"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>接口契约</h3>
+            <span class="hint">机读优先：这一页就是 <span class="mono">/api/v1/openapi.json</span> 的摘要</span>
+            <div class="grow"></div>
+            <a class="btn ghost sm" href="/api/v1/openapi.json" target="_blank" rel="noreferrer">OpenAPI</a>
+            <a class="btn ghost sm" href="/api/v1/health" target="_blank" rel="noreferrer">Health</a>
+          </div>
+          <div class="endpoint-list" id="endpointList"></div>
+        </div>
+
+        <div class="cols">
+          <div class="card">
+            <div class="card-head"><h3>身份</h3><span class="hint">本机签发，私钥不出机器</span></div>
+            <div class="kv-list" id="identBox"><div class="empty">读取中…</div></div>
+            <p class="hint" style="margin-top:10px">节点包用 Ed25519 签名：别人能验「这份列表是谁给的、有没有被改」，但无需信任任何服务器。</p>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>节点包</h3><span class="hint">导出自己的 / 合并别人的</span></div>
+            <div class="row-actions">
+              <button class="btn soft sm" id="btnBundle">导出我的节点包</button>
+              <label class="btn ghost sm file-btn">导入别人的包<input type="file" id="peerFile" hidden accept=".json"></label>
+            </div>
+            <div id="peerOut" class="peer-out"><div class="empty">导入他人节点包会先验签，通过后并入本机池并标记来源</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 扩展（按能力清单自动渲染） ================= -->
+      <section class="view" id="view-extensions" hidden>
+        <div class="card">
+          <div class="card-head">
+            <h3>能力清单</h3>
+            <span class="hint">这一页没有任何专属代码：面板由 <span class="mono">/api/v1/ui/manifest</span> 描述，注册一个能力就多一块</span>
+            <div class="grow"></div>
+            <button class="btn ghost sm" id="btnReloadCaps">刷新</button>
+            <a class="btn ghost sm" href="/api/v1/capabilities" target="_blank" rel="noreferrer">JSON</a>
+          </div>
+          <div class="cap-list" id="capList"><div class="empty">加载中</div></div>
+        </div>
+        <div id="capPanels"></div>
+      </section>
+
+      <!-- ================= 插件 ================= -->
+      <section class="view" id="view-plugins" hidden>
+        <div class="card">
+          <div class="card-head">
+            <h3>功能插件</h3>
+            <span class="hint">关掉即卸载：路由随之消失，依赖它的插件自动下线</span>
+          </div>
+          <div id="pluginList" class="plugins"><div class="skel"></div></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>内核行为</h3><span class="hint">Cordis 式可回滚副作用</span></div>
+          <div class="kernel-notes">
+            <p><code>ctx.effect(acquire, release)</code> 把注册与撤销成对入栈，卸载时 LIFO 逆序执行 —— 不会漏清理。</p>
+            <p>插件声明 <code>inject: ["router","pool"]</code>：依赖缺失时不加载；依赖消失时自动回滚；依赖恢复时自动重新加载。</p>
+            <p>所以「关闭订阅导出」不是置灰，而是把 <code>/api/sub/*</code> 真正摘掉。</p>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div id="toasts" class="toasts"></div>
+
+<aside class="drawer" id="drawer" hidden>
+  <div class="drawer-head">
+    <h3 id="drawerTitle">节点详情</h3>
+    <button class="icon-btn" id="drawerClose">✕</button>
+  </div>
+  <div class="drawer-body" id="drawerBody"></div>
+</aside>
+
+<script src="/app.js"></script>
+</body>
+</html>

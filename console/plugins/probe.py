@@ -1,0 +1,92 @@
+# -*- coding: utf-8 -*-
+"""probe：抓取 / 验证 / 任务状态。耗时的活都丢到后台线程，前端轮询 /api/tasks。"""
+from __future__ import annotations
+
+import json
+
+from console.api import json_res, node_id
+
+
+def apply(ctx, config):
+    router = ctx.require("router")
+    pool = ctx.require("pool")
+    tasks = ctx.require("tasks")
+    app = ctx.require("app")
+
+    def _hooks(name):
+        return (app.hooks or {}).get(name)
+
+    def fetch(c):
+        fetcher, sources = _hooks("fetch"), _hooks("sources")
+        if not fetcher or not sources:
+            return json_res({"error": "unavailable",
+                             "detail": "当前运行模式未接入抓取能力（独立调试模式）"}, 409)
+
+        def job(task):
+            def on_progress(done, total, name, count, ok):
+                tasks.update(task["id"], progress=done, total=total,
+                             message=f"{name} · {count} 个" if ok else f"{name} · 失败")
+                tasks.log(task["id"], f"{'✓' if ok else '✗'} {name} {count}")
+            items = fetcher(sources(), on_progress=on_progress)
+            added, dup = pool.add(items)
+            tasks.update(task["id"], message=f"新增 {added} 个节点")
+            return {"fetched": len(items), "added": added, "dup": dup}
+
+        return json_res({"task": tasks.submit("抓取代理", job)})
+
+    def check(c):
+        checker = _hooks("check")
+        if not checker:
+            return json_res({"error": "unavailable",
+                             "detail": "当前运行模式未接入验证能力（独立调试模式）"}, 409)
+        data = json.loads(c["body"] or b"{}")
+        scope = data.get("scope") or "untested"
+        ids = set(data.get("ids") or [])
+        nodes = pool.all()
+        if scope == "ids" and ids:
+            targets = [p for p in nodes if node_id(p) in ids]
+        elif scope == "all":
+            targets = nodes
+        elif scope == "alive":
+            targets = [p for p in nodes if p.get("alive")]
+        else:
+            targets = [p for p in nodes if not p.get("last_check")]
+        if not targets:
+            return json_res({"error": "empty", "detail": "没有需要验证的节点"}, 400)
+
+        def job(task):
+            def on_done(p, done, total):
+                if done % 5 == 0 or done == total:
+                    tasks.update(task["id"], progress=done, total=total,
+                                 message=f"{done}/{total} · 可用 "
+                                         f"{sum(1 for x in targets[:done] if x.get('alive'))}")
+            result, cancelled = checker(targets, on_done=on_done)
+            alive = sum(1 for p in result if p.get("alive"))
+            pool.save()
+            tasks.update(task["id"], message=f"可用 {alive} / {len(result)}")
+            return {"checked": len(result), "alive": alive, "cancelled": cancelled}
+
+        return json_res({"task": tasks.submit("验证节点", job, meta={"total": len(targets)})})
+
+    def task_list(c):
+        return json_res({"items": tasks.list(), "active": tasks.active()})
+
+    def task_get(c):
+        t = tasks.get(c["params"]["id"])
+        return json_res(t) if t else json_res({"error": "not_found"}, 404)
+
+    ctx.effect(lambda: router.add("POST", "/api/fetch", fetch), lambda off: off())
+    ctx.effect(lambda: router.add("POST", "/api/nodes/check", check), lambda off: off())
+    ctx.effect(lambda: router.add("GET", "/api/tasks", task_list), lambda off: off())
+    ctx.effect(lambda: router.add("GET", "/api/tasks/:id", task_get), lambda off: off())
+
+
+PLUGIN = {
+    "id": "probe",
+    "name": "抓取与验证",
+    "version": "1.0.0",
+    "description": "后台抓取 44 个源、批量验证节点，任务进度可轮询",
+    "inject": ["router", "pool", "tasks", "app"],
+    "provides": ["probe"],
+    "apply": apply,
+}

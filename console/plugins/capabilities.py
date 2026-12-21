@@ -1,0 +1,393 @@
+# -*- coding: utf-8 -*-
+"""capabilities：把引擎能力摊平成「注册表」，四个界面自动生成。
+
+新增功能只要在 REGISTRY 里 add 一个 Capability（见 core/capabilities.py），
+HTTP / CLI / MCP / 控制台扩展页同时生效，不需要改任何前端代码。
+
+路由：
+  GET  /api/v1/capabilities      能力清单（含 JSON Schema 与 UI 块）
+  GET  /api/v1/call/:id          只读能力也能用 GET 调（便于 curl/浏览器）
+  POST /api/v1/call/:id          统一调用入口
+  GET  /api/v1/ui/manifest       控制台扩展页的渲染清单
+  GET  /api/v1/events            SSE 事件流（任务进度 / 状态心跳）
+"""
+from __future__ import annotations
+
+import json
+import time
+
+from console.api import (StreamResponse, error_res, json_res,
+                         node_id, node_score)
+from core import capabilities as caps
+from core import importer as core_importer
+from core import identity as ident
+from core import state as runtime_state
+from core import webproxy as core_web
+
+REGISTRY = caps.REGISTRY
+
+
+def _rows(pool, limit=20, protocol="", country="", alive="", sort="score"):
+    items = [p for p in pool.all()
+             if (not protocol or p.get("protocol") == protocol)
+             and (not country or (p.get("country") or "").upper() == country.upper())
+             and (alive != "1" or p.get("alive"))]
+    items.sort(key=lambda p: (not p.get("alive"), -(node_score(p) or 0)))
+    return items[:limit]
+
+
+def _bar(pairs, total=None):
+    total = total or max([v for _, v in pairs] or [1])
+    return [{"label": k, "value": v, "pct": round(v / total * 100)} for k, v in pairs]
+
+
+def apply(ctx, config):
+    router = ctx.require("router")
+    pool = ctx.require("pool")
+    app = ctx.require("app")
+    tasks = ctx.require("tasks")
+
+    def web():
+        return ctx.require("web")
+
+    def subs():
+        return ctx.require("subs")
+
+    def _identity():
+        import os
+        from config import DATA_DIR
+        return ident.ensure_identity(os.path.join(DATA_DIR, ident.DEFAULT_IDENTITY))
+
+    # ---------------------------------------------------------------- 注册
+    mine = []
+
+    def _add(cap):
+        mine.append(REGISTRY.add(cap).id)
+        return cap
+
+    def cap_status(args, _ctx):
+        s = pool.stats()
+        return {"counts": s, "uptime_s": app.uptime()}
+
+    def cap_nodes(args, _ctx):
+        rows = _rows(pool, int(args.get("limit") or 20),
+                     args.get("protocol") or "", args.get("country") or "",
+                     args.get("alive") or "", args.get("sort") or "score")
+        return {"total": len(rows), "items": [
+            {"id": node_id(p), "address": f"{p.get('ip')}:{p.get('port')}",
+             "protocol": p.get("protocol"), "country": p.get("country") or "",
+             "latency_ms": int(p.get("latency_ms") or 0),
+             "score": node_score(p), "alive": bool(p.get("alive"))}
+            for p in rows]}
+
+    def cap_lock(args, _ctx):
+        nid = args.get("id") or ""
+        node = pool.find(nid) if nid else None
+        if nid and not node:
+            raise caps.CapabilityError("not_found", f"没有节点 {nid}", 404)
+        pool.lock(nid or None)
+        # 落盘：下次启动仍用同一个节点（用户手动指定优先于自动策略）
+        if node is not None:
+            runtime_state.set_selection("locked", runtime_state.node_key(node))
+        else:
+            runtime_state.set_selection("auto")
+        srv = getattr(app, "proxy_server", None)
+        if srv is not None:
+            if node is not None:
+                srv.rotator.lock(node)
+            else:
+                srv.rotator.unlock()
+        return {"locked": pool.locked()}
+
+    def cap_selection(args, _ctx):
+        return runtime_state.summary(pool.all())
+
+    def cap_selection_set(args, _ctx):
+        mode = (args.get("mode") or "").strip()
+        if mode not in runtime_state.MODES:
+            raise caps.CapabilityError("bad_request", f"mode 必须是 {runtime_state.MODES}")
+        node = None
+        if mode == "locked":
+            node = pool.find(args.get("id") or "")
+            if node is None:
+                raise caps.CapabilityError("not_found", "locked 需要有效的节点 id", 404)
+        sel = runtime_state.set_selection(mode, runtime_state.node_key(node) if node else "")
+        srv = getattr(app, "proxy_server", None)
+        if srv is not None:
+            if mode == "locked" and node is not None:
+                srv.rotator.lock(node)
+            elif mode == "fastest":
+                fastest = runtime_state.resolve_fastest(pool.all())
+                if fastest:
+                    srv.rotator.lock(fastest)
+            else:
+                srv.rotator.unlock()
+        return {"selection": sel, "summary": runtime_state.summary(pool.all())}
+
+    def cap_fetch(args, _ctx):
+        r = web().fetch_text(args["url"])
+        return r
+
+    def cap_subscription(args, _ctx):
+        target = args.get("target") or "clash"
+        params = {"target": target}
+        if args.get("top"):
+            params["top"] = int(args["top"])
+        built = subs().build(params)
+        return {"target": target, "url": subs().url(params),
+                "bytes": len(built["content"]), "lines": built["nodes"]}
+
+    def cap_import(args, _ctx):
+        res = core_importer.parse(args["text"], source="capability")
+        out = {"format": res.format, "count": res.count, "skipped": res.skipped}
+        if args.get("apply"):
+            added, dup = pool.add(res.proxies)
+            out.update({"applied": True, "added": added, "dup": dup})
+        return out
+
+    def cap_bundle(args, _ctx):
+        my = _identity()
+        b = ident.build_bundle(pool.all(), my["seed"], name=my["name"],
+                               limit=int(args.get("limit") or 100),
+                               only_alive=bool(args.get("alive", True)))
+        return {"schema": ident.SCHEMA, "count": b["count"], "hash": b["hash"],
+                "publisher": b["publisher"],
+                "fingerprint": ident.fingerprint(bytes.fromhex(b["pubkey"])),
+                "bundle": b}
+
+    def cap_pac(args, _ctx):
+        srv = getattr(app, "proxy_server", None)
+        host = getattr(srv, "host", "127.0.0.1") if srv else "127.0.0.1"
+        port = getattr(srv, "port", 8888) if srv else 8888
+        return {"pac": core_web.pac_script("127.0.0.1" if host == "0.0.0.0" else host, port)}
+
+    def cap_countries(args, _ctx):
+        stat = {}
+        for p in pool.all():
+            k = (p.get("country") or "未知").upper()
+            stat[k] = stat.get(k, 0) + 1
+        pairs = sorted(stat.items(), key=lambda kv: -kv[1])[:8]
+        return {"total": sum(stat.values()), "items": _bar(pairs)}
+
+    def cap_protocols(args, _ctx):
+        stat = {}
+        for p in pool.all():
+            k = (p.get("protocol") or "?").lower()
+            stat[k] = stat.get(k, 0) + 1
+        pairs = sorted(stat.items(), key=lambda kv: -kv[1])
+        return {"total": sum(stat.values()), "items": _bar(pairs)}
+
+    _add(caps.Capability(
+        id="relay.status", title="节点池状态", desc="节点总数、可用数、可用率、平均延迟",
+        kind="query", handler=cap_status,
+        surfaces=("http", "cli", "mcp", "ui"),
+        ui=[{"type": "stats", "source": "counts", "fields": [
+            {"key": "total", "label": "节点总数"},
+            {"key": "alive", "label": "可用"},
+            {"key": "alive_rate", "label": "可用率", "suffix": "%"},
+            {"key": "avg_latency", "label": "平均延迟", "suffix": "ms"}]}],
+        tags=("core",)))
+
+    _add(caps.Capability(
+        id="relay.nodes", title="节点列表", desc="按评分排序的节点，可按协议/国家/可用性筛选",
+        kind="query", handler=cap_nodes,
+        schema={"type": "object", "properties": {
+            "limit": {"type": "integer", "default": 20},
+            "protocol": {"type": "string", "enum": ["", "ss", "vmess", "vless", "trojan",
+                                                    "http", "socks5"]},
+            "country": {"type": "string"},
+            "alive": {"type": "string", "enum": ["", "1"]},
+            "sort": {"type": "string", "enum": ["score", "latency"]}}},
+        surfaces=("http", "cli", "mcp", "ui"),
+        ui=[{"type": "table", "source": "items",
+             "columns": [{"key": "address", "label": "节点"},
+                         {"key": "protocol", "label": "协议"},
+                         {"key": "country", "label": "国家"},
+                         {"key": "latency_ms", "label": "延迟", "suffix": "ms"},
+                         {"key": "score", "label": "评分"}]}],
+        tags=("core",)))
+
+    _add(caps.Capability(
+        id="relay.selection", title="选路策略", desc="自动 / 最快 / 锁定某节点；含测量新鲜度与持久化位置",
+        kind="query", handler=cap_selection, surfaces=("http", "cli", "mcp", "ui"),
+        annotations={"readOnlyHint": True, "openWorldHint": False},
+        ui=[{"type": "stats", "fields": [
+                {"key": "selection.mode", "label": "策略"},
+                {"key": "selection.node_id", "label": "锁定节点"},
+                {"key": "privacy_mode", "label": "隐私模式"},
+                {"key": "pending", "label": "待测节点"}]}]))
+    _add(caps.Capability(
+        id="relay.selection.set", title="设置选路", desc="auto 自动 / fastest 最快 / locked 指定节点，重启后沿用",
+        kind="action", handler=cap_selection_set, surfaces=("http", "cli", "mcp"),
+        schema={"type": "object", "required": ["mode"], "properties": {
+            "mode": {"type": "string", "enum": list(runtime_state.MODES)},
+            "id": {"type": "string"}}},
+        annotations={"readOnlyHint": False, "idempotentHint": True}))
+
+    _add(caps.Capability(
+        id="relay.egress.lock", title="锁定上游", desc="把出口固定在某个节点，传空 id 解除",
+        kind="action", handler=cap_lock,
+        schema={"type": "object", "properties": {"id": {"type": "string"}}},
+        surfaces=("http", "cli"),
+        annotations={"readOnlyHint": False, "destructiveHint": False,
+                     "idempotentHint": True, "openWorldHint": False},
+        tags=("core",)))
+
+    _add(caps.Capability(
+        id="relay.fetch", title="经节点取网页", desc="经当前出口取回网页正文，用于受限站点与无浏览器场景",
+        kind="query", handler=cap_fetch,
+        schema={"type": "object", "required": ["url"],
+                "properties": {"url": {"type": "string"},
+                               "format": {"type": "string", "enum": ["json", "text"]}}},
+        surfaces=("http", "cli", "mcp"),
+        annotations={"readOnlyHint": True, "destructiveHint": False,
+                     "idempotentHint": True, "openWorldHint": True},
+        tags=("web",)))
+
+    _add(caps.Capability(
+        id="relay.subscription", title="订阅地址", desc="生成第三方客户端可导入的订阅",
+        kind="query", handler=cap_subscription,
+        schema={"type": "object", "properties": {
+            "target": {"type": "string", "enum": ["clash", "surge", "surfboard",
+                                                  "quantumultx", "shadowrocket",
+                                                  "v2ray", "hiddify", "links"],
+                       "default": "clash"},
+            "top": {"type": "integer"}}},
+        surfaces=("http", "cli", "mcp"),
+        tags=("subs",)))
+
+    _add(caps.Capability(
+        id="relay.nodes.import", title="导入节点", desc="自动识别并导入任意客户端配置",
+        kind="action", handler=cap_import,
+        schema={"type": "object", "required": ["text"],
+                "properties": {"text": {"type": "string"},
+                               "apply": {"type": "boolean", "default": False}}},
+        surfaces=("http", "cli"),
+        annotations={"readOnlyHint": False, "destructiveHint": False,
+                     "idempotentHint": False, "openWorldHint": False},
+        tags=("io",)))
+
+    _add(caps.Capability(
+        id="relay.bundle", title="签名节点包", desc="导出可离线验签的节点包",
+        kind="query", handler=cap_bundle,
+        schema={"type": "object", "properties": {
+            "limit": {"type": "integer", "default": 100},
+            "alive": {"type": "boolean", "default": True}}},
+        surfaces=("http", "cli"),
+        tags=("federation",)))
+
+    _add(caps.Capability(
+        id="relay.pac", title="PAC 脚本", desc="浏览器自动代理配置",
+        kind="query", handler=cap_pac,
+        surfaces=("http", "cli"),
+        tags=("web",)))
+
+    _add(caps.Capability(
+        id="relay.countries", title="国家分布", desc="节点按国家聚合",
+        kind="view", handler=cap_countries,
+        surfaces=("http", "cli", "mcp", "ui"),
+        ui=[{"type": "bars", "source": "items"}],
+        tags=("insight",)))
+
+    _add(caps.Capability(
+        id="relay.protocols", title="协议分布", desc="节点按协议聚合",
+        kind="view", handler=cap_protocols,
+        surfaces=("http", "cli", "mcp", "ui"),
+        ui=[{"type": "bars", "source": "items"}],
+        tags=("insight",)))
+
+    # 插件卸载时把注册过的能力一并摘掉（与路由同生命周期）
+    def _unregister(_=None):
+        for cid in mine:
+            REGISTRY.remove(cid)
+
+    ctx.effect(lambda: None, _unregister)
+
+    # ---------------------------------------------------------------- HTTP
+    def list_caps(c):
+        surface = c["query"].get("surface") or ""
+        return json_res({"schema": "relay.capabilities.v1",
+                         "items": [x.to_dict() for x in REGISTRY.list(surface=surface or None)],
+                         "stats": REGISTRY.stats})
+
+    def call_cap(c):
+        cap_id = c["params"]["id"]
+        if c["method"] == "GET":
+            args = dict(c["query"])
+        else:
+            raw = c["body"] or b"{}"
+            try:
+                args = json.loads(raw or b"{}")
+            except ValueError:
+                return error_res("bad_json", "请求体不是合法 JSON")
+            if not isinstance(args, dict):
+                return error_res("bad_json", "请求体必须是对象")
+            args.update({k: v for k, v in c["query"].items() if k not in args})
+        try:
+            data = REGISTRY.call(cap_id, args, {"app": app, "surface": "http"})
+        except caps.CapabilityError as e:
+            return error_res(e.code, e.message, status=e.status)
+        return json_res({"ok": True, "capability": cap_id, "data": data})
+
+    def ui_manifest(c):
+        return json_res(REGISTRY.manifest("ui"))
+
+    def events(c):
+        """SSE：先给一帧现状，再按 interval 推心跳；n 控制帧数便于测试。
+
+        长连接最容易被滥用：这里用独立配额（默认 32 条），满了立刻 429，
+        不排队。生成器 finally 里归还配额，客户端断开也不会泄漏。
+        """
+        from core.concurrency import BUDGETS
+        slot = BUDGETS("sse").try_slot(0)
+        if slot is None:
+            return error_res("too_many_streams", "同时打开的事件流过多，请先关闭一些页面",
+                             status=429)
+        try:
+            n = max(1, min(120, int(c["query"].get("n") or 12)))
+        except ValueError:
+            n = 12
+        try:
+            interval = max(0.2, min(10.0, float(c["query"].get("interval") or 2.0)))
+        except ValueError:
+            interval = 2.0
+
+        def gen():
+            try:
+                yield 'event: hello\ndata: {"schema":"relay.events.v1"}\n\n'
+                for i in range(n):
+                    try:
+                        st = pool.stats()
+                        active = tasks.active() if hasattr(tasks, "active") else 0
+                        payload = {"tick": i, "counts": st, "tasks_active": active,
+                                   "ts": int(time.time())}
+                        yield (f"event: tick\ndata: "
+                               f"{json.dumps(payload, ensure_ascii=False)}\n\n")
+                    except Exception as e:      # 单帧算错不该断流
+                        yield ('event: error\ndata: '
+                               + json.dumps({"detail": f"{type(e).__name__}"}) + "\n\n")
+                    if i < n - 1:
+                        time.sleep(interval)
+            finally:
+                slot.release()
+
+        return StreamResponse(gen(), headers=[("Cache-Control", "no-store")])
+
+    ctx.effect(lambda: router.add("GET", "/api/v1/capabilities", list_caps), lambda off: off())
+    ctx.effect(lambda: router.add("GET", "/api/v1/call/:id", call_cap), lambda off: off())
+    ctx.effect(lambda: router.add("POST", "/api/v1/call/:id", call_cap), lambda off: off())
+    ctx.effect(lambda: router.add("GET", "/api/v1/ui/manifest", ui_manifest), lambda off: off())
+    ctx.effect(lambda: router.add("GET", "/api/v1/events", events), lambda off: off())
+
+    ctx.set_service("capabilities", REGISTRY)
+
+
+PLUGIN = {
+    "id": "capabilities",
+    "name": "能力注册表",
+    "version": "1.0.0",
+    "description": "一个模块注册一次，HTTP / CLI / MCP / 控制台四处自动生效",
+    "inject": ["router", "pool", "tasks", "app"],
+    "provides": ["capabilities"],
+    "apply": apply,
+}

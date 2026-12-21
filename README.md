@@ -10,6 +10,18 @@
 
 <img src="https://raw.githubusercontent.com/x2it/Relay/main/banner.png" alt="Relay · 免费代理工具箱" width="100%">
 
+## 安全与合规
+
+- 控制台默认只监听 `127.0.0.1`；绑定外部地址必须设置访问口令，否则启动即失败。
+- 订阅 URL、节点 UUID/口令在界面与日志中一律脱敏（只留末 4 位），仓库内不落任何真实凭据。
+- 请求记录只保留 host 与耗时，不留 path/query；无磁盘访问日志、无遥测。
+- 隐私模式默认 `encrypt-all`：目标域名在节点侧解析，本地看不到你访问了什么。
+
+完整威胁模型、日志规范与免责声明见 [`docs/10-安全与合规.md`](docs/10-安全与合规.md)。
+
+> 免责声明（摘要）：本项目是网络调试与可观测性工具，请在遵守所在地法律法规与你所接入网络条款的前提下使用；
+> 不提供节点售卖或账号共享，不对第三方节点作任何担保，请勿通过不可信节点传输敏感信息。
+
 ## 两个版本
 
 | 版本 | 平台 | 路径 | 当前版本 |
@@ -33,6 +45,38 @@ Python + tkinter 的桌面代理工具，与 Android 版功能对齐。
 - **智能分流**：global / smart / direct 三模式，国内直连、海外走代理
 - **系统代理**：一键开启 Windows 系统代理（两阶段提交 + 必达恢复 + 紧急恢复按钮）
 - **导入导出**：JSON / CSV / TXT（加密节点导出为分享链接）
+- **订阅导出**：内置 `/sub?target=` 接口，一键生成 Clash(mihomo) / Surge / Surfboard / Quantumult X / Shadowrocket / v2rayN / Hiddify(sing-box) 格式，只导出已验证节点并按评分排序
+- **状态看板**：`127.0.0.1:8888` 直接打开，含代理池健康度、Top5 候选、最近请求与订阅地址
+- **本地控制台**：`127.0.0.1:8888/ui` 的现代 Web 控制台（总览 / 节点 / 分发 / 导入 / 插件五个视图），深色浅色主题、搜索筛选排序分页、批量验证导出、拖拽一键导入、订阅预览+二维码，热插拔插件（关掉订阅导出，`/api/sub/*` 立即 404）
+- **自备订阅**：`relayctl feeds add <url>` 或控制台接入自己已有的订阅（Clash / V2Ray / sing-box / Surge / Quantumult X），URL 脱敏保存，自备节点优先选路，用量与到期取自订阅响应头
+- **隐私模式**：`encrypt-all`（默认，全部经加密节点且不做明文兜底）/ `smart`（国内直连）/ `direct`；隧道内 DNS 远端解析，本地链路看不到访问域名
+- **持久化**：测量结果按类型计时（可用 10 分钟 / 延迟 30 分钟 / 测速 24 小时），选路策略 `auto` / `fastest` / `locked` 重启沿用，不因重启重测
+- **后台保活**：看门狗 20 秒体检（服务存活 / 系统代理指向 / 外部改动 / 上游连续失败），关窗退后台、`Ctrl+Q` 真退出，崩溃前先恢复系统代理
+- **微内核插件化**：`core/kernel.py` 的 effect 可回滚 + service/inject 依赖，插件可装可卸可重载，卸载自动清理它注册的全部路由与副作用
+
+### 面向 Agent / 脚本
+
+```bash
+python -m relayctl doctor                 # 自检：为什么不能用了
+python -m relayctl fetch https://x.com --raw
+python -m relayctl sub --target clash --top 5
+python -m relayctl mcp                    # MCP stdio，Claude/Cursor 直接接
+python -m relayctl serve --port 8888      # 无界面常驻
+```
+
+- **MCP**：4 个只读工具 + 3 个 resource，带 `annotations` 与 `outputSchema`，配置从控制台 Agent 页一键复制
+- **HTTP**：`/api/v1/health`（探针）、`/api/v1/openapi.json`（自描述）、`/api/v1/meta`、`/api/agent/fetch?url=`
+- **Web 端**：`/go?url=` 经节点访问受限页面，`/pac` 给浏览器自动代理，`/api/feeds` 管理自备订阅
+- **可验证节点包**：Ed25519 签名的 `relay.bundle.v1`，`/api/v1/federation/bundle` 导出、`/exchange` 验签合并
+
+### 控制台
+
+```bash
+python -m console --demo            # 演示数据（48 个假节点），只看界面
+python -m console --port 8765       # 读本地 relay 数据目录，独立起控制台
+```
+
+桌面版启动本地代理后，主界面「控制台」按钮直接打开 `http://127.0.0.1:<端口>/ui`，与代理共用同一端口，不额外占端口；控制台接口在 `/api/*`，静态页在 `/ui`。
 
 ### 数据源分类
 
@@ -133,11 +177,53 @@ CI 中由 GitHub Actions 自动执行上述两步。
 │   └── sources.json      # 44 个开源数据源（A/B/C/D/E 五类，含加密节点订阅）
 ├── tests/                # 桌面版单元测试（pytest）
 ├── ui/                   # 桌面版极简极客风格 UI
+├── console/              # Web 控制台（api/ 服务层 · plugins/ 能力插件 · web/ 前端）
+├── relayctl/             # 命令行 + MCP stdio 服务（cap/events/engine/doctor/serve…）
+├── bin/sing-box          # 外接内核（可选，下载后即启用）
+├── skills/relay-proxy/   # Agent Skill（给 Claw / Codex 这类智能体用）
+├── docs/                 # 调研 / 架构 / 接口 / 并发 / 真实验证（见 docs/README.md）
 ├── .github/workflows/    # CI（Python 检查 + Android 构建）
 ├── config.py             # 全局配置与常量
 ├── main.py               # 桌面版入口
 └── README.md
 ```
+
+## 外接内核（协议栈交给专业实现）
+
+自研 Python 协议栈与真实服务端**不互通**（实测见 [docs/07](docs/07-真实验证报告.md)），所以加密协议交给内核：
+
+```bash
+# bin/sing-box 存在即自动可用（也可用 RELAY_SINGBOX 指定路径）
+python -m relayctl engine                      # 看内核状态
+python -m relayctl engine start <节点id>        # 用某节点启动，之后所有出站走内核
+python -m relayctl engine stop
+```
+
+覆盖 ss / vmess / vless（含 REALITY、uTLS、ws、grpc）/ trojan / hysteria2 / tuic。
+配置先用内核自己的 `check` 校验再启动，失败会带原始报错，不会假装成功。
+
+## 扩展一个功能（只改一处）
+
+功能定义在 `core/capabilities.py` 的注册表里，注册一次，HTTP / CLI / MCP / Web 控制台四面同时生效：
+
+```python
+app.registry.add(Capability(
+    id="relay.dns", title="DNS 诊断", desc="测各 DoH 服务器解析延迟",
+    kind="query", handler=fn,
+    schema={"type": "object", "properties": {"domain": {"type": "string"}}},
+    surfaces=("http", "cli", "mcp", "ui"),
+    ui=[{"type": "table", "columns": [{"key": "server", "label": "服务器"}]}],
+))
+```
+
+```bash
+curl -X POST localhost:8888/api/v1/call/relay.dns -d '{"domain":"example.com"}'
+python -m relayctl cap call relay.dns -d '{"domain":"example.com"}'
+python -m relayctl cap list          # 全部能力
+python -m relayctl events            # SSE 实时心跳
+```
+
+控制台「扩展」页没有为任何功能写专属代码：面板由 `/api/v1/ui/manifest` 描述，前端用通用渲染器画 `stats / bars / table / list / code` 五种块。详见 `Relay-架构重构说明.md`。
 
 ## 许可证
 

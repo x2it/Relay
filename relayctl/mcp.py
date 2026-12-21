@@ -1,0 +1,401 @@
+# -*- coding: utf-8 -*-
+"""MCP（Model Context Protocol）stdio 服务。
+
+Agent 侧只需要一份配置：
+
+    {"mcpServers": {"relay": {"command": "python",
+      "args": ["-m", "relayctl", "mcp", "--api", "http://127.0.0.1:8888"]}}}
+
+暴露的工具刻意少而稳（工具越多，模型选错概率越高）：
+  relay_fetch         取一个 URL 的正文（打不开的页面就靠它）
+  relay_nodes         列出可用节点（含评分/延迟）
+  relay_status        代理池健康状况
+  relay_subscription  生成订阅地址（Clash/Surge/...）
+"""
+from __future__ import annotations
+
+import json
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Dict, Optional
+
+PROTOCOL_VERSION = "2024-11-05"
+SERVER_INFO = {"name": "relay", "version": "3.0.0"}
+INSTRUCTIONS = (
+    "Relay 提供「网络可达性」能力。当某个网址在当前网络访问不通（超时、被墙、"
+    "DNS 污染）时，先调用 relay_fetch 取正文，而不是自己乱猜内容；需要换线路或"
+    "让用户自己导进客户端时，用 relay_nodes / relay_subscription。"
+    "所有工具都是只读的，不会修改用户的节点池。"
+)
+
+TOOLS = [
+    {
+        "name": "relay_fetch",
+        "title": "取网页正文",
+        "annotations": {"readOnlyHint": True, "destructiveHint": False,
+                        "idempotentHint": True, "openWorldHint": True},
+        "description": ("通过 Relay 的节点取回一个网址的内容。当某个网页/接口在当前网络下"
+                        "访问不了（被墙、超时、DNS 污染）时用它。返回正文文本与状态码。"),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "完整 URL，含 https://"},
+                "format": {"type": "string", "enum": ["text", "json"],
+                           "description": "text 返回纯文本；json 返回结构化结果（默认）"},
+            },
+            "required": ["url"],
+        },
+    },
+    {
+        "name": "relay_nodes",
+        "title": "列可用节点",
+        "annotations": {"readOnlyHint": True, "destructiveHint": False,
+                        "idempotentHint": True, "openWorldHint": False},
+        "outputSchema": {
+            "type": "object",
+            "properties": {
+                "count": {"type": "integer"},
+                "nodes": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "address": {"type": "string"},
+                            "protocol": {"type": "string"},
+                            "country": {"type": "string"},
+                            "latency_ms": {"type": "integer"},
+                            "score": {"type": "number"},
+                        },
+                    },
+                },
+            },
+        },
+        "description": "列出 Relay 当前可用的代理节点，按质量评分排序，可筛选协议与国家。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "description": "返回条数，默认 10"},
+                "protocol": {"type": "string", "description": "ss/vmess/vless/trojan/http/socks5"},
+                "country": {"type": "string", "description": "两位国家码，如 HK/JP/US"},
+            },
+        },
+    },
+    {
+        "name": "relay_status",
+        "title": "节点池健康度",
+        "annotations": {"readOnlyHint": True, "destructiveHint": False,
+                        "idempotentHint": True, "openWorldHint": False},
+        "outputSchema": {
+            "type": "object",
+            "properties": {
+                "total": {"type": "integer"}, "alive": {"type": "integer"},
+                "alive_rate": {"type": "number"}, "avg_latency_ms": {"type": "integer"},
+                "https": {"type": "integer"},
+            },
+        },
+        "description": "查询节点池健康状况：总数、可用数、可用率、平均延迟、协议分布。",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "relay_subscription",
+        "title": "生成订阅地址",
+        "annotations": {"readOnlyHint": True, "destructiveHint": False,
+                        "idempotentHint": True, "openWorldHint": False},
+        "description": ("生成第三方客户端（Clash / Surge / Shadowrocket / Quantumult X / "
+                        "sing-box 等）可直接导入的订阅地址。"),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string",
+                           "enum": ["clash", "surge", "surfboard", "quantumultx",
+                                    "shadowrocket", "v2ray", "hiddify", "links"],
+                           "description": "客户端类型，默认 clash"},
+                "top": {"type": "integer", "description": "只导出评分最高的前 N 个节点"},
+            },
+        },
+    },
+]
+
+
+_REGISTRY_CACHE: Dict[str, str] = {}
+
+
+class ApiError(RuntimeError):
+    pass
+
+
+class Api:
+    """薄 HTTP 客户端：所有工具都走本地控制台 API，不重复实现业务逻辑。"""
+
+    def __init__(self, base: str, timeout: float = 60.0):
+        self.base = base.rstrip("/")
+        self.timeout = timeout
+
+    def get(self, path: str, query: Optional[Dict[str, Any]] = None) -> Any:
+        url = self.base + path
+        if query:
+            clean = {k: v for k, v in query.items() if v not in (None, "")}
+            if clean:
+                url += "?" + urllib.parse.urlencode(clean)
+        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                body = r.read()
+                ctype = r.headers.get("content-type", "")
+        except urllib.error.HTTPError as e:
+            body = e.read()
+            try:
+                return json.loads(body)
+            except ValueError:
+                raise ApiError(f"HTTP {e.code}: {body[:200]!r}") from e
+        except (urllib.error.URLError, OSError) as e:
+            raise ApiError(f"连不上 Relay（{self.base}）：{e}。先启动 "
+                           f"`python -m relayctl serve` 或桌面版本地代理。") from e
+        if "json" in ctype:
+            return json.loads(body or b"{}")
+        return body.decode("utf-8", "replace")
+
+    def delete(self, path: str, query: Optional[Dict[str, Any]] = None) -> Any:
+        url = self.base + path
+        clean = {k: v for k, v in (query or {}).items() if v not in (None, "")}
+        if clean:
+            url += "?" + urllib.parse.urlencode(clean)
+        req = urllib.request.Request(url, method="DELETE",
+                                     headers={"Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                return json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            try:
+                return json.loads(e.read() or b"{}")
+            except ValueError:
+                return {"ok": False, "error": f"HTTP {e.code}"}
+        except (urllib.error.URLError, OSError) as e:
+            raise ApiError(f"连不上 Relay（{self.base}）：{e}") from e
+
+    def post(self, path: str, payload: Dict[str, Any]) -> Any:
+        data = json.dumps(payload).encode()
+        req = urllib.request.Request(self.base + path, data=data, method="POST",
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                return json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            try:
+                return json.loads(e.read() or b"{}")
+            except ValueError:
+                return {"ok": False, "error": f"HTTP {e.code}"}
+
+
+def call_tool_structured(api: Api, name: str, args: Dict[str, Any]):
+    """返回 (文本, 结构化数据|None)。结构化数据给支持 outputSchema 的客户端。"""
+    if name == "relay_nodes":
+        data = api.get("/api/nodes", {"limit": args.get("limit") or 10,
+                                      "proto": args.get("protocol") or "",
+                                      "country": args.get("country") or "",
+                                      "alive": "1"}) or {}
+        items = data.get("items") or []
+        nodes = [{"address": f"{it.get('ip')}:{it.get('port')}",
+                  "protocol": it.get("protocol") or "",
+                  "country": it.get("country") or "",
+                  "latency_ms": int(it.get("latency_ms") or 0),
+                  "score": float(it.get("score") or 0)} for it in items]
+        if not items:
+            return "当前没有可用节点。先在控制台抓取并验证。", {"count": 0, "nodes": []}
+        lines = ["| 节点 | 协议 | 国家 | 延迟 | 评分 |", "| --- | --- | --- | --- | --- |"]
+        for n in nodes:
+            lines.append(f"| {n['address']} | {n['protocol']} | {n['country'] or '-'} | "
+                         f"{n['latency_ms']}ms | {n['score']} |")
+        return "\n".join(lines), {"count": len(nodes), "nodes": nodes}
+    if name == "relay_status":
+        s = api.get("/api/state", {}) or {}
+        c = s.get("counts") or {}
+        struct = {"total": int(c.get("total") or 0), "alive": int(c.get("alive") or 0),
+                  "alive_rate": float(c.get("alive_rate") or 0),
+                  "avg_latency_ms": int(c.get("avg_latency") or 0),
+                  "https": int(c.get("https") or 0)}
+        text = (f"节点 {struct['total']} 个，可用 {struct['alive']} 个"
+                f"（可用率 {struct['alive_rate']}%），平均延迟 "
+                f"{struct['avg_latency_ms']}ms，HTTPS 可用 {struct['https']} 个。")
+        return text, struct
+    return call_tool(api, name, args), None
+
+
+def call_tool(api: Api, name: str, args: Dict[str, Any]) -> str:
+    if name == "relay_fetch":
+        url = (args.get("url") or "").strip()
+        if not url:
+            return "错误：url 不能为空"
+        data = api.get("/api/agent/fetch", {"url": url, "format": "json"})
+        if not isinstance(data, dict):
+            return str(data)[:4000]
+        if not data.get("ok"):
+            return f"取数失败：{data.get('error') or data.get('status')}"
+        return str(data.get("text") or "")[:20000]
+    if name == "relay_nodes":
+        data = api.get("/api/nodes", {"limit": args.get("limit") or 10,
+                                      "proto": args.get("protocol") or "",
+                                      "country": args.get("country") or "",
+                                      "alive": "1"})
+        items = (data or {}).get("items") or []
+        if not items:
+            return "当前没有可用节点。先在控制台抓取并验证。"
+        lines = ["| 节点 | 协议 | 国家 | 延迟 | 评分 |", "| --- | --- | --- | --- | --- |"]
+        for it in items:
+            lines.append(f"| {it.get('ip')}:{it.get('port')} | {it.get('protocol')} | "
+                         f"{it.get('country') or '-'} | {it.get('latency_ms')}ms | "
+                         f"{it.get('score')} |")
+        return "\n".join(lines)
+    if name == "relay_status":
+        s = api.get("/api/state", {}) or {}
+        c = s.get("counts") or {}
+        return (f"节点 {c.get('total')} 个，可用 {c.get('alive')} 个"
+                f"（可用率 {c.get('alive_rate')}%），平均延迟 {c.get('avg_latency')}ms，"
+                f"HTTPS 可用 {c.get('https')} 个。")
+    if name == "relay_subscription":
+        target = args.get("target") or "clash"
+        q = {"target": target}
+        if args.get("top"):
+            q["top"] = args["top"]
+        data = api.get("/api/sub/preview", q)
+        if not isinstance(data, dict) or not data.get("url"):
+            return f"生成失败：{data}"
+        return f"{target} 订阅地址：{data['url']}\n共 {data.get('nodes')} 行。"
+    return f"未知工具：{name}"
+
+
+RESOURCES = [
+    {"uri": "relay://status", "name": "节点池状态", "mimeType": "application/json",
+     "description": "当前节点总数、可用数、可用率与平均延迟"},
+    {"uri": "relay://nodes", "name": "可用节点", "mimeType": "application/json",
+     "description": "按评分排序的可用节点列表（默认前 20 个）"},
+    {"uri": "relay://subscription/clash", "name": "Clash 订阅", "mimeType": "text/yaml",
+     "description": "当前可直接导入 mihomo / Clash Verge 的订阅内容"},
+]
+
+
+def read_resource(api: Api, uri: str) -> str:
+    if uri == "relay://status":
+        d = api.get("/api/state", {}) or {}
+        return json.dumps(d.get("counts") or {}, ensure_ascii=False, indent=2)
+    if uri == "relay://nodes":
+        d = api.get("/api/nodes", {"limit": 20, "alive": "1"}) or {}
+        return json.dumps(d.get("items") or [], ensure_ascii=False, indent=2)
+    if uri.startswith("relay://subscription/"):
+        target = uri.rsplit("/", 1)[-1]
+        d = api.get("/api/sub/preview", {"target": target}) or {}
+        return str(d.get("content") or "")
+    raise KeyError(uri)
+
+
+def registry_tools(api: Api) -> list:
+    """能力注册表里声明了 mcp surface 的，自动变成工具（不写死在这里）。"""
+    try:
+        d = api.get("/api/v1/capabilities", {"surface": "mcp"}) or {}
+    except ApiError:
+        return []
+    known = {t["name"] for t in TOOLS}
+    out = []
+    for cap in d.get("items") or []:
+        suffix = (cap.get("id") or "").split(".", 1)[-1].replace(".", "_")
+        name = "relay_" + suffix
+        if name in known or not suffix:
+            continue
+        _REGISTRY_CACHE[name] = cap["id"]
+        out.append({
+            "name": name,
+            "title": cap.get("title") or name,
+            "description": cap.get("desc") or "",
+            "inputSchema": cap.get("schema") or {"type": "object", "properties": {}},
+            "annotations": cap.get("annotations") or {},
+        })
+    return out
+
+
+def _reply(obj: Dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def _result(mid: Any, result: Dict[str, Any]) -> None:
+    _reply({"jsonrpc": "2.0", "id": mid, "result": result})
+
+
+def _error(mid: Any, code: int, message: str) -> None:
+    _reply({"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}})
+
+
+def serve_stdio(api_base: str) -> int:
+    api = Api(api_base)
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            _error(None, -32700, "parse error")
+            continue
+        method = msg.get("method")
+        mid = msg.get("id")
+        if method == "initialize":
+            _result(mid, {
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {"tools": {"listChanged": False},
+                                 "resources": {"listChanged": False, "subscribe": False}},
+                "serverInfo": SERVER_INFO,
+                "instructions": INSTRUCTIONS,
+            })
+        elif method in ("notifications/initialized", "initialized"):
+            continue
+        elif method == "ping":
+            _result(mid, {})
+        elif method == "tools/list":
+            _result(mid, {"tools": TOOLS + registry_tools(api)})
+        elif method == "resources/list":
+            _result(mid, {"resources": RESOURCES})
+        elif method == "resources/read":
+            uri = ((msg.get("params") or {}).get("uri") or "")
+            try:
+                text = read_resource(api, uri)
+                _result(mid, {"contents": [{"uri": uri, "mimeType": "application/json",
+                                            "text": text}]})
+            except KeyError:
+                _error(mid, -32602, f"unknown resource: {uri}")
+            except ApiError as e:
+                _error(mid, -32603, str(e))
+        elif method == "tools/call":
+            params = msg.get("params") or {}
+            name = params.get("name") or ""
+            args = params.get("arguments") or {}
+            curated = {t["name"] for t in TOOLS}
+            if name not in curated and name not in _REGISTRY_CACHE:
+                _error(mid, -32602, f"unknown tool: {name}")
+                continue
+            if name not in curated and name in _REGISTRY_CACHE:
+                try:
+                    out = api.post(f"/api/v1/call/{_REGISTRY_CACHE[name]}", args or {})
+                    ok = isinstance(out, dict) and out.get("ok")
+                    text = json.dumps(out.get("data") if ok else out, ensure_ascii=False,
+                                      indent=2)
+                    _result(mid, {"content": [{"type": "text", "text": text}],
+                                  "isError": not ok})
+                except ApiError as e:
+                    _result(mid, {"content": [{"type": "text", "text": str(e)}],
+                                  "isError": True})
+                continue
+            try:
+                text, struct = call_tool_structured(api, name, args)
+                payload = {"content": [{"type": "text", "text": text}],
+                           "isError": False}
+                if struct is not None:
+                    payload["structuredContent"] = struct
+                _result(mid, payload)
+            except ApiError as e:
+                _result(mid, {"content": [{"type": "text", "text": str(e)}],
+                              "isError": True})
+        elif mid is not None:
+            _error(mid, -32601, f"unknown method: {method}")
+    return 0

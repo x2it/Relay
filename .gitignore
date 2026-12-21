@@ -12,6 +12,9 @@ dist/
 *.spec.bak
 
 # Runtime data
+# 本地实测产物（节点清单/订阅快照），含个人节点信息，不进版本库
+data/verify/
+data/feeds.json
 data/settings.json
 data/proxies.json
 
@@ -45,3 +48,10 @@ android/.trae/
 
 # Release binaries
 *.apk
+
+# 随包分发的引擎二进制（体积大，按需下载，不入库）
+bin/
+# 本机身份与运行时快照
+data/identity.json
+data/runtime.json
+data/state.json

@@ -91,8 +91,25 @@ class ProxyVpnService : VpnService() {
                 stopVpn()
                 ensureForegroundThenStop()
             }
+            null -> {
+                // 系统回收后重启（START_STICKY）：意图为空，用上次的节点恢复；
+                // 没有可用节点就干净退出，不占着通知栏假装在跑。
+                val proxy = currentProxy
+                if (proxy != null) {
+                    startVpn(proxy)
+                } else {
+                    ensureForegroundThenStop()
+                    return START_NOT_STICKY
+                }
+            }
         }
-        return START_NOT_STICKY
+        // 有活跃隧道时要求系统在进程被回收后重启，避免"锁屏/清后台即断网"
+        return if (vpnJob?.isActive == true) START_STICKY else START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // 从最近任务里划掉应用不等于要断开代理：保持隧道，通知栏提供停止入口
+        super.onTaskRemoved(rootIntent)
     }
 
     /**

@@ -1,0 +1,892 @@
+/* Relay Console · 前端（无构建、无依赖） */
+'use strict';
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+
+const state = {
+  view: 'overview',
+  nodes: { items: [], total: 0, offset: 0, limit: 100, locked: null },
+  filters: { q: '', proto: '', alive: '', https: '', sort: 'score' },
+  selected: new Set(),
+  formats: [],
+  target: 'clash',
+  preview: null,
+  plugins: [],
+  counts: {},
+  pollTimer: null,
+};
+
+const FMT_ICON = { clash: 'C', surge: 'Sg', surfboard: 'Sb', quantumultx: 'QX', shadowrocket: 'SR', v2ray: 'V2', hiddify: 'Hi', links: '↗' };
+
+const VIEW_META = {
+  overview: ['总览', '代理池健康度与一键流程'],
+  nodes: ['节点', '筛选、锁定、批量验证与导出'],
+  web: ['Web', '打不开的页面，经节点打开'],
+  distribute: ['分发', '一键生成第三方客户端订阅'],
+  import: ['导入', '自动识别任何客户端配置'],
+  agent: ['Agent', 'MCP 接口与可验证节点包'],
+  extensions: ['扩展', '按能力清单自动生成的面板'],
+  plugins: ['插件', '热插拔：关掉即卸载'],
+};
+
+/* ---------------- 基础工具 ---------------- */
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+async function api(path, opts = {}) {
+  const init = { method: opts.method || 'GET', headers: {} };
+  if (opts.body !== undefined) {
+    init.body = typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body);
+    init.headers['Content-Type'] = opts.raw ? 'text/plain' : 'application/json';
+  }
+  const res = await fetch(path, init);
+  let data = null;
+  const ct = res.headers.get('content-type') || '';
+  if (ct.includes('json')) data = await res.json();
+  else data = await res.text();
+  if (!res.ok) {
+    const detail = data && data.detail ? data.detail : (typeof data === 'string' ? data : `HTTP ${res.status}`);
+    const err = new Error(detail);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+let toastSeq = 0;
+function toast(msg, kind = '') {
+  const el = document.createElement('div');
+  el.className = 'toast ' + kind;
+  el.innerHTML = `<span class="ic">${kind === 'ok' ? '✓' : kind === 'bad' ? '✕' : 'ℹ'}</span><span>${esc(msg)}</span>`;
+  $('#toasts').appendChild(el);
+  const id = ++toastSeq;
+  setTimeout(() => { if (el.parentNode) el.remove(); }, 3200);
+  return id;
+}
+function debounce(fn, ms = 260) {
+  let t;
+  return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
+async function copy(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch (_) {}
+    ta.remove();
+  }
+  toast('已复制到剪贴板', 'ok');
+}
+const fmtMs = v => (v ? `${Math.round(v)} ms` : '—');
+const fmtSpeed = v => (v ? `${(v / 128).toFixed(v > 1280 ? 0 : 1)} MB/s` : '—');
+const latClass = v => (!v ? '' : v < 500 ? 'good' : v < 1500 ? 'warn' : 'bad');
+
+/* ---------------- 路由 ---------------- */
+function setView(name, push = true) {
+  if (!VIEW_META[name]) name = 'overview';
+  state.view = name;
+  $$('.view').forEach(v => { v.hidden = v.id !== 'view-' + name; });
+  $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.view === name));
+  const [title, sub] = VIEW_META[name];
+  $('#pageTitle').textContent = title;
+  $('#pageSub').textContent = sub;
+  if (push && location.hash.slice(1) !== name) history.replaceState(null, '', '#' + name);
+  if (name === 'nodes') loadNodes(true);
+  if (name === 'distribute' && !state.formats.length) initDistribute();
+  if (name === 'plugins') loadPlugins();
+  if (name === 'web') loadWeb();
+  if (name === 'agent') loadAgent();
+  if (name === 'extensions') loadExtensions();
+  $('.scroll').scrollTop = 0;
+}
+
+/* ---------------- 总览 ---------------- */
+async function loadState() {
+  const s = await api('/api/state');
+  state.counts = s.counts || {};
+  const c = state.counts;
+  $('#sTotal').textContent = c.total ?? '—';
+  $('#sTotalFoot').textContent = c.total ? `${(c.by_proto && Object.keys(c.by_proto).length) || 0} 种协议` : '还没有节点';
+  $('#sAlive').innerHTML = `${c.alive ?? '—'}<small>/ ${c.total ?? 0}</small>`;
+  $('#sAliveFoot').textContent = c.alive_rate != null ? `可用率 ${c.alive_rate}%` : '';
+  $('#sLat').innerHTML = c.avg_latency ? `${c.avg_latency}<small>ms</small>` : '—';
+  $('#sLatFoot').textContent = c.alive ? '可用节点平均延迟' : '先验证一批节点';
+  $('#sHttps').innerHTML = `${c.https ?? '—'}<small>个</small>`;
+  $('#sHttpsFoot').textContent = c.https ? '可访问 HTTPS 站点' : 'HTTPS 探测未通过';
+
+  const bars = $('#protoBars');
+  const entries = Object.entries(c.by_proto || {});
+  const max = Math.max(1, ...entries.map(e => e[1]));
+  bars.innerHTML = entries.length ? entries.map(([k, v]) => `
+    <div class="bar-row">
+      <span class="bar-label">${esc(k)}</span>
+      <span class="bar-track"><span class="bar-fill" style="width:${Math.max(4, (v / max) * 100)}%"></span></span>
+      <span class="bar-num">${v}</span>
+    </div>`).join('') : '<div class="empty">还没有数据，点右上角「一键流程」开始</div>';
+
+  const top = s.top || [];
+  $('#topList').innerHTML = top.length ? top.map((p, i) => `
+    <div class="top-row" data-id="${p.id}">
+      <span class="rank ${i === 0 ? 'top1' : ''}">${i + 1}</span>
+      <div class="row-grow">
+        <div class="top-name">${esc(p.ip)}:${p.port}</div>
+        <div class="top-sub">${esc(p.protocol.toUpperCase())} · ${esc(p.country || '—')} · 评分 ${p.score}</div>
+      </div>
+      <span class="pill ${latClass(p.latency_ms)}"><i class="d"></i>${fmtMs(p.latency_ms)}</span>
+    </div>`).join('') : '<div class="empty">没有可用节点</div>';
+
+  const recent = (s.recent || []).slice().reverse();
+  $('#recentList').innerHTML = recent.length ? recent.map(r => `
+    <div class="recent-row">
+      <div class="row-grow">
+        <div class="top-name">${esc(r.host || '-')}</div>
+        <div class="top-sub">${esc(r.method || 'GET')} · ${esc(r.via || 'proxy')}</div>
+      </div>
+      <span class="pill ${r.ok ? 'good' : 'bad'}">${r.ok ? 'OK' : 'FAIL'}</span>
+    </div>`).join('') : '<div class="empty">还没有经过本机代理的请求</div>';
+
+  renderTasks(s.tasks || [], s.starting);
+  $('#statusDot').className = 'dot ' + (c.total ? 'ok' : '');
+  $('#uptime').textContent = s.uptime != null ? 'uptime ' + formatUptime(s.uptime) : '';
+  if (s.plugins) state.plugins = s.plugins;
+}
+
+function formatUptime(s) {
+  if (s < 60) return s + 's';
+  if (s < 3600) return Math.floor(s / 60) + 'm';
+  return Math.floor(s / 3600) + 'h' + Math.floor((s % 3600) / 60) + 'm';
+}
+
+function renderTasks(active, _x) {
+  const box = $('#taskList');
+  api('/api/tasks').then(d => {
+    const items = (d.items || []).slice(0, 6);
+    $('#taskHint').textContent = d.active.length ? `${d.active.length} 个进行中` : '最近执行';
+    box.innerHTML = items.length ? items.map(t => `
+      <div class="task-row">
+        <span class="dot ${t.state === 'done' ? 'ok' : t.state === 'failed' ? 'bad' : ''}"></span>
+        <div class="row-grow">
+          <div class="top-name">${esc(t.name)}</div>
+          <div class="top-sub">${esc(t.message || '')}</div>
+        </div>
+        <span class="badge ${t.state === 'done' ? 'ok' : t.state === 'failed' ? 'bad' : 'warn'}">
+          ${t.state === 'running' ? `${t.progress}/${t.total || '?'}` : t.state === 'done' ? '完成' : '失败'}
+        </span>
+      </div>`).join('') : '<div class="empty">暂无任务</div>';
+  }).catch(() => {});
+  const chip = $('#taskChip');
+  if (active.length) {
+    chip.hidden = false;
+    $('#taskText').textContent = `${active[0].name} ${active[0].progress}/${active[0].total || '?'}`;
+    if (!state.pollTimer) state.pollTimer = setInterval(pollTasks, 1800);
+  } else {
+    chip.hidden = true;
+    if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+  }
+}
+
+async function pollTasks() {
+  try {
+    const d = await api('/api/tasks');
+    if (!d.active.length) {
+      renderTasks([], true);
+      loadState();
+      if (state.view === 'nodes') loadNodes(true);
+      return;
+    }
+    $('#taskText').textContent = `${d.active[0].name} ${d.active[0].progress}/${d.active[0].total || '?'}`;
+    $('#taskChip').hidden = false;
+  } catch (e) { /* ignore */ }
+}
+
+/* ---------------- 节点 ---------------- */
+function nodeQuery(extra = {}) {
+  const p = new URLSearchParams();
+  const f = state.filters;
+  Object.entries({ ...f, limit: state.nodes.limit, offset: state.nodes.offset, ...extra })
+    .forEach(([k, v]) => { if (v !== '' && v != null) p.set(k, v); });
+  return '/api/nodes?' + p.toString();
+}
+
+async function loadNodes(reset = false) {
+  if (reset) state.nodes.offset = 0;
+  const d = await api(nodeQuery());
+  state.nodes.total = d.total;
+  state.nodes.locked = d.locked;
+  state.nodes.items = reset ? d.items : state.nodes.items.concat(d.items);
+  renderNodes();
+}
+
+function renderNodes() {
+  const body = $('#nodeBody');
+  const items = state.nodes.items;
+  if (!items.length) {
+    body.innerHTML = `<tr><td colspan="9"><div class="empty">没有匹配的节点${state.filters.q ? '，换个关键词试试' : '，先去抓取或导入一批'}</div></td></tr>`;
+  } else {
+    body.innerHTML = items.map(p => {
+      const sel = state.selected.has(p.id);
+      return `<tr data-id="${p.id}" class="${sel ? 'selected' : ''}">
+        <td class="cb"><input type="checkbox" ${sel ? 'checked' : ''} aria-label="选择节点"></td>
+        <td>
+          <div class="node-addr">${esc(p.ip)}:${p.port}</div>
+          <div class="node-sub">${p.last_check ? esc(p.last_check) : '未测速'}${p.source ? ' · ' + esc(p.source) : ''}</div>
+        </td>
+        <td><span class="badge">${esc((p.protocol || '').toUpperCase())}</span></td>
+        <td>${esc(p.country || '—')}</td>
+        <td class="num"><span class="pill ${latClass(p.latency_ms)}"><i class="d"></i>${fmtMs(p.latency_ms)}</span></td>
+        <td class="num">${fmtSpeed(p.speed_kbps)}</td>
+        <td>
+          <div class="score-bar">
+            <span class="score-track"><span class="score-fill" style="width:${Math.max(2, p.score)}%"></span></span>
+            <span class="score-num">${p.score}</span>
+          </div>
+        </td>
+        <td>
+          ${state.nodes.locked === p.id
+            ? '<span class="badge ok">已锁定</span>'
+            : p.https_ok ? '<span class="badge ok">HTTPS</span>'
+            : p.alive ? '<span class="badge warn">仅 HTTP</span>'
+            : '<span class="badge bad">不可用</span>'}
+        </td>
+        <td class="num">
+          <button class="btn ghost sm" data-act="lock" data-id="${p.id}">${state.nodes.locked === p.id ? '解锁' : '锁定'}</button>
+        </td>
+      </tr>`;
+    }).join('');
+  }
+  $('#tableInfo').textContent = `共 ${state.nodes.total} 个节点，已加载 ${items.length}`;
+  $('#moreBtn').hidden = items.length >= state.nodes.total;
+  updateBulk();
+}
+
+function updateBulk() {
+  const n = state.selected.size;
+  $('#bulkbar').hidden = n === 0;
+  $('#bulkText').textContent = `已选 ${n} 个节点`;
+  const all = state.nodes.items.length && state.nodes.items.every(p => state.selected.has(p.id));
+  $('#checkAll').checked = !!all;
+}
+
+/* ---------------- 分发 ---------------- */
+async function initDistribute() {
+  try {
+    const d = await api('/api/sub/formats');
+    state.formats = d.items || [];
+    renderFormats();
+    if (!state.target && state.formats.length) state.target = state.formats[0].id;
+    selectFormat(state.target);
+  } catch (e) {
+    $('#formatGrid').innerHTML = `<div class="empty">订阅插件未启用：${esc(e.message)}</div>`;
+    $('#previewCode').textContent = '插件已停用，/api/sub/* 已卸载。到「插件」页重新开启即可。';
+  }
+}
+
+function renderFormats() {
+  $('#formatGrid').innerHTML = state.formats.map(f => `
+    <button class="format-card ${f.id === state.target ? 'active' : ''}" data-target="${f.id}">
+      <span class="format-ico">${esc(FMT_ICON[f.id] || f.id.slice(0, 2).toUpperCase())}</span>
+      <span>
+        <span class="format-name">${esc(f.name)}</span>
+        <span class="format-sub">${esc(f.capability.join(' · '))}</span>
+      </span>
+    </button>`).join('');
+}
+
+function subParams() {
+  const p = { target: state.target };
+  const top = parseInt($('#pTop').value || '0', 10);
+  const lat = parseInt($('#pLat').value || '0', 10);
+  if (top > 0) p.top = top;
+  if (lat > 0) p.max_latency = lat;
+  if ($('#pHttps').checked) p.https = 1;
+  p.smart = $('#pSmart').checked ? 1 : 0;
+  return p;
+}
+
+async function selectFormat(id) {
+  state.target = id;
+  $$('.format-card').forEach(c => c.classList.toggle('active', c.dataset.target === id));
+  await refreshPreview();
+}
+
+const refreshPreview = debounce(async () => {
+  const params = subParams();
+  try {
+    const d = await api('/api/sub/preview', { method: 'POST', body: params });
+    state.preview = d;
+    $('#previewTitle').textContent = (state.formats.find(f => f.id === params.target) || {}).name || params.target;
+    $('#previewMeta').textContent = `${d.content.split('\n').length} 行 · ${(new Blob([d.content]).size / 1024).toFixed(1)} KB`;
+    $('#previewCode').textContent = d.content.length > 6000 ? d.content.slice(0, 6000) + '\n… 已截断预览，下载或复制可得完整内容' : d.content;
+    $('#subUrl').value = d.url;
+    $('#qrUrl').textContent = d.url;
+    $('#previewNotes').innerHTML = (d.notes || []).map(n => `<div class="note-line">${esc(n)}</div>`).join('');
+    loadQr();
+  } catch (e) {
+    $('#previewMeta').textContent = '生成失败';
+    $('#previewCode').textContent = e.message;
+  }
+}, 220);
+
+function loadQr() {
+  const params = subParams();
+  const qs = new URLSearchParams(params).toString();
+  const box = $('#qrBox');
+  box.innerHTML = '<span class="empty">生成中…</span>';
+  const img = new Image();
+  fetch('/api/sub/qr?' + qs).then(r => {
+    if (!r.ok) throw new Error('二维码不可用');
+    return r.text();
+  }).then(svg => { box.innerHTML = svg; }).catch(err => {
+    box.innerHTML = `<span class="empty">${esc(err.message)}</span>`;
+  });
+}
+
+/* ---------------- 导入 ---------------- */
+async function detectImport() {
+  const text = $('#importText').value;
+  if (!text.trim()) {
+    $('#detectBadge').textContent = '等待输入';
+    $('#detectBadge').className = 'badge';
+    $('#btnImport').disabled = true;
+    $('#importResult').innerHTML = '<div class="empty">粘贴内容后自动识别，导入前会先告诉你新增多少、重复多少</div>';
+    $('#importHint').textContent = '—';
+    return;
+  }
+  try {
+    const f = await api('/api/import/detect', { method: 'POST', body: text, raw: true });
+    $('#detectBadge').textContent = '识别为 ' + labelFormat(f.format);
+    $('#detectBadge').className = 'badge ' + (f.format === 'unknown' || f.format === 'empty' ? 'warn' : 'ok');
+  } catch (e) { /* ignore */ }
+  await previewImport();
+}
+
+const previewImport = debounce(async () => {
+  const text = $('#importText').value;
+  if (!text.trim()) return;
+  try {
+    const d = await api('/api/import', { method: 'POST', body: { text, apply: false } });
+    const box = $('#importResult');
+    $('#btnImport').disabled = d.count === 0;
+    $('#importHint').textContent = `${d.count} 个可导入 · 新增 ${d.added} · 重复 ${d.dup}`;
+    box.innerHTML = `
+      <div class="result-head">
+        <span class="badge ok">${esc(labelFormat(d.format))}</span>
+        <span class="hint">${esc(d.notes && d.notes[0] || '')}</span>
+      </div>
+      <div class="result-stats">
+        <div class="result-stat"><b>${d.count}</b><span>解析出的节点</span></div>
+        <div class="result-stat"><b>${d.added}</b><span>将新增</span></div>
+        <div class="result-stat"><b>${d.dup}</b><span>已存在</span></div>
+      </div>
+      ${d.skipped && d.skipped.length ? `<div class="note-line">已跳过：${esc(d.skipped.slice(0, 4).join('、'))}</div>` : ''}
+      <div class="preview-list">${d.preview.map(p => `
+        <div class="preview-item"><span>${esc(p.protocol.toUpperCase())}</span><span>${esc(p.ip)}:${p.port}</span><span class="dim">${esc(p.country || '')}</span></div>
+      `).join('')}</div>`;
+  } catch (e) {
+    $('#importResult').innerHTML = `<div class="note-line">${esc(e.message)}</div>`;
+  }
+}, 320);
+
+function labelFormat(f) {
+  return ({
+    clash: 'Clash / mihomo YAML', singbox: 'sing-box / Hiddify JSON', surge: 'Surge 配置',
+    quanx: 'Quantumult X 配置', links: '分享链接列表', base64: 'base64 订阅',
+    relayjson: 'Relay JSON', csv: 'CSV', plain: 'ip:port 列表',
+    unknown: '未识别', empty: '空内容',
+  }[f] || f);
+}
+
+/* ---------------- 插件 ---------------- */
+async function loadPlugins() {
+  try {
+    const d = await api('/api/plugins');
+    state.plugins = d.items;
+    $('#pluginList').innerHTML = d.items.map(p => `
+      <div class="plugin-card ${p.enabled ? '' : 'off'}">
+        <div class="plugin-top">
+          <span class="plugin-name">${esc(p.name)}</span>
+          <span class="badge ${p.state === 'loaded' ? 'ok' : p.state === 'waiting' ? 'warn' : 'bad'}">${esc(p.state)}</span>
+          <label class="switch-row">
+            <input type="checkbox" data-pid="${esc(p.id)}" ${p.enabled ? 'checked' : ''}>
+            <i class="switch"></i>
+          </label>
+        </div>
+        <div class="plugin-desc">${esc(p.description || '')}</div>
+        <div class="plugin-tags">
+          ${(p.inject || []).map(i => `<span class="tag">依赖 ${esc(i)}</span>`).join('')}
+          ${(p.provides || []).map(i => `<span class="tag">提供 ${esc(i)}</span>`).join('')}
+        </div>
+      </div>`).join('');
+  } catch (e) {
+    $('#pluginList').innerHTML = `<div class="note-line">${esc(e.message)}</div>`;
+  }
+}
+
+async function togglePlugin(pid, on) {
+  try {
+    const d = await api(`/api/plugins/${pid}/toggle`, { method: 'POST', body: {} });
+    toast(`${on ? '已启用' : '已卸载'} ${pid}（state=${d.state || (d.enabled ? 'loaded' : 'unmounted')}）`, 'ok');
+    await loadPlugins();
+    if (state.view === 'distribute') initDistribute();
+    loadState();
+  } catch (e) {
+    toast('切换失败：' + e.message, 'bad');
+    await loadPlugins();
+  }
+}
+
+/* ---------------- 抽屉 ---------------- */
+async function openDrawer(id) {
+  let p = state.nodes.items.find(x => x.id === id);
+  if (!p) return;
+  $('#drawerTitle').textContent = `${p.protocol.toUpperCase()} ${p.ip}:${p.port}`;
+  $('#drawerBody').innerHTML = `
+    <div class="kv"><span class="k">地址</span><span class="v">${esc(p.ip)}:${p.port}</span></div>
+    <div class="kv"><span class="k">协议</span><span class="v">${esc(p.protocol)}</span></div>
+    <div class="kv"><span class="k">国家</span><span class="v">${esc(p.country || '—')}</span></div>
+    <div class="kv"><span class="k">延迟</span><span class="v">${fmtMs(p.latency_ms)}</span></div>
+    <div class="kv"><span class="k">速度</span><span class="v">${fmtSpeed(p.speed_kbps)}</span></div>
+    <div class="kv"><span class="k">评分</span><span class="v">${p.score}</span></div>
+    <div class="kv"><span class="k">HTTPS</span><span class="v">${p.https_ok ? '可用' : '不可用'}</span></div>
+    <div class="kv"><span class="k">来源</span><span class="v">${esc(p.source || '—')}</span></div>
+    <div class="kv"><span class="k">最近验证</span><span class="v">${esc(p.last_check || '未验证')}</span></div>
+    <div style="display:flex;gap:8px;margin-top:6px">
+      <button class="btn ghost sm" id="drawerLock">${state.nodes.locked === p.id ? '解锁' : '锁定此节点'}</button>
+      <button class="btn ghost sm" id="drawerCheck">验证</button>
+      <button class="btn danger sm" id="drawerDel">删除</button>
+    </div>`;
+  $('#drawer').hidden = false;
+  $('#drawerLock').onclick = async () => {
+    await api('/api/nodes/lock', { method: 'POST', body: { id: state.nodes.locked === p.id ? null : p.id } });
+    toast(state.nodes.locked === p.id ? '已解锁' : '已锁定该节点', 'ok');
+    $('#drawer').hidden = true;
+    loadNodes(true);
+  };
+  $('#drawerCheck').onclick = async () => {
+    await api('/api/nodes/check', { method: 'POST', body: { scope: 'ids', ids: [p.id] } });
+    toast('已提交验证', 'ok');
+    renderTasks([{ name: '验证节点', progress: 0, total: 1 }], true);
+  };
+  $('#drawerDel').onclick = async () => {
+    if (!confirm('删除这个节点？')) return;
+    await api('/api/nodes/delete', { method: 'POST', body: { ids: [p.id] } });
+    $('#drawer').hidden = true;
+    toast('已删除', 'ok');
+    loadNodes(true);
+    loadState();
+  };
+}
+
+/* ---------------- 事件绑定 ---------------- */
+function bind() {
+  $$('.nav-item').forEach(a => a.addEventListener('click', e => {
+    e.preventDefault();
+    setView(a.dataset.view);
+  }));
+  window.addEventListener('hashchange', () => setView(location.hash.slice(1) || 'overview', false));
+
+  // 主题
+  const saved = localStorage.getItem('relay-theme');
+  if (saved) document.documentElement.dataset.theme = saved;
+  $('#themeBtn').onclick = () => {
+    const cur = document.documentElement.dataset.theme;
+    const next = cur === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem('relay-theme', next);
+  };
+  $('#refreshBtn').onclick = () => { loadState(); if (state.view === 'nodes') loadNodes(true); toast('已刷新'); };
+
+  // 一键流程
+  $('#btnFlow').onclick = async () => {
+    try {
+      await api('/api/fetch', { method: 'POST', body: {} });
+      toast('已开始抓取 44 个源', 'ok');
+      pollTasks();
+      setTimeout(async () => {
+        try {
+          await api('/api/nodes/check', { method: 'POST', body: { scope: 'untested' } });
+          toast('抓取完成，开始验证未测节点', 'ok');
+        } catch (e) { toast('验证未启动：' + e.message, 'bad'); }
+        loadState();
+      }, 1200);
+    } catch (e) {
+      toast(e.status === 409 ? '独立调试模式不支持抓取，请在 Relay 主程序里打开控制台' : '启动失败：' + e.message, 'bad');
+    }
+  };
+  $('#btnCheck').onclick = async () => {
+    try {
+      await api('/api/nodes/check', { method: 'POST', body: { scope: 'untested' } });
+      toast('已提交验证', 'ok');
+      pollTasks();
+    } catch (e) { toast(e.message, 'bad'); }
+  };
+
+  // 节点筛选
+  const reload = () => { state.selected.clear(); loadNodes(true); };
+  $('#searchInput').addEventListener('input', debounce(e => { state.filters.q = e.target.value.trim(); reload(); }, 260));
+  $('#filters').addEventListener('click', e => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+    $$('#filters .chip').forEach(c => c.classList.remove('active'));
+    chip.classList.add('active');
+    const k = chip.dataset.k, v = chip.dataset.v;
+    if (k === 'alive') state.filters.alive = v;
+    if (k === 'https') state.filters.https = v;
+    if (k === 'proto') state.filters.proto = v;
+    reload();
+  });
+  $('#sortSelect').onchange = e => { state.filters.sort = e.target.value; reload(); };
+  $('#moreBtn').onclick = () => { state.nodes.offset += state.nodes.limit; loadNodes(false); };
+
+  $('#checkAll').onchange = e => {
+    if (e.target.checked) state.nodes.items.forEach(p => state.selected.add(p.id));
+    else state.selected.clear();
+    renderNodes();
+  };
+  $('#nodeBody').addEventListener('change', e => {
+    if (e.target.type !== 'checkbox') return;
+    const tr = e.target.closest('tr');
+    const id = tr.dataset.id;
+    if (e.target.checked) state.selected.add(id); else state.selected.delete(id);
+    tr.classList.toggle('selected', e.target.checked);
+    updateBulk();
+  });
+  $('#nodeBody').addEventListener('click', async e => {
+    const btn = e.target.closest('button[data-act="lock"]');
+    if (btn) {
+      const id = btn.dataset.id;
+      const lock = state.nodes.locked !== id;
+      await api('/api/nodes/lock', { method: 'POST', body: { id: lock ? id : null } });
+      toast(lock ? '已锁定' : '已解锁', 'ok');
+      loadNodes(true);
+      return;
+    }
+    if (e.target.closest('td.cb')) return;
+    const tr = e.target.closest('tr[data-id]');
+    if (tr) openDrawer(tr.dataset.id);
+  });
+  $('#bulkClear').onclick = () => { state.selected.clear(); renderNodes(); };
+  $('#bulkDelete').onclick = async () => {
+    if (!confirm(`删除选中的 ${state.selected.size} 个节点？`)) return;
+    const d = await api('/api/nodes/delete', { method: 'POST', body: { ids: [...state.selected] } });
+    toast(`已删除 ${d.removed} 个`, 'ok');
+    state.selected.clear();
+    loadNodes(true); loadState();
+  };
+  $('#bulkCheck').onclick = async () => {
+    await api('/api/nodes/check', { method: 'POST', body: { scope: 'ids', ids: [...state.selected] } });
+    toast('已提交验证', 'ok'); pollTasks();
+  };
+  $('#bulkExport').onclick = () => {
+    const ids = [...state.selected];
+    const rows = state.nodes.items.filter(p => ids.includes(p.id))
+      .map(p => `${p.protocol}://${p.ip}:${p.port}`).join('\n');
+    copy(rows || '没有可导出的节点');
+  };
+
+  // 分发
+  $('#formatGrid').addEventListener('click', e => {
+    const card = e.target.closest('.format-card');
+    if (card) selectFormat(card.dataset.target);
+  });
+  ['pTop', 'pLat'].forEach(id => $('#' + id).addEventListener('input', refreshPreview));
+  ['pHttps', 'pSmart'].forEach(id => $('#' + id).addEventListener('change', refreshPreview));
+  $('#btnCopyUrl').onclick = () => copy($('#subUrl').value);
+  $('#btnCopyContent').onclick = () => state.preview ? copy(state.preview.content) : toast('还没有内容', 'bad');
+  $('#btnDownload').onclick = () => {
+    const params = new URLSearchParams(subParams()).toString();
+    location.href = '/api/export?' + params;
+  };
+
+  // 导入
+  const importText = $('#importText');
+  importText.addEventListener('input', debounce(() => { detectImport(); }, 350));
+  importText.addEventListener('dragover', e => { e.preventDefault(); importText.classList.add('dragover'); });
+  importText.addEventListener('dragleave', () => importText.classList.remove('dragover'));
+  importText.addEventListener('drop', e => {
+    e.preventDefault(); importText.classList.remove('dragover');
+    const file = e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) readFile(file);
+    else if (e.dataTransfer.getData('text')) { importText.value = e.dataTransfer.getData('text'); detectImport(); }
+  });
+  $('#fileInput').onchange = e => { if (e.target.files[0]) readFile(e.target.files[0]); };
+  $('#btnPaste').onclick = async () => {
+    try {
+      const t = await navigator.clipboard.readText();
+      importText.value = t; detectImport();
+    } catch (e) { toast('浏览器不允许读取剪贴板，请手动粘贴', 'bad'); }
+  };
+  const goInput = $('#goInput');
+  if (goInput) {
+    goInput.addEventListener('keydown', e => { if (e.key === 'Enter') openGo(false); });
+    $('#btnGo').onclick = () => openGo(false);
+    $('#btnGoRaw').onclick = () => openGo(true);
+    $('#btnCopyPac').onclick = () => copy(state.pac || (location.origin + '/pac'));
+  }
+  if ($('#btnCopyMcp')) $('#btnCopyMcp').onclick = () => copy(state.mcpConfig || '');
+  if ($('#btnSkill')) $('#btnSkill').onclick = () => window.open('/api/skill', '_blank', 'noopener');
+  if ($('#btnBundle')) $('#btnBundle').onclick = exportBundle;
+  if ($('#btnReloadCaps')) $('#btnReloadCaps').onclick = loadExtensions;
+  if ($('#peerFile')) $('#peerFile').onchange = e => {
+    const f = e.target.files[0];
+    if (f) importBundle(f);
+    e.target.value = '';
+  };
+  $('#btnClearImport').onclick = () => { importText.value = ''; detectImport(); };
+  $('#btnImport').onclick = async () => {
+    const text = importText.value.trim();
+    if (!text) return;
+    $('#btnImport').disabled = true;
+    try {
+      const d = await api('/api/import', { method: 'POST', body: { text, apply: true } });
+      toast(`导入完成：新增 ${d.added} 个，重复 ${d.dup} 个`, 'ok');
+      importText.value = '';
+      detectImport();
+      loadState();
+      setView('nodes');
+    } catch (e) {
+      toast('导入失败：' + e.message, 'bad');
+      $('#btnImport').disabled = false;
+    }
+  };
+
+  // 插件
+  $('#pluginList').addEventListener('change', e => {
+    if (e.target.type === 'checkbox' && e.target.dataset.pid) {
+      togglePlugin(e.target.dataset.pid, e.target.checked);
+    }
+  });
+
+  $('#drawerClose').onclick = () => { $('#drawer').hidden = true; };
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { $('#drawer').hidden = true; }
+    if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+      e.preventDefault();
+      setView('nodes');
+      setTimeout(() => $('#searchInput').focus(), 60);
+    }
+  });
+}
+
+function readFile(file) {
+  const reader = new FileReader();
+  reader.onload = () => { $('#importText').value = String(reader.result || ''); detectImport(); };
+  reader.readAsText(file);
+}
+
+
+/* ---------------- Web 端 ---------------- */
+const GO_KEY = 'relay.go.history';
+
+function goHistory() {
+  try { return JSON.parse(localStorage.getItem(GO_KEY) || '[]'); } catch (e) { return []; }
+}
+function pushHistory(url) {
+  const list = [url, ...goHistory().filter(u => u !== url)].slice(0, 12);
+  try { localStorage.setItem(GO_KEY, JSON.stringify(list)); } catch (e) {}
+  renderHistory();
+}
+function renderHistory() {
+  const list = goHistory();
+  const box = $('#goHistory');
+  if (!box) return;
+  box.innerHTML = list.length ? list.map(u => `
+    <a class="go-row" href="/go?url=${encodeURIComponent(u)}" target="_blank" rel="noreferrer">
+      <span class="go-host">${esc(u.replace(/^https?:\/\//, '').split('/')[0])}</span>
+      <span class="go-url">${esc(u)}</span>
+    </a>`).join('') : '<div class="empty">还没有记录</div>';
+}
+function normalizeUrl(v) {
+  v = (v || '').trim();
+  if (!v) return '';
+  if (!/^https?:\/\//i.test(v)) v = 'https://' + v;
+  return v;
+}
+function openGo(raw) {
+  const url = normalizeUrl($('#goInput').value);
+  if (!url) { toast('先填一个网址', 'bad'); return; }
+  pushHistory(url);
+  const base = raw ? '/go/raw?url=' : '/go?url=';
+  window.open(base + encodeURIComponent(url), '_blank', 'noopener');
+}
+async function loadWeb() {
+  renderHistory();
+  try {
+    const d = await api('/api/webproxy/presets');
+    const box = $('#presetChips');
+    if (box) {
+      box.innerHTML = (d.items || []).map(it =>
+        `<button class="chip preset" data-url="${esc(it.url)}">${esc(it.name)}<em>${esc(it.tag)}</em></button>`).join('');
+      $$('.chip.preset').forEach(b => b.onclick = () => {
+        $('#goInput').value = b.dataset.url;
+        openGo(false);
+      });
+    }
+    const g = $('#goGateway');
+    if (g) g.textContent = d.gateway ? `出口 ${d.gateway} · PAC ${d.pac}` : `独立模式（直连取数）· PAC ${d.pac}`;
+    state.pac = d.pac;
+  } catch (e) { toast('读取 Web 端能力失败：' + e.message, 'bad'); }
+}
+
+/* ---------------- Agent ---------------- */
+const MCP_TOOL_DESC = {
+  relay_fetch: '取一个打不开的 URL 的正文',
+  relay_nodes: '列可用节点（含评分/延迟）',
+  relay_status: '节点池健康状况',
+  relay_subscription: '生成订阅地址',
+};
+async function loadAgent() {
+  try {
+    const d = await api('/api/mcp/config');
+    const text = JSON.stringify(d.config, null, 2);
+    $('#mcpConfig').textContent = text;
+    state.mcpConfig = text;
+    $('#mcpTools').innerHTML = (d.tools || []).map(t => `
+      <div class="tool-card">
+        <code>${esc(t)}</code>
+        <span>${esc(MCP_TOOL_DESC[t] || '')}</span>
+      </div>`).join('');
+  } catch (e) { $('#mcpConfig').textContent = '读取失败：' + e.message; }
+  try {
+    const m = await api('/api/v1/meta');
+    state.meta = m;
+    $('#identBox').innerHTML = `
+      <div class="kv"><span>发布者</span><b>${esc(m.publisher)}</b></div>
+      <div class="kv"><span>公钥指纹</span><b class="mono">${esc(m.fingerprint)}</b></div>
+      <div class="kv"><span>出口</span><b class="mono">${esc(m.gateway || '独立模式')}</b></div>
+      <div class="kv"><span>能力</span><b>${esc((m.capabilities || []).join(' · '))}</b></div>
+      <div class="kv"><span>节点</span><b>${esc((m.counts || {}).total ?? '—')} 个</b></div>`;
+  } catch (e) { /* 忽略 */ }
+  try {
+    const spec = await api('/api/v1/openapi.json');
+    const rows = Object.entries(spec.paths || {}).slice(0, 10).map(([p, ops]) => {
+      const methods = Object.keys(ops).map(m => m.toUpperCase());
+      const summary = (Object.values(ops)[0] || {}).summary || '';
+      return `<div class="ep-row">
+        <span class="ep-methods">${methods.map(m => `<i class="m m-${m.toLowerCase()}">${m}</i>`).join('')}</span>
+        <code>${esc(p)}</code>
+        <span class="ep-sum">${esc(summary)}</span>
+      </div>`;
+    }).join('');
+    $('#endpointList').innerHTML = rows || '<div class="empty">没有接口</div>';
+  } catch (e) { /* 忽略 */ }
+}
+async function exportBundle() {
+  try {
+    const d = await api('/api/v1/federation/bundle?limit=500');
+    const blob = new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `relay-bundle-${(d.hash || '').slice(0, 8)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast(`已导出 ${d.count} 个节点，签名 ${d.sig.slice(0, 12)}…`, 'ok');
+  } catch (e) { toast('导出失败：' + e.message, 'bad'); }
+}
+async function importBundle(file) {
+  try {
+    const text = await file.text();
+    const bundle = JSON.parse(text);
+    const res = await api('/api/v1/federation/exchange', { method: 'POST', body: { bundle } });
+    $('#peerOut').innerHTML = `
+      <div class="kv"><span>验签</span><b class="ok">通过</b></div>
+      <div class="kv"><span>发布者</span><b>${esc(res.publisher)} <span class="mono dim">${esc(res.fingerprint)}</span></b></div>
+      <div class="kv"><span>新增 / 重复</span><b>${res.added} / ${res.dup}</b></div>
+      <div class="kv"><span>合并后</span><b>${res.total} 个节点</b></div>`;
+    toast(`已合并 ${res.added} 个节点`, 'ok');
+    loadAgent();
+  } catch (e) {
+    $('#peerOut').innerHTML = `<div class="kv"><span>结果</span><b class="bad">${esc(e.message)}</b></div>`;
+    toast('导入失败：' + e.message, 'bad');
+  }
+}
+
+/* ---------------- 扩展：按清单渲染，不写死任何业务 ---------------- */
+function renderBlock(b, data) {
+  const src = b.source ? (data || {})[b.source] : data;
+  if (b.type === 'stats') {
+    const fields = b.fields || [];
+    return `<div class="stat-grid">${fields.map(f => `
+      <div class="stat">
+        <div class="stat-label">${esc(f.label)}</div>
+        ${(() => {
+          let v = (src || {})[f.key];
+          if (v === true) return '<div class="stat-value ok">运行中</div>';
+          if (v === false) return '<div class="stat-value dim2">未运行</div>';
+          if (v === null || v === undefined || v === '') return '<div class="stat-value dim2">—</div>';
+          return `<div class="stat-value">${esc(v)}${f.suffix ? `<small>${esc(f.suffix)}</small>` : ''}</div>`;
+        })()}
+      </div>`).join('')}</div>`;
+  }
+  if (b.type === 'bars') {
+    const rows = src || [];
+    return `<div class="bars">${rows.map(r => `
+      <div class="bar-row">
+        <span class="bar-label">${esc(r.label)}</span>
+        <span class="bar-track"><span class="bar-fill" style="width:${Math.max(4, r.pct || 0)}%"></span></span>
+        <span class="bar-num">${esc(r.value)}</span>
+      </div>`).join('') || '<div class="empty">没有数据</div>'}</div>`;
+  }
+  if (b.type === 'table') {
+    const cols = b.columns || [];
+    const rows = src || [];
+    return `<div class="mini-table"><table>
+      <thead><tr>${cols.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map(r => `<tr>${cols.map(c => `<td>${esc(r[c.key] ?? '')}${c.suffix || ''}</td>`).join('')}</tr>`).join('')}</tbody>
+    </table></div>`;
+  }
+  if (b.type === 'code') return `<pre class="code">${esc(b.text || src || '')}</pre>`;
+  if (b.type === 'list') {
+    return `<div class="kv-list">${(src || []).map(it => `
+      <div class="kv"><span>${esc(it.title || '')}</span><b>${esc(it.value ?? '')}</b></div>`).join('')}</div>`;
+  }
+  return '';
+}
+async function loadExtensions() {
+  try {
+    const [caps, manifest] = await Promise.all([
+      api('/api/v1/capabilities'),
+      api('/api/v1/ui/manifest'),
+    ]);
+    $('#capList').innerHTML = (caps.items || []).map(c => `
+      <div class="cap-row">
+        <span class="tag kind-${esc(c.kind)}">${esc(c.kind)}</span>
+        <code>${esc(c.id)}</code>
+        <span class="cap-title">${esc(c.title)}</span>
+        <span class="cap-desc">${esc(c.desc)}</span>
+        <span class="cap-surfaces">${(c.surfaces || []).map(x => `<i>${esc(x)}</i>`).join('')}</span>
+      </div>`).join('');
+    const panels = manifest.panels || [];
+    const results = await Promise.all(panels.map(p =>
+      api(`/api/v1/call/${encodeURIComponent(p.capability)}`).catch(() => null)));
+    $('#capPanels').innerHTML = panels.map((p, i) => `
+      <div class="card">
+        <div class="card-head"><h3>${esc(p.title)}</h3><span class="hint">${esc(p.desc || '')}</span>
+          <div class="grow"></div><code class="dim">${esc(p.capability)}</code></div>
+        ${(p.blocks || []).map(b => renderBlock(b, results[i] && results[i].data)).join('')}
+      </div>`).join('') || '<div class="card"><div class="empty">没有可渲染的面板</div></div>';
+  } catch (e) {
+    $('#capList').innerHTML = `<div class="empty">读取能力清单失败：${esc(e.message)}</div>`;
+  }
+}
+
+async function loadMeta() {
+  try {
+    const m = await api('/api/v1/meta');
+    if (m && m.demo) $('#demoChip').hidden = false;
+    if (m && m.version && $('#verChip')) $('#verChip').textContent = m.version;
+    return m;
+  } catch (e) { return null; }
+}
+
+/* ---------------- 启动 ---------------- */
+(function boot() {
+  bind();
+  setView(location.hash.slice(1) || 'overview', false);
+  loadMeta();
+  loadState().catch(e => toast('无法连接控制台服务：' + e.message, 'bad'));
+  setInterval(() => { if (state.view === 'overview') loadState().catch(() => {}); }, 8000);
+})();

@@ -10,7 +10,7 @@ from config import (APP_NAME, APP_VERSION, FONT_FAMILY, FONT_SIZE,
                     MODE_LABELS,
                     theme)
 from ui.style import (apply_style, RoundedButton, StatusBar, Card, Icon, NavItem,
-                      TermLine, RelayEntry)
+                      TermLine, RelayEntry, BrandMark, SectionTitle)
 from ui.dialogs import SettingsDialog, SourcesDialog, SubscriptionDialog, HelpDialog
 from core import store, fetcher, checker
 from core.local_proxy import LocalProxyServer, ProxyRotator, SystemProxyManager
@@ -66,7 +66,7 @@ class MainWindow:
     def __init__(self, root: tk.Tk):
         self.root = root
         apply_style(root)
-        root.title(APP_NAME)
+        root.title(f"{APP_NAME} · 节点加速控制台")
         root.geometry("1180x720")
         root.minsize(960, 560)
         root.configure(bg=theme.COLOR_BG)
@@ -91,6 +91,16 @@ class MainWindow:
         self.server: LocalProxyServer = None
         # 系统代理管理（两阶段提交 + 必达恢复）
         self.sys_proxy_mgr = SystemProxyManager()
+        # 崩溃兜底：异常退出前先把系统代理恢复，避免"人没了网也断了"
+        from core.keepalive import install_crash_guard
+        install_crash_guard(self.sys_proxy_mgr,
+                            log_path=os.path.join(os.path.expanduser("~"), ".relay", "crash.log"))
+        self.watchdog = None
+        self._really_quit = False
+        # 关窗 = 退到后台继续加速；Ctrl+Q / 工具栏「退出」才是真退出
+        root.protocol("WM_DELETE_WINDOW", self.on_close)
+        root.bind("<Control-q>", lambda _e: self.quit_app())
+        root.bind("<Control-Q>", lambda _e: self.quit_app())
         self._busy = False
         self._check_cancel = threading.Event()  # 验证取消标志：点"取消验证"后 set
         self._sort_key = None      # 当前排序列: ip/port/latency/speed
@@ -131,17 +141,16 @@ class MainWindow:
         top.pack_propagate(False)
         TermLine(top).pack(fill="x", side="bottom")
 
-        tk.Label(top, text=APP_NAME, bg=theme.COLOR_BAR, fg=theme.COLOR_PRIMARY,
-                 font=(FONT_FAMILY, 14, "bold")).pack(side="left", padx=(18, 0))
-        tk.Label(top, text=f"  v{APP_VERSION}", bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT_FAINT,
-                 font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
+        # 品牌锚点：窗口标题已含「Relay」，这里只保留 wordmark + 当前视图名
+        self.brand = BrandMark(top, view_name="首页")
+        self.brand.pack(side="left", padx=(18, 0))
 
-        # terminal 导航：[HOME] [LIST] [CONF]
+        # 导航：中文标签，与视图名共用同一行标题语义
         nav = tk.Frame(top, bg=theme.COLOR_BAR)
-        nav.pack(side="left", padx=(28, 0))
-        self.nav_home = NavItem(nav, "HOME", selected=True, command=lambda: self._switch_view("home"))
-        self.nav_list = NavItem(nav, "LIST", command=lambda: self._switch_view("list"))
-        self.nav_conf = NavItem(nav, "CONF", command=lambda: self._switch_view("conf"))
+        nav.pack(side="left", padx=(26, 0))
+        self.nav_home = NavItem(nav, "首页", selected=True, command=lambda: self._switch_view("home"))
+        self.nav_list = NavItem(nav, "节点", command=lambda: self._switch_view("list"))
+        self.nav_conf = NavItem(nav, "配置", command=lambda: self._switch_view("conf"))
         for it in (self.nav_home, self.nav_list, self.nav_conf):
             it.pack(side="left", padx=6)
 
@@ -326,6 +335,7 @@ class MainWindow:
         self.nav_home.set_selected(name == "home")
         self.nav_list.set_selected(name == "list")
         self.nav_conf.set_selected(name == "conf")
+        self.brand.set_view({"home": "首页", "list": "节点", "conf": "配置"}.get(name, "首页"))
         if name == "list":
             self._refresh_table()
 
@@ -354,6 +364,8 @@ class MainWindow:
         self.btn_toggle = RoundedButton(row1, f"{Icon.START} 启动本地代理", command=self._on_toggle_server)
         self.btn_toggle.pack(side="left", padx=6)
         RoundedButton(row1, "诊断", command=self._open_diagnostic, kind="ghost").pack(side="left", padx=6)
+        self.btn_console = RoundedButton(row1, "控制台", command=self._open_console, kind="ghost")
+        self.btn_console.pack(side="left", padx=6)
 
         row2 = tk.Frame(tb, bg=theme.COLOR_CARD)
         row2.pack(fill="x", pady=(10, 0))
@@ -388,7 +400,7 @@ class MainWindow:
         over.pack(fill="both", expand=True, pady=(10, 0))
         oi = tk.Frame(over, bg=theme.COLOR_CARD, padx=18, pady=16)
         oi.pack(fill="both", expand=True)
-        tk.Label(oi, text="· status", bg=theme.COLOR_CARD, fg=theme.COLOR_PRIMARY,
+        tk.Label(oi, text="运行状态", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
                  font=(FONT_FAMILY, 11, "bold")).pack(anchor="w", pady=(0, 10))
 
         self.home_local_lbl = tk.Label(oi, text="", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
@@ -535,7 +547,7 @@ class MainWindow:
         ci = tk.Frame(card, bg=theme.COLOR_CARD, padx=18, pady=16)
         ci.pack(fill="both", expand=True)
 
-        tk.Label(ci, text="· config", bg=theme.COLOR_CARD, fg=theme.COLOR_PRIMARY,
+        tk.Label(ci, text="配置", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
                  font=(FONT_FAMILY, 11, "bold")).pack(anchor="w", pady=(0, 14))
 
         def conf_row(label, btn):
@@ -550,7 +562,7 @@ class MainWindow:
         conf_row("智能分流规则（直连 / 代理清单）", RoundedButton(ci, "[ed] 规则", command=self._open_rules, kind="soft"))
 
         tk.Label(ci, text="", bg=theme.COLOR_CARD).pack(anchor="w", pady=2)
-        tk.Label(ci, text="· about", bg=theme.COLOR_CARD, fg=theme.COLOR_PRIMARY,
+        tk.Label(ci, text="关于", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
                  font=(FONT_FAMILY, 11, "bold")).pack(anchor="w", pady=(14, 8))
         tk.Label(ci, text="终端风格代理工具 · 对齐 Android 版",
                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
@@ -830,6 +842,12 @@ class MainWindow:
             self._on_check_all()
 
     def _on_check_all(self):
+        """默认只测"没测过或已过期"的节点：测过的数据不因为重启就白费。"""
+        from core import state as runtime_state
+        pending = runtime_state.pending_for_check(self.proxies)
+        if pending and len(pending) < len(self.proxies):
+            self._check(pending, source_label=f"待测 {len(pending)}")
+            return
         self._check(self.proxies[:], source_label="全部")
 
     def _on_check_selected(self):
@@ -1257,15 +1275,39 @@ class MainWindow:
     def _start_server(self):
         host = self.settings["local_host"]
         port = self.settings["local_port"]
+        from core import state as runtime_state
+        # 先把上次的选路恢复回来（锁定 / 最快），再起服务
+        runtime_state.apply(self.rotator, self.proxies,
+                            logger=lambda m: self.prog_lbl.configure(text=m))
         try:
             self.server = LocalProxyServer(self.rotator, host, port,
                                            auth_token=self.settings.get("auth_token", ""),
-                                           rule_engine=self.rule_engine)
+                                           rule_engine=self.rule_engine,
+                                           privacy_mode=runtime_state.get_privacy())
             self.server.start()
         except OSError as e:
             messagebox.showerror("启动失败", f"端口 {port} 可能被占用\n{e}")
             self.server = None
             return
+        # 控制台：同一端口挂 /ui（页面）与 /api/*（接口），无需额外监听
+        try:
+            from console.api import build_default_app
+            self.console_app = build_default_app(
+                proxy_server=self.server,
+                hooks={
+                    "fetch": lambda sources, on_progress=None: __import__(
+                        "core.fetcher", fromlist=["fetch_all"]).fetch_all(
+                        sources, on_progress=on_progress),
+                    "sources": lambda: self.sources,
+                    "check": lambda proxies, on_done=None: __import__(
+                        "core.checker", fromlist=["check_batch"]).check_batch(
+                        proxies, on_done=on_done),
+                },
+            )
+            self.server.console = self.console_app
+        except Exception as e:  # 控制台坏掉不影响代理主功能
+            self.console_app = None
+            print(f"[console] attach failed: {e}")
         self.btn_toggle.set_text(f"{Icon.STOP} 停止本地代理")
         self.btn_toggle.kind = "danger"
         self.btn_toggle._fill = "#e5484d"
@@ -1273,8 +1315,35 @@ class MainWindow:
         self.btn_toggle.itemconfigure(self.btn_toggle._shape, fill="#e5484d")
         self.status.set_dot(theme.COLOR_GOOD)
         self.status.set("local", f"本地代理 {host}:{port} 运行中")
+        self._start_watchdog()
+
+    def _open_console(self):
+        """在浏览器打开本地控制台（与代理共用端口，无需另开服务）。"""
+        import webbrowser
+        if not self.server:
+            messagebox.showinfo("控制台", "先启动本地代理，控制台挂在同一端口上。")
+            return
+        host = self.settings["local_host"] if self.settings["local_host"] != "0.0.0.0" else "127.0.0.1"
+        url = f"http://{host}:{self.server.port}/ui"
+        self.status.set("local", f"控制台 {url}")
+        webbrowser.open(url)
+
+    def _start_watchdog(self):
+        """窗口最小化/隐藏都不影响它：独立线程，按固定节奏做四项体检。"""
+        from core.keepalive import Watchdog
+        self.watchdog = Watchdog(server=self.server, system_proxy=self.sys_proxy_mgr,
+                                 rotator=self.rotator, interval=20.0,
+                                 on_event=lambda lvl, msg: self.status.set("keepalive", msg))
+        self.watchdog.start()
+
+    def _stop_watchdog(self):
+        wd = getattr(self, "watchdog", None)
+        if wd is not None:
+            wd.stop()
+            self.watchdog = None
 
     def _stop_server(self):
+        self._stop_watchdog()
         # 先关系统代理（如果开着）
         if self.sys_proxy_mgr.is_applied:
             self.sys_proxy_mgr.emergency_restore()
@@ -1384,11 +1453,15 @@ class MainWindow:
         if 0 <= idx < len(self.proxies):
             p = self.proxies[idx]
             self.rotator.lock(p)
+            from core import state as runtime_state
+            runtime_state.set_selection("locked", runtime_state.node_key(p))
             self._update_status_bar()
             self.prog_lbl.configure(text=f"已锁定 {p['ip']}:{p['port']}")
 
     def _unlock(self):
         self.rotator.unlock()
+        from core import state as runtime_state
+        runtime_state.set_selection("auto")
         self._update_status_bar()
         self.prog_lbl.configure(text="已解除锁定，恢复自动切换")
 
@@ -1677,6 +1750,25 @@ class MainWindow:
         self.root.after(1000, self._tick)
 
     def on_close(self):
+        """关闭窗口 = 退到后台继续加速，不是退出。真正退出走「退出 Relay」。"""
+        if self.server and not getattr(self, "_really_quit", False):
+            self.root.withdraw()
+            self.status.set("keepalive", "已在后台继续加速（Ctrl+Q 退出）")
+            try:
+                from tkinter import messagebox as _mb
+                if not getattr(self, "_told_background", False):
+                    self._told_background = True
+                    _mb.showinfo("Relay 仍在运行",
+                                 "窗口已收起，加速继续。\n退出请按 Ctrl+Q 或托盘菜单。")
+            except Exception:
+                pass
+            return
+        self.quit_app()
+
+    def quit_app(self):
+        """真正退出：先停看门狗与代理（含恢复系统代理），再销毁窗口。"""
+        self._really_quit = True
+        self._stop_watchdog()
         if self.server:
             self.server.stop()
         if self._auto_save_id:
@@ -1684,6 +1776,9 @@ class MainWindow:
             self._auto_save_id = None
         store.save_proxies(self.proxies)
         self.root.destroy()
+
+    def restore_window(self):
+        self.root.deiconify()
 
     # ---------------- 自动保存 ----------------
     def _start_auto_save(self):

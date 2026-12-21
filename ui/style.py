@@ -130,6 +130,46 @@ class RelayEntry(tk.Entry):
             self._show_placeholder()
 
 
+class BrandMark(tk.Frame):
+    """品牌字标：全应用唯一的品牌锚点。
+
+    规范：窗口标题栏已承载「Relay」，应用内不再重复大字号项目名。
+    这里只保留一个小号 wordmark（"relay"）+ 细点分隔，后接当前视图名，
+    形成「品牌 · 视图」的唯一标题行，避免外壳一个名字、里层又一个名字。
+    """
+
+    def __init__(self, master, view_name="首页", **kw):
+        super().__init__(master, bg=theme.COLOR_BAR, **kw)
+        tk.Label(self, text="relay", bg=theme.COLOR_BAR, fg=theme.COLOR_PRIMARY,
+                 font=(FONT_FAMILY, FONT_SIZE + 1, "bold")).pack(side="left")
+        tk.Label(self, text="·", bg=theme.COLOR_BAR, fg=theme.COLOR_BORDER,
+                 font=(FONT_FAMILY, FONT_SIZE + 1)).pack(side="left", padx=7)
+        self.view = tk.Label(self, text=view_name, bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT,
+                             font=(FONT_FAMILY, FONT_SIZE + 1))
+        self.view.pack(side="left")
+
+    def set_view(self, name: str):
+        self.view.configure(text=name)
+
+
+class SectionTitle(tk.Frame):
+    """区块标题：主色竖条 + 中文标题 + 可选说明。
+
+    替代此前散落的 "· status" / "· config" 英文小标题；
+    所有面板标题统一走这个组件，字号/间距/颜色只在这里定义。
+    """
+
+    def __init__(self, master, title, hint=None, bg=None, **kw):
+        bg = bg or theme.COLOR_CARD
+        super().__init__(master, bg=bg, **kw)
+        tk.Frame(self, bg=theme.COLOR_PRIMARY, width=3, height=14).pack(side="left")
+        tk.Label(self, text=title, bg=bg, fg=theme.COLOR_TEXT,
+                 font=(FONT_FAMILY, FONT_SIZE + 1, "bold")).pack(side="left", padx=(8, 0))
+        if hint:
+            tk.Label(self, text=hint, bg=bg, fg=theme.COLOR_TEXT_FAINT,
+                     font=(FONT_FAMILY, FONT_SIZE - 1)).pack(side="left", padx=(10, 0))
+
+
 class DialogTitle(tk.Frame):
     """统一对话框标题：主色小标题 + 副题 + 分隔线。"""
 

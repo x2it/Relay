@@ -60,6 +60,16 @@ def main():
         _notify_already_running()
         return
 
+    # 数据迁移先于界面：老版本数据升级到当前结构，失败也不阻塞启动
+    try:
+        from core import migrations
+        rep = migrations.ensure()
+        if rep.get("changed") or rep.get("errors"):
+            print(f"[Relay] 数据迁移 v{rep.get('from')}→v{rep.get('to')}："
+                  f"{rep.get('changed')} {rep.get('errors') or ''}")
+    except Exception as exc:
+        print(f"[Relay] 数据迁移跳过：{exc}")
+
     root = tk.Tk()
     try:
         # Windows 高 DPI 自适应

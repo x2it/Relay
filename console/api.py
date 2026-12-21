@@ -1,0 +1,620 @@
+# -*- coding: utf-8 -*-
+"""Console 服务层：HTTP 路由、代理池服务、后台任务服务。
+
+这一层只做"能力"和"协议"，不做界面。界面在 console/web 下，通过 /api/* 调用。
+所有能力都注册在插件内核（core.kernel）上，因此可以被单独卸载：
+
+    卸载 subscription 插件 → /api/sub/* 全部 404，依赖它的前端卡片自动提示不可用
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import mimetypes
+import os
+import threading
+import time
+import uuid
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from core.kernel import Kernel
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WEB_DIR = os.path.join(HERE, "web")
+
+
+# ---------------------------------------------------------------- 响应
+
+VERSION = "3.0.0"
+
+
+class Response:
+    def __init__(self, body: bytes = b"", status: int = 200,
+                 content_type: str = "application/json; charset=utf-8",
+                 headers: Optional[List[Tuple[str, str]]] = None):
+        self.body = body
+        self.status = status
+        self.content_type = content_type
+        self.headers = headers or []
+
+    def _cache_control(self) -> str:
+        for k, v in self.headers:
+            if k.lower() == "cache-control":
+                return v
+        return "no-store"
+
+    def send(self, sock) -> None:
+        head = (f"HTTP/1.1 {self.status} {_reason(self.status)}\r\n"
+                f"Content-Type: {self.content_type}\r\n"
+                f"Content-Length: {len(self.body)}\r\n"
+                "Connection: close\r\n"
+                f"X-Relay-Version: {VERSION}\r\n"
+                "Cache-Control: %s\r\n" % self._cache_control())
+        for k, v in self.headers:
+            head += f"{k}: {v}\r\n"
+        try:
+            sock.sendall(head.encode("latin-1", "ignore") + b"\r\n" + self.body)
+        except Exception:
+            pass
+
+
+class StreamResponse(Response):
+    """边算边发。用于 SSE / 大文件导出，避免把结果攒在内存里。"""
+
+    def __init__(self, chunks, content_type: str = "text/event-stream; charset=utf-8",
+                 status: int = 200, headers: Optional[List[Tuple[str, str]]] = None):
+        super().__init__(b"", status, content_type, headers)
+        self.chunks = chunks
+
+    def send(self, sock) -> None:
+        head = (f"HTTP/1.1 {self.status} {_reason(self.status)}\r\n"
+                f"Content-Type: {self.content_type}\r\n"
+                "Transfer-Encoding: chunked\r\n"
+                "Cache-Control: no-store\r\n"
+                "X-Accel-Buffering: no\r\n"
+                "Connection: close\r\n"
+                f"X-Relay-Version: {VERSION}\r\n")
+        for k, v in self.headers:
+            head += f"{k}: {v}\r\n"
+        try:
+            sock.sendall(head.encode("latin-1", "ignore") + b"\r\n")
+            for chunk in self.chunks:
+                data = chunk.encode("utf-8") if isinstance(chunk, str) else chunk
+                if not data:
+                    continue
+                sock.sendall(f"{len(data):x}\r\n".encode() + data + b"\r\n")
+            sock.sendall(b"0\r\n\r\n")
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
+
+def _reason(code: int) -> str:
+    return {200: "OK", 201: "Created", 204: "No Content", 400: "Bad Request",
+            401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
+            409: "Conflict", 500: "Internal Server Error"}.get(code, "OK")
+
+
+def error_res(code: str, message: str, detail: str = "", status: int = 400) -> Response:
+    """v1 统一错误信封：{error:{code,message,detail}}。"""
+    body = {"error": {"code": code, "message": message}}
+    if detail:
+        body["error"]["detail"] = detail
+    return json_res(body, status)
+
+
+def etag_for(payload: bytes) -> str:
+    import hashlib
+    return 'W/"%s"' % hashlib.sha1(payload).hexdigest()[:16]
+
+
+def json_res(obj: Any, status: int = 200) -> Response:
+    return Response(json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8"), status)
+
+
+def text_res(body: str, status: int = 200,
+             content_type: str = "text/plain; charset=utf-8",
+             headers: Optional[List[Tuple[str, str]]] = None) -> Response:
+    return Response(body.encode("utf-8"), status, content_type, headers)
+
+
+# ---------------------------------------------------------------- 路由
+
+class Router:
+    """极简路由：支持 /a/:id/b 形式的路径参数。"""
+
+    def __init__(self):
+        self._routes: List[Tuple[str, str, Callable]] = []
+        self._lock = threading.RLock()
+
+    def add(self, method: str, pattern: str, handler: Callable) -> Callable[[], None]:
+        entry = (method.upper(), pattern, handler)
+        with self._lock:
+            self._routes.append(entry)
+
+        def remove():
+            with self._lock:
+                if entry in self._routes:
+                    self._routes.remove(entry)
+        return remove
+
+    def get(self, pattern: str) -> Callable[[Callable], Callable]:
+        def deco(fn):
+            self.add("GET", pattern, fn)
+            return fn
+        return deco
+
+    def post(self, pattern: str) -> Callable[[Callable], Callable]:
+        def deco(fn):
+            self.add("POST", pattern, fn)
+            return fn
+        return deco
+
+    def delete(self, pattern: str) -> Callable[[Callable], Callable]:
+        def deco(fn):
+            self.add("DELETE", pattern, fn)
+            return fn
+        return deco
+
+    def match(self, method: str, path: str) -> Optional[Tuple[Callable, Dict[str, str]]]:
+        method = method.upper()
+        with self._lock:
+            routes = list(self._routes)
+        for m, pattern, handler in routes:
+            if m != method and not (m == "GET" and method == "HEAD"):
+                continue
+            params = _match_pattern(pattern, path)
+            if params is not None:
+                return handler, params
+        return None
+
+    def paths(self, method: Optional[str] = None) -> List[str]:
+        with self._lock:
+            return sorted(p for m, p, _ in self._routes if method is None or m == method)
+
+
+def _match_pattern(pattern: str, path: str) -> Optional[Dict[str, str]]:
+    if ":" not in pattern:
+        return {} if pattern.rstrip("/") == path.rstrip("/") else None
+    p_parts = pattern.strip("/").split("/")
+    a_parts = path.strip("/").split("/")
+    if len(p_parts) != len(a_parts):
+        return None
+    params: Dict[str, str] = {}
+    for pat, actual in zip(p_parts, a_parts):
+        if pat.startswith(":"):
+            params[pat[1:]] = actual
+        elif pat != actual:
+            return None
+    return params
+
+
+# ---------------------------------------------------------------- 代理池服务
+
+def node_id(p: Dict) -> str:
+    key = f"{p.get('ip')}:{p.get('port')}:{p.get('protocol')}:{json.dumps(p.get('config') or {}, sort_keys=True, ensure_ascii=False)}"
+    return hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
+
+
+def node_score(p: Dict) -> float:
+    """0~100 的综合分。与订阅导出排序同源，但归一化成可展示的分数。"""
+    if not p.get("alive"):
+        return 0.0
+    lat = p.get("latency_ms") or 0
+    lat_score = 100.0 if lat <= 0 else max(0.0, min(100.0, 100.0 - (lat - 100) / 19.0))
+    spd = p.get("speed_kbps") or 0.0
+    spd_score = min(100.0, spd / 5.0) if spd else 0.0
+    score = lat_score * 0.6 + spd_score * 0.25 + (20 if p.get("https_ok") else 0) * 0.75
+    return round(min(100.0, score), 1)
+
+
+class Pool:
+    """代理池门面：任何界面/插件都通过它读写，避免直接摸 list。"""
+
+    def __init__(self, getter: Callable[[], List[Dict]],
+                 setter: Optional[Callable[[List[Dict]], None]] = None,
+                 saver: Optional[Callable[[List[Dict]], None]] = None,
+                 on_change: Optional[Callable[[], None]] = None):
+        self._get = getter
+        self._set = setter
+        self._save = saver
+        self._on_change = on_change
+        self._lock = threading.RLock()
+        self._locked_id: Optional[str] = None
+
+    # ---- 读 ----
+    def all(self) -> List[Dict]:
+        try:
+            return list(self._get() or [])
+        except Exception:
+            return []
+
+    def find(self, nid: str) -> Optional[Dict]:
+        for p in self.all():
+            if node_id(p) == nid:
+                return p
+        return None
+
+    def locked(self) -> Optional[str]:
+        return self._locked_id
+
+    def lock(self, nid: Optional[str]) -> bool:
+        if nid and not self.find(nid):
+            return False
+        self._locked_id = nid or None
+        return True
+
+    # ---- 写 ----
+    def save(self) -> None:
+        with self._lock:
+            if self._save:
+                try:
+                    self._save(self.all())
+                except Exception:
+                    pass
+        if self._on_change:
+            try:
+                self._on_change()
+            except Exception:
+                pass
+
+    def add(self, nodes: List[Dict]) -> Tuple[int, int]:
+        from core.importer import merge_dedup
+        with self._lock:
+            merged, added, dup = merge_dedup(self.all(), nodes)
+            if added:
+                self._replace(merged)
+        if added:
+            self.save()
+        return added, dup
+
+    def replace_all(self, nodes: List[Dict]) -> None:
+        """整体替换（联邦合并、批量清理等场景），并落盘。"""
+        with self._lock:
+            self._replace(list(nodes))
+            if self._save:
+                try:
+                    self._save(list(nodes))
+                except Exception:
+                    pass
+
+    def _replace(self, nodes: List[Dict]) -> None:
+        if self._set:
+            self._set(nodes)
+            return
+        old = self.all()
+        old[:] = nodes
+
+    def delete(self, ids: List[str]) -> int:
+        idset = set(ids)
+        with self._lock:
+            keep = [p for p in self.all() if node_id(p) not in idset]
+            removed = len(self.all()) - len(keep)
+            self._replace(keep)
+        if removed:
+            self.save()
+        return removed
+
+    # ---- 统计 ----
+    def stats(self) -> Dict[str, Any]:
+        nodes = self.all()
+        total = len(nodes)
+        alive = [p for p in nodes if p.get("alive")]
+        https = [p for p in alive if p.get("https_ok")]
+        measured = [p for p in alive if p.get("latency_ms")]
+        by_proto: Dict[str, int] = {}
+        by_country: Dict[str, int] = {}
+        for p in nodes:
+            by_proto[p.get("protocol", "?")] = by_proto.get(p.get("protocol", "?"), 0) + 1
+            c = p.get("country") or "--"
+            by_country[c] = by_country.get(c, 0) + 1
+        return {
+            "total": total,
+            "alive": len(alive),
+            "https": len(https),
+            "untested": len([p for p in nodes if not p.get("last_check")]),
+            "alive_rate": round(len(alive) / total * 100, 1) if total else 0.0,
+            "avg_latency": int(sum(p.get("latency_ms") or 0 for p in measured) / len(measured))
+            if measured else 0,
+            "by_proto": dict(sorted(by_proto.items(), key=lambda kv: -kv[1])),
+            "by_country": dict(sorted(by_country.items(), key=lambda kv: -kv[1])[:12]),
+            "locked": bool(self._locked_id),
+        }
+
+
+# ---------------------------------------------------------------- 任务服务
+
+class Tasks:
+    """后台任务（抓取/验证/批量测活）的状态机，前端轮询。"""
+
+    MAX_ACTIVE = 4          # 同时跑的大任务（抓取/验证）上限
+    KEEP = 40               # 历史任务保留条数
+
+    def __init__(self):
+        self._items: Dict[str, Dict] = {}
+        self._lock = threading.RLock()
+        self._slots = threading.BoundedSemaphore(self.MAX_ACTIVE)
+        self.refused = 0
+
+    def submit(self, name: str, fn: Callable[[Dict], Any], meta: Optional[Dict] = None) -> Dict:
+        tid = uuid.uuid4().hex[:10]
+        task = {"id": tid, "name": name, "state": "running", "progress": 0, "total": 0,
+                "message": "已启动", "log": [], "started": time.time(), "finished": 0,
+                "meta": meta or {}}
+        if not self._slots.acquire(blocking=False):
+            # 已有 4 个大任务在跑：明确拒绝，不让线程和 CPU 被拖爆
+            self.refused += 1
+            task.update(state="rejected", message=f"已有 {self.MAX_ACTIVE} 个任务在跑，请等它们结束",
+                        finished=time.time())
+            with self._lock:
+                self._items[tid] = task
+                self._prune()
+            return task
+        with self._lock:
+            self._items[tid] = task
+            self._prune()
+
+        def run():
+            try:
+                result = fn(task)
+                with self._lock:
+                    task["state"] = "done"
+                    task["progress"] = task["total"] or task["progress"]
+                    task["message"] = task.get("message") or "完成"
+                    task["result"] = result
+            except Exception as e:
+                with self._lock:
+                    task["state"] = "failed"
+                    task["message"] = f"{type(e).__name__}: {e}"
+            finally:
+                with self._lock:
+                    task["finished"] = time.time()
+                self._slots.release()
+
+        threading.Thread(target=run, name=f"task-{name}", daemon=True).start()
+        return task
+
+    def _prune(self) -> None:
+        """只保留最近的 KEEP 条，避免长跑进程内存无界增长。"""
+        if len(self._items) <= self.KEEP:
+            return
+        finished = sorted((t for t in self._items.values() if t["state"] != "running"),
+                          key=lambda t: t.get("finished") or 0)
+        for t in finished[: max(0, len(self._items) - self.KEEP)]:
+            self._items.pop(t["id"], None)
+
+    def stats(self) -> Dict[str, Any]:
+        with self._lock:
+            states: Dict[str, int] = {}
+            for t in self._items.values():
+                states[t["state"]] = states.get(t["state"], 0) + 1
+        return {"running": states.get("running", 0), "max_active": self.MAX_ACTIVE,
+                "refused": self.refused, "kept": len(self._items), "by_state": states}
+
+    def update(self, tid: str, **kw) -> None:
+        with self._lock:
+            t = self._items.get(tid)
+            if not t:
+                return
+            t.update(kw)
+
+    def log(self, tid: str, line: str) -> None:
+        with self._lock:
+            t = self._items.get(tid)
+            if t:
+                t["log"].append(f"{time.strftime('%H:%M:%S')} {line}")
+                t["log"] = t["log"][-60:]
+
+    def get(self, tid: str) -> Optional[Dict]:
+        with self._lock:
+            t = self._items.get(tid)
+            return dict(t) if t else None
+
+    def list(self, limit: int = 8) -> List[Dict]:
+        with self._lock:
+            items = sorted(self._items.values(), key=lambda t: -t["started"])
+        return [{k: v for k, v in t.items() if k != "result"} for t in items[:limit]]
+
+    def active(self) -> List[Dict]:
+        with self._lock:
+            return [{"id": t["id"], "name": t["name"], "progress": t["progress"],
+                     "total": t["total"], "message": t["message"]}
+                    for t in self._items.values() if t["state"] == "running"]
+
+
+# ---------------------------------------------------------------- Console 应用
+
+class ConsoleApp:
+    """把内核 + 内置服务 + 插件 + 静态资源组装成一个可直接 serve 的应用。"""
+
+    def __init__(self, pool: Optional[Pool] = None, settings: Optional[Dict] = None,
+                 fetcher: Optional[Callable] = None, checker: Optional[Callable] = None,
+                 sources: Optional[Callable[[], List[Dict]]] = None,
+                 on_pool_change: Optional[Callable[[], None]] = None):
+        self.kernel = Kernel()
+        self.router: Router = self.kernel.root.set_service("router", Router())
+        self.tasks: Tasks = self.kernel.root.set_service("tasks", Tasks())
+        self.pool: Pool = self.kernel.root.set_service("pool", pool or Pool(lambda: []))
+        self.kernel.root.set_service("app", self)
+        self.settings: Dict = dict(settings or {})
+        self.hooks = {"fetch": fetcher, "check": checker, "sources": sources}
+        self.on_pool_change = on_pool_change
+        self.started_at = time.time()
+        self._plugins: List[Any] = []
+        self._manifests: Dict[str, Dict] = {}
+
+    # ---- 插件装载 ----
+    def use(self, manifest) -> Any:
+        handle = self.kernel.mount(manifest)
+        self._manifests[handle.id] = dict(manifest)
+        self._plugins.append(handle)
+        return handle
+
+    def load_builtin_plugins(self) -> None:
+        from console.plugins import BUILTIN_PLUGINS
+        for manifest in BUILTIN_PLUGINS:
+            try:
+                self.use(manifest)
+            except Exception as e:  # 单个插件坏掉不影响整体
+                pid = manifest.get("id") if isinstance(manifest, dict) else "?"
+                print(f"[console] 插件 {pid} 装载失败: {e}")
+
+    # ---- 插件管理（热插拔）----
+    def plugin_infos(self) -> List[Dict]:
+        out = []
+        for h in self.kernel.plugins():
+            info = h.info()
+            info["enabled"] = h.state in ("loaded", "waiting")
+            out.append(info)
+        return out
+
+    def toggle_plugin(self, pid: str) -> Dict:
+        handle = self.kernel.get_plugin(pid)
+        if handle is None:
+            manifest = self._manifests.get(pid)
+            if not manifest:  # 卸载后 kernel 里已无句柄，靠清单重新挂载
+                return {"ok": False, "detail": f"没有插件 {pid}"}
+            h = self.kernel.mount(manifest)
+            self._manifests.setdefault(pid, dict(manifest))
+            return {"ok": True, "enabled": h.state != "unmounted", "state": h.state}
+        self.kernel.unmount(pid)
+        return {"ok": True, "enabled": False, "state": "unmounted"}
+
+    # ---- 请求分发 ----
+    def _auth_ok(self, query: Dict[str, List[str]], headers: Dict[str, str]) -> bool:
+        """配了 token 就校验；没配 token 只允许本机访问（见 server.serve 的绑定约束）。"""
+        token = str(self.settings.get("token") or "")
+        if not token:
+            return True
+        given = ((query.get("token") or [""])[0]
+                 or headers.get("authorization", "").removeprefix("Bearer ").strip()
+                 or headers.get("x-relay-token", "").strip())
+        if not given:
+            return False
+        import hmac
+        return hmac.compare_digest(given, token)
+
+    def handle(self, method: str, path: str, query: Dict[str, List[str]],
+               body: bytes = b"", headers: Optional[Dict[str, str]] = None) -> Response:
+        headers = headers or {}
+        if path.startswith("/api/") and not self._auth_ok(query, headers):
+            return json_res({"error": "unauthorized",
+                             "hint": "带上 ?token= 或 Authorization: Bearer <token>"}, 401)
+        hit = self.router.match(method, path)
+        if hit is None and path.startswith("/api/"):
+            return json_res({"error": "not_found", "path": path}, 404)
+        if hit is not None:
+            handler, params = hit
+            ctx = {
+                "app": self, "method": method, "path": path, "params": params,
+                "query": {k: (v[0] if v else "") for k, v in (query or {}).items()},
+                "body": body, "headers": headers,
+            }
+            try:
+                return handler(ctx)
+            except Exception as e:
+                import traceback
+                traceback.print_exc()
+                return json_res({"error": "internal", "detail": f"{type(e).__name__}: {e}"}, 500)
+        return self.serve_static(path)
+
+    # ---- 静态资源 ----
+    def serve_static(self, path: str) -> Response:
+        rel = path.lstrip("/")
+        if not rel or rel.endswith("/"):
+            rel = "index.html"
+        if rel in ("index.html", "app.js", "style.css"):
+            pass
+        full = os.path.normpath(os.path.join(WEB_DIR, rel))
+        if not full.startswith(WEB_DIR) or not os.path.isfile(full):
+            return Response(b"404 not found", 404, "text/plain; charset=utf-8")
+        ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+            ctype += "; charset=utf-8"
+        with open(full, "rb") as f:
+            data = f.read()
+        return Response(data, 200, ctype,
+                        [("Cache-Control", "no-cache")])
+
+    # ---- 生命周期 ----
+    def dispose(self) -> None:
+        self.kernel.dispose()
+
+    def uptime(self) -> int:
+        return int(time.time() - self.started_at)
+
+
+def build_default_app(demo: bool = False, proxy_server=None,
+                      hooks: Optional[Dict[str, Any]] = None) -> ConsoleApp:
+    """按当前运行环境组装一个 ConsoleApp（桌面端/独立调试都用它）。
+
+    proxy_server: 桌面端已启动的 LocalProxyServer，用于读取订阅地址与最近请求。
+    hooks: {"fetch"(sources,on_progress), "sources"(), "check"(proxies,on_done)}
+           独立调试模式不传，抓取/验证接口会返回 409 并说明原因。
+    """
+    from core import store
+
+    if demo:
+        nodes = _demo_nodes()
+        pool = Pool(lambda: nodes,
+                    setter=lambda xs: nodes.__setitem__(slice(None), xs),
+                    saver=lambda xs: None)
+        app = ConsoleApp(pool=pool, settings={"port": 8888, "token": "", "smart": True})
+        app.demo = True                 # 演示数据必须自报家门，前端要挂"演示数据"标识
+    else:
+        try:
+            from core import migrations
+            migrations.ensure()
+        except Exception:
+            pass
+        proxies = store.load_proxies()
+        app = ConsoleApp(
+            pool=Pool(lambda: proxies,
+                      setter=lambda xs: proxies.__setitem__(slice(None), xs),
+                      saver=store.save_proxies),
+            settings=store.load_settings(),
+            sources=store.load_sources,
+        )
+    app.demo = bool(demo)
+    app.hooks = dict(hooks or {})
+    app.proxy_server = proxy_server
+    if proxy_server is not None and not demo:
+        # 重启即恢复：上次锁定的节点、最快节点策略、隐私模式全部沿用
+        from core import state as runtime_state
+        app.restored = runtime_state.apply(proxy_server.rotator, app.pool.all())
+        proxy_server.set_privacy_mode(runtime_state.get_privacy())
+    app.load_builtin_plugins()
+    return app
+
+
+def _demo_nodes() -> List[Dict]:
+    """演示数据：用于截图与集成测试，靠固定种子保证稳定。"""
+    import random
+    rnd = random.Random(20261221)
+    protos = ["ss", "vmess", "vless", "trojan", "http", "socks5"]
+    countries = ["HK", "JP", "SG", "US", "TW", "KR", "DE", "GB"]
+    nodes = []
+    for i in range(48):
+        proto = protos[i % len(protos)]
+        alive = rnd.random() > 0.22
+        lat = rnd.randint(60, 1400) if alive else 0
+        cfg: Dict[str, Any] = {}
+        if proto == "ss":
+            cfg = {"method": "aes-256-gcm", "password": f"pw{i}"}
+        elif proto in ("vmess", "vless"):
+            cfg = {"id": f"00000000-0000-0000-0000-{i:012d}",
+                   "tls": True, "net": "ws" if i % 3 else "tcp",
+                   "sni": "cdn.example.com", "path": "/ray", "host": "cdn.example.com"}
+            if proto == "vless" and i % 5 == 0:
+                cfg.update({"reality": True, "public_key": "PUBKEY", "short_id": "ab12"})
+        elif proto == "trojan":
+            cfg = {"password": f"tp{i}", "sni": "t.example.com"}
+        nodes.append({
+            "ip": f"10.{i % 7}.{i % 13}.{i % 200 + 1}", "port": 8000 + i,
+            "protocol": proto, "country": countries[i % len(countries)],
+            "source": "demo", "anonymity": "elite", "config": cfg,
+            "alive": alive, "https_ok": alive and rnd.random() > 0.25,
+            "latency_ms": lat,
+            "speed_kbps": round(rnd.uniform(5, 900), 1) if alive else 0.0,
+            "last_check": "2026-12-21 22:%02d:%02d" % (i % 60, (i * 7) % 60) if alive else "",
+        })
+    return nodes
