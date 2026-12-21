@@ -64,12 +64,14 @@ def main() -> int:
         st = ENGINE.start(n)
         code: object = st.last_error
         if st.running and st.socks:
+            # 引擎只开 socks 入站，HTTP 客户端必须用 socks5h 才能穿过它
             try:
-                r = requests.get("https://www.google.com/generate_204", timeout=15,
-                                 proxies={"http": "http://" + st.socks,
-                                          "https": "http://" + st.socks})
-                code = r.status_code
-                if r.status_code in (200, 204):
+                r = subprocess.run(["curl", "-s", "-o", os.devnull, "-w", "%{http_code}",
+                                    "-m", "15", "--socks5-hostname", st.socks,
+                                    "https://www.google.com/generate_204"],
+                                   capture_output=True, text=True)
+                code = (r.stdout or "").strip() or "000"
+                if code in ("200", "204"):
                     chosen = st
             except Exception as e:
                 code = f"{type(e).__name__}"
@@ -121,7 +123,7 @@ def main() -> int:
                 os.remove(png)
             cmd = [args.browser, "--headless=new", "--disable-gpu", "--hide-scrollbars",
                    f"--proxy-server={proxy}", "--proxy-bypass-list=<-loopback>",
-                   "--window-size=1440,900", "--virtual-time-budget=15000",
+                   "--window-size=1440,900", "--timeout=45000",
                    "--user-data-dir=" + os.path.join(outdir, ".profile"),
                    f"--screenshot={png}", url]
             try:

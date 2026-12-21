@@ -1,0 +1,170 @@
+# -*- coding: utf-8 -*-
+"""自检：不依赖界面，直接跑通「内核 → 本地代理 → 真实站点」这一条链路。
+
+用途
+----
+* 安装后想确认这台机器是否真的能出去：`Relay.exe --selftest`
+* 想拿一份可留档的结果：`Relay.exe --selftest --json out.json`
+* 想指定自己的节点文件：`Relay.exe --selftest --nodes my.json`
+
+判定与界面上发起加速完全一致：任一目标返回 200 且页面有非空 <title> 才算通。
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from typing import Any, Dict, List, Optional
+
+from . import store
+from .engine import ENGINE, free_port
+from .local_proxy import LocalProxyServer, ProxyRotator
+
+TARGETS = [("youtube", "https://www.youtube.com/"),
+           ("google", "https://www.google.com/"),
+           ("facebook", "https://www.facebook.com/"),
+           ("github", "https://github.com/")]
+
+
+def _title(body: str) -> str:
+    low = body.lower()
+    if "<title" not in low:
+        return ""
+    i = low.index("<title")
+    j = body.find("</title>", i)
+    return body[i:j].split(">", 1)[-1].strip()[:90] if j > i else ""
+
+
+def _socks_probe(socks: str, url: str, timeout: int = 15) -> str:
+    """用 curl 穿过 socks 入站取 HTTP 状态码（引擎只开 socks，HTTP 客户端必须 socks5h）。"""
+    try:
+        r = subprocess.run(["curl", "-s", "-o", os.devnull, "-w", "%{http_code}",
+                            "-m", str(timeout), "--socks5-hostname", socks, url],
+                           capture_output=True, text=True)
+        return (r.stdout or "").strip() or "000"
+    except Exception as exc:  # 缺少 curl 等
+        return f"ERR:{type(exc).__name__}"
+
+
+def pick_node(nodes: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """优先用最近一次确认可用、延迟低的节点，缺失时按原顺序尝试。"""
+    if not nodes:
+        return None
+    alive = [n for n in nodes if n.get("alive") is not False]
+    pool = alive or nodes
+    return sorted(pool, key=lambda n: n.get("latency_ms") or 10 ** 6)[0]
+
+
+def run(nodes_path: str = "", port: int = 0, targets=None, timeout: int = 35,
+        quiet: bool = False) -> Dict[str, Any]:
+    """跑一次自检，返回结构化报告（同时打印到 stdout）。"""
+    say = (lambda *a: None) if quiet else print
+    if nodes_path:
+        with open(nodes_path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        nodes = raw.get("nodes", []) if isinstance(raw, dict) else raw
+    else:
+        nodes = store.load_proxies()
+    node = pick_node(nodes)
+    report: Dict[str, Any] = {
+        "engine": {"binary": ENGINE.binary, "version": ENGINE.version()},
+        "node": (f"{node.get('protocol')}://{node.get('ip')}:{node.get('port')}" if node else ""),
+        "pool": len(nodes), "checks": [], "passed": "0/0",
+    }
+    say(f"[self-test] 内核 {report['engine'].get('version') or '未找到'}  "
+        f"节点池 {len(nodes)} 个  选路 {report['node'] or '空'}")
+    if not node:
+        report["error"] = "节点池为空，请先导入订阅或刷新公开节点"
+        say("[self-test] " + report["error"])
+        return report
+
+    st = ENGINE.start(node)
+    if not (st.running and st.socks):
+        report["error"] = st.last_error or "内核未就绪"
+        say(f"[self-test] 内核启动失败：{report['error']}")
+        return report
+    say(f"[self-test] 内核已就绪，socks {st.socks}")
+
+    listen_port = port or free_port()
+    srv = LocalProxyServer(ProxyRotator([node]), "127.0.0.1", listen_port)
+    srv.set_engine((st.socks.split(":")[0], int(st.socks.split(":")[1])))
+    srv.start()
+    time.sleep(0.4)
+    proxy = f"http://127.0.0.1:{listen_port}"
+    report["proxy"] = proxy
+
+    passed = 0
+    for name, url in (targets or TARGETS):
+        t0 = time.time()
+        item: Dict[str, Any] = {"site": name, "url": url}
+        try:
+            import requests
+            r = requests.get(url, timeout=timeout, proxies={"http": proxy, "https": proxy},
+                             headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+            item.update({"status": r.status_code, "bytes": len(r.content),
+                         "seconds": round(time.time() - t0, 2), "title": _title(r.text or "")})
+            if r.status_code == 200 and item["title"]:
+                passed += 1
+        except Exception as exc:
+            item.update({"status": 0, "error": f"{type(exc).__name__}: {exc}"[:160]})
+        report["checks"].append(item)
+        if item.get("status"):
+            say(f"[self-test] {name:9s} {item.get('status')} {item.get('bytes', 0)}B "
+                f"{item.get('seconds', '-')}s  {item.get('title', '')}")
+        else:
+            say(f"[self-test] {name:9s} 失败 {item.get('error')}")
+
+    report["passed"] = f"{passed}/{len(report['checks'])}"
+    srv.stop()
+    ENGINE.stop()
+    say(f"[self-test] 结果 {report['passed']}")
+    return report
+
+
+def main(argv: List[str]) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(prog="Relay --selftest", description="链路自检")
+    ap.add_argument("--nodes", default="", help="节点 JSON 路径（默认用本机节点池）")
+    ap.add_argument("--port", type=int, default=0, help="本地代理端口（默认自动）")
+    ap.add_argument("--json", default="", help="把结果写到这个文件")
+    ap.add_argument("--timeout", type=int, default=35)
+    a = ap.parse_args(argv)
+
+    # 打包后的窗口程序没有控制台：把报告落到文件，并用对话框告知结论
+    silent = sys.stdout is None
+    rep = run(a.nodes, a.port, timeout=a.timeout, quiet=silent)
+
+    out = a.json
+    if not out:
+        base = os.path.join(tempfile.gettempdir(), "relay-selftest")
+        os.makedirs(base, exist_ok=True)
+        out = os.path.join(base, time.strftime("selftest-%Y%m%d-%H%M%S.json"))
+    try:
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump(rep, f, ensure_ascii=False, indent=2)
+        if not silent:
+            print(f"[self-test] 报告写入 {out}")
+    except OSError:
+        pass
+
+    if silent and not a.json:
+        try:
+            import ctypes
+            ok = rep.get("passed", "0/0")
+            lines = [f"{c['site']}: {c.get('status')} {c.get('seconds', '')}s"
+                     for c in rep.get("checks", [])] or [rep.get("error", "未执行")]
+            ctypes.windll.user32.MessageBoxW(
+                None, "\n".join([f"链路自检 {ok}"] + lines + ["", f"报告：{out}"]),
+                "Relay · 自检", 0x40)
+        except Exception:
+            pass
+
+    ok = rep.get("passed", "0/0")
+    return 0 if ok.split("/")[0] == ok.split("/")[-1] and ok.split("/")[0] != "0" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

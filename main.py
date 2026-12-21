@@ -55,6 +55,11 @@ def _set_window_icon(root: tk.Tk):
 
 
 def main():
+    # 无界面自检：安装后验证这台机器能否真的出去（不进界面、不占单实例锁）
+    if "--selftest" in sys.argv:
+        from core import selftest
+        sys.exit(selftest.main([a for a in sys.argv[1:] if a != "--selftest"]))
+
     # 单实例：已有实例在运行时提示并退出
     if not _claim_single_instance():
         _notify_already_running()

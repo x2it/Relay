@@ -73,7 +73,7 @@ def tcp_ok(node, timeout=2.5):
         return False
 
 
-def probe(node, port, sites):
+def probe(node, port, sites, timeout=15):
     cfg = f"{OUT}/p_{port}.json"
     json.dump(engine.build_config({**node, "alive": True}, port, "error"), open(cfg, "w"))
     p = subprocess.Popen(["./bin/sing-box", "run", "-c", cfg],
@@ -82,7 +82,7 @@ def probe(node, port, sites):
     res = {}
     for label, url in sites:
         r = subprocess.run(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code} %{time_total}",
-                            "-m", "15", "--socks5-hostname", f"127.0.0.1:{port}", url],
+                            "-m", str(timeout), "--socks5-hostname", f"127.0.0.1:{port}", url],
                            capture_output=True, text=True)
         code, _, t = (r.stdout or "000 0").partition(" ")
         res[label] = {"code": code, "t": round(float(t or 0), 2)}
@@ -104,6 +104,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--top", type=int, default=100)
     ap.add_argument("--workers", type=int, default=10)
+    ap.add_argument("--quick", action="store_true", help="只测 YouTube 一项，用于快速筛选")
+    ap.add_argument("--timeout", type=int, default=15)
     a = ap.parse_args()
 
     nodes, stats = collect()
@@ -127,13 +129,14 @@ def main():
         i += 1
 
     print(f"内核实测 {len(pick)} 个（并发 {a.workers}）", flush=True)
-    sites = [("youtube", "https://www.youtube.com/"), ("google", "https://www.google.com/"),
-             ("github", "https://github.com/")]
+    sites = ([("youtube", "https://www.youtube.com/")] if a.quick else
+             [("youtube", "https://www.youtube.com/"), ("google", "https://www.google.com/"),
+              ("github", "https://github.com/")])
     ports = iter(range(32000, 32000 + 3 * len(pick)))
     with ThreadPoolExecutor(max_workers=a.workers) as ex:
-        results = list(ex.map(lambda n: probe(n, next(ports), sites), pick))
+        results = list(ex.map(lambda n: probe(n, next(ports), sites, a.timeout), pick))
 
-    ok = [r for r in results if r["res"]["youtube"]["code"] == "200"]
+    ok = [r for r in results if r["res"].get("youtube", {}).get("code") == "200"]
     json.dump(results, open(f"{OUT}/free_probe.json", "w"), ensure_ascii=False, indent=1)
     print(f"YouTube 200：{len(ok)}/{len(results)}", flush=True)
     for r in sorted(ok, key=lambda x: x["res"]["youtube"]["t"])[:12]:
