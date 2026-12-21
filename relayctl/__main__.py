@@ -42,10 +42,11 @@ def cmd_status(args):
     d = s.get("counts") or {}
     alive = int(d.get("alive") or 0)
     mark = c("●", _OK if alive else _BAD)
-    print(f"{mark} 节点 {c(d.get('total'), _BOLD)} · 可用 {c(alive, _BOLD)}"
-          f"  {c(f'可用率 {d.get('alive_rate')}%', _DIM)}"
-          f"  {c(f'平均延迟 {d.get('avg_latency')}ms', _DIM)}"
-          f"  {c(f'HTTPS {d.get('https')}', _DIM)}")
+    rate = c("可用率 %s%%" % d.get('alive_rate'), _DIM)
+    lat = c("平均延迟 %sms" % d.get('avg_latency'), _DIM)
+    https = c("HTTPS %s" % d.get('https'), _DIM)
+    print("%s 节点 %s · 可用 %s  %s  %s  %s" % (mark, c(d.get('total'), _BOLD),
+                                                c(alive, _BOLD), rate, lat, https))
     return 0 if alive else 1
 
 

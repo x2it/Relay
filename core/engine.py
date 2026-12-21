@@ -20,6 +20,7 @@ import json
 import os
 import shutil
 import socket
+import sys
 import subprocess
 import tempfile
 import threading
@@ -29,6 +30,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+FROZEN = bool(getattr(sys, "frozen", False))
+# PyInstaller 单文件运行时，数据解包到 _MEIPASS；引擎要能在那里被找到
+BASE = getattr(sys, "_MEIPASS", None) or ROOT
+EXE_DIR = os.path.dirname(os.path.abspath(sys.executable))
 
 
 # sing-box 侧能落地的协议（新增协议时改这里 + outbound_for 的分支）
@@ -36,15 +41,26 @@ PROTOCOLS = ("ss", "vmess", "vless", "trojan", "hysteria2", "tuic", "socks5", "h
 
 
 def find_binary(name: str = "sing-box") -> Optional[str]:
-    """按优先级找内核可执行文件：环境变量 → 项目 bin/ → PATH。"""
+    """按优先级找内核可执行文件：环境变量 → 包内 bin/ → 程序目录 → PATH。
+
+    Windows 自动补 .exe；PyInstaller 单文件从 _MEIPASS 里找；
+    不用 os.access(X_OK) 判断（Windows 上恒真，判断不出可执行性）。
+    """
     env = os.environ.get("RELAY_SINGBOX")
-    if env and os.path.isfile(env) and os.access(env, os.X_OK):
+    if env and os.path.isfile(env):
         return env
-    for cand in (os.path.join(ROOT, "bin", name),
-                 os.path.join(ROOT, "engine", name),
-                 shutil.which(name)):
-        if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
-            return cand
+    names = [name]
+    if os.name == "nt" and not name.lower().endswith(".exe"):
+        names.append(name + ".exe")
+    for n in names:
+        for base in (BASE, ROOT, EXE_DIR):
+            for sub in ("bin", "engine"):
+                cand = os.path.join(base, sub, n)
+                if os.path.isfile(cand):
+                    return cand
+        found = shutil.which(n)
+        if found:
+            return found
     return None
 
 

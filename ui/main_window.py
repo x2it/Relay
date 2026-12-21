@@ -1339,6 +1339,57 @@ class MainWindow:
             wd.stop()
             self.watchdog = None
 
+    # ---------------- 外接内核（sing-box） ----------------
+    def _engine_sync(self, force: bool = False):
+        """把出站切到 sing-box 内核，并跟随上游变化重启；无内核则回内置协议栈。
+
+        桌面端此前只跑内置 Python 协议栈，与 CLI / 控制台（走 sing-box）能力不一致：
+        同一台机器、同一个节点，命令行能通、界面不通。这里统一成"协议交内核"。
+        """
+        if not self.server:
+            return
+        try:
+            from core.engine import ENGINE
+        except Exception as e:  # 内核模块坏了不影响代理主功能
+            self.status.set("engine", f"内核不可用：{e}")
+            return
+        if not getattr(ENGINE, "binary", ""):
+            self.server.set_engine(None)
+            self._engine_key = "native"
+            self.status.set("engine", "内核未安装 · 内置协议栈（仅常见组合）")
+            return
+        cur = self.rotator.current()
+        if not cur:
+            self.server.set_engine(None)
+            self._engine_key = ""
+            return
+        key = "%s://%s:%s" % (cur.get("protocol"), cur.get("ip"), cur.get("port"))
+        if not force and key == getattr(self, "_engine_key", ""):
+            return
+        self._engine_key = key
+        self.status.set("engine", f"内核 sing-box 协商中 · {key}")
+
+        def work(node=cur, k=key):
+            st = ENGINE.start(node)
+
+            def apply():
+                if not self.server or getattr(self, "_engine_key", "") != k:
+                    return
+                if st.running and st.socks:
+                    host, port = st.socks.split(":")
+                    self.server.set_engine((host, int(port)))
+                    self.status.set(
+                        "engine", f"内核 sing-box {st.version or ''} · 出站 {k}".replace("  ", " "))
+                else:
+                    self.server.set_engine(None)
+                    self.status.set("engine", f"内核启动失败，回退内置协议栈：{st.last_error}")
+            try:
+                self.root.after(0, apply)
+            except Exception:
+                pass
+
+        threading.Thread(target=work, daemon=True, name="engine-start").start()
+
     def _stop_server(self):
         self._stop_watchdog()
         # 先关系统代理（如果开着）
