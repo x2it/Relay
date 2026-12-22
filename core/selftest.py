@@ -49,7 +49,7 @@ def _socks_probe(socks: str, url: str, timeout: int = 15) -> str:
         return f"ERR:{type(exc).__name__}"
 
 
-def pick_node(nodes: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def _pick_node(nodes: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """优先用最近一次确认可用、延迟低的节点，缺失时按原顺序尝试。"""
     if not nodes:
         return None
@@ -58,9 +58,39 @@ def pick_node(nodes: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     return sorted(pool, key=lambda n: n.get("latency_ms") or 10 ** 6)[0]
 
 
+def rank_nodes(nodes: List[Dict[str, Any]], limit: int = 8) -> List[Dict[str, Any]]:
+    """按产品自己的选路口径排序：自备订阅优先，其次近期可用，再按延迟。"""
+    def score(n: Dict[str, Any]):
+        tier = 0 if str(n.get("tier") or "").lower() in ("own", "paid", "sub") else 1
+        alive = 0 if n.get("alive") is not False else 1
+        return (tier, alive, n.get("latency_ms") or 10 ** 6)
+
+    return sorted(nodes, key=score)[:limit]
+
+
+def _connect(node: Dict[str, Any], port: int = 0):
+    """起内核 + 本地代理，并确认内核真的能转发；返回 (srv, status) 或 (None, 原因)。"""
+    st = ENGINE.start(node)
+    if not (st.running and st.socks):
+        return None, (st.last_error or "内核未就绪")
+    if _socks_probe(st.socks, "https://www.gstatic.com/generate_204", timeout=12) not in ("204", "200"):
+        ENGINE.stop()
+        return None, "节点无法转发（socks 探测未通）"
+    listen_port = port or free_port()
+    srv = LocalProxyServer(ProxyRotator([node]), "127.0.0.1", listen_port)
+    srv.set_engine((st.socks.split(":")[0], int(st.socks.split(":")[1])))
+    srv.start()
+    time.sleep(0.3)
+    return (srv, listen_port), ""
+
+
 def run(nodes_path: str = "", port: int = 0, targets=None, timeout: int = 35,
         quiet: bool = False) -> Dict[str, Any]:
-    """跑一次自检，返回结构化报告（同时打印到 stdout）。"""
+    """跑一次自检，返回结构化报告（同时打印到 stdout）。
+
+    按选路口径依次试最多 8 个候选节点，第一个能真正转发的就用——和界面上"自动选路"一致，
+    避免随机撞上一个死节点就判整机不可用。
+    """
     say = (lambda *a: None) if quiet else print
     if nodes_path:
         with open(nodes_path, "r", encoding="utf-8") as f:
@@ -68,36 +98,36 @@ def run(nodes_path: str = "", port: int = 0, targets=None, timeout: int = 35,
         nodes = raw.get("nodes", []) if isinstance(raw, dict) else raw
     else:
         nodes = store.load_proxies()
-    node = pick_node(nodes)
     report: Dict[str, Any] = {
         "engine": {"binary": ENGINE.binary, "version": ENGINE.version()},
-        "node": (f"{node.get('protocol')}://{node.get('ip')}:{node.get('port')}" if node else ""),
-        "pool": len(nodes), "checks": [], "passed": "0/0",
+        "node": "", "pool": len(nodes), "checks": [], "passed": "0/0", "tried": [],
     }
-    say(f"[self-test] 内核 {report['engine'].get('version') or '未找到'}  "
-        f"节点池 {len(nodes)} 个  选路 {report['node'] or '空'}")
-    if not node:
+    say(f"[self-test] 内核 {report['engine'].get('version') or '未找到'}  节点池 {len(nodes)} 个")
+    if not nodes:
         report["error"] = "节点池为空，请先导入订阅或刷新公开节点"
         say("[self-test] " + report["error"])
         return report
 
-    st = ENGINE.start(node)
-    if not (st.running and st.socks):
-        report["error"] = st.last_error or "内核未就绪"
-        say(f"[self-test] 内核启动失败：{report['error']}")
+    node = None
+    srv = listen_port = None
+    for cand in rank_nodes(nodes, 8):
+        got, why = _connect(cand, port)
+        label = f"{cand.get('protocol')}://{cand.get('ip')}:{cand.get('port')}"
+        report["tried"].append({"node": label, "ok": bool(got), "why": why})
+        say(f"[self-test] 尝试 {label} → {'就绪' if got else why}")
+        if got:
+            (srv, listen_port), node = got, cand
+            break
+    if not srv:
+        report["error"] = "候选节点都没能转发；请刷新节点或检查本机网络"
+        say("[self-test] " + report["error"])
         return report
-    say(f"[self-test] 内核已就绪，socks {st.socks}")
 
-    listen_port = port or free_port()
-    srv = LocalProxyServer(ProxyRotator([node]), "127.0.0.1", listen_port)
-    srv.set_engine((st.socks.split(":")[0], int(st.socks.split(":")[1])))
-    srv.start()
-    time.sleep(0.4)
+    report["node"] = f"{node.get('protocol')}://{node.get('ip')}:{node.get('port')}"
     proxy = f"http://127.0.0.1:{listen_port}"
     report["proxy"] = proxy
 
-    passed = 0
-    for name, url in (targets or TARGETS):
+    def fetch(name: str, url: str) -> Dict[str, Any]:
         t0 = time.time()
         item: Dict[str, Any] = {"site": name, "url": url}
         try:
@@ -106,18 +136,55 @@ def run(nodes_path: str = "", port: int = 0, targets=None, timeout: int = 35,
                              headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
             item.update({"status": r.status_code, "bytes": len(r.content),
                          "seconds": round(time.time() - t0, 2), "title": _title(r.text or "")})
-            if r.status_code == 200 and item["title"]:
-                passed += 1
         except Exception as exc:
             item.update({"status": 0, "error": f"{type(exc).__name__}: {exc}"[:160]})
-        report["checks"].append(item)
-        if item.get("status"):
-            say(f"[self-test] {name:9s} {item.get('status')} {item.get('bytes', 0)}B "
-                f"{item.get('seconds', '-')}s  {item.get('title', '')}")
-        else:
-            say(f"[self-test] {name:9s} 失败 {item.get('error')}")
+        return item
 
-    report["passed"] = f"{passed}/{len(report['checks'])}"
+    def ok_of(item: Dict[str, Any]) -> bool:
+        return item.get("status") == 200 and bool(item.get("title"))
+
+    for name, url in (targets or TARGETS):
+        item = fetch(name, url)
+        report["checks"].append(item)
+        say(f"[self-test] {name:9s} {item.get('status')} "
+            f"{item.get('bytes', 0)}B {item.get('seconds', '-')}s  {item.get('title', '')}"
+            if item.get("status") else f"[self-test] {name:9s} 失败 {item.get('error')}")
+
+    # 单个出口 IP 被目标站拦下（GitHub 常见 403/429）不等于本机不可用。
+    # 对未通过的站点换下一个候选节点复测，最多再试 3 个。
+    pending = [c for c in report["checks"] if not ok_of(c)]
+    if pending:
+        used = {t["node"] for t in report["tried"]}
+        spare = [c for c in rank_nodes(nodes, 10)
+                 if f"{c.get('protocol')}://{c.get('ip')}:{c.get('port')}" not in used]
+        for cand in spare[:3]:
+            label = f"{cand.get('protocol')}://{cand.get('ip')}:{cand.get('port')}"
+            got, why = _connect(cand, port)
+            report["tried"].append({"node": label, "ok": bool(got), "why": why, "fallback": True})
+            if not got:
+                say(f"[self-test] 备用节点 {label} → {why}")
+                continue
+            srv.stop()
+            (srv, listen_port) = got
+            proxy = f"http://127.0.0.1:{listen_port}"
+            say(f"[self-test] 换用 {label} 复测未通过站点")
+            rest = []
+            for item in pending:
+                again = fetch(item["site"], item["url"])
+                if ok_of(again):
+                    again["via"] = label
+                    item.clear()
+                    item.update(again)
+                    say(f"[self-test]   {again['site']:9s} 200 {again.get('bytes', 0)}B "
+                        f"{again.get('seconds', '-')}s  {again.get('title', '')}")
+                else:
+                    rest.append(item)
+            pending = rest
+            if not pending:
+                break
+
+    report["passed"] = (f"{sum(1 for c in report['checks'] if ok_of(c))}"
+                        f"/{len(report['checks'])}")
     srv.stop()
     ENGINE.stop()
     say(f"[self-test] 结果 {report['passed']}")
@@ -168,3 +235,7 @@ def main(argv: List[str]) -> int:
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
+
+
+# 兼容旧调用名（tests 与外部脚本仍引用 pick_node）
+pick_node = _pick_node

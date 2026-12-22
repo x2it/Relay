@@ -2,7 +2,15 @@
 """checker 验证逻辑测试：全部网络（requests / socket / TLS）以 mock 替换。"""
 from unittest.mock import patch
 
+import pytest
+
 from core import checker
+
+
+@pytest.fixture(autouse=True)
+def _skip_tcp_screen(monkeypatch):
+    """TCP 快筛是真实网络动作，单测里统一放行，只测后面的协议逻辑。"""
+    monkeypatch.setattr(checker, "_tcp_ok", lambda *a, **k: True)
 
 
 class FakeResp:

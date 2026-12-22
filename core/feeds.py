@@ -82,6 +82,38 @@ def mask_url(url: str) -> str:
 
 
 # ------------------------------------------------------------------ 抓取
+def candidate_urls(url: str) -> List[str]:
+    """同一份订阅的等价地址：换协议、去显式端口、补默认端口。
+
+    很多订阅端只在其中一个入口上活着（例如面板监听 80 而用户抄到的是 `https://host:1000`），
+    客户端该做的是按候选逐个试，而不是把"地址无效"丢给用户。
+    """
+    from urllib.parse import urlsplit
+
+    raw = (url or "").strip()
+    u = urlsplit(raw)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return [raw]
+    userinfo = ""
+    if "@" in u.netloc:
+        userinfo = u.netloc.rsplit("@", 1)[0] + "@"
+    seen, out = set(), []
+
+    def push(scheme: str, port: Optional[int]) -> None:
+        netloc = f"{userinfo}{u.hostname}" + (f":{port}" if port else "")
+        from urllib.parse import urlunsplit
+        cand = urlunsplit((scheme, netloc, u.path, u.query, u.fragment))
+        if cand not in seen:
+            seen.add(cand)
+            out.append(cand)
+
+    push(u.scheme, u.port)                      # 原样
+    for scheme in (u.scheme, "http" if u.scheme == "https" else "https"):
+        push(scheme, None)                      # 去掉显式端口
+        push(scheme, 443 if scheme == "https" else 80)
+    return out
+
+
 def fetch(url: str, timeout: int = TIMEOUT) -> str:
     """按订阅客户端的方式取回文本；不跟随异常跳转之外的魔法，失败即抛错。"""
     req = urllib.request.Request(url, headers={
@@ -95,6 +127,26 @@ def fetch(url: str, timeout: int = TIMEOUT) -> str:
     if userinfo:
         fetch.last_userinfo = userinfo  # noqa: B010 - 简单旁路，供 meta 读取
     return raw.decode(charset, "ignore")
+
+
+def fetch_any(url: str, timeout: int = TIMEOUT) -> tuple:
+    """按候选地址依次尝试；返回 (正文, 实际生效的地址)。
+
+    全部失败时抛出最后一次的异常，附带每个候选的失败原因，便于界面如实说明。
+    """
+    last: Optional[Exception] = None
+    tried: List[str] = []
+    for cand in candidate_urls(url):
+        try:
+            text = fetch(cand, timeout=timeout)
+            if text and text.strip():
+                return text, cand
+            last = ValueError("响应为空")
+        except Exception as exc:                 # HTTPError / URLError / 超时
+            last = exc
+        tried.append(f"{mask_url(cand)} → {type(last).__name__}: {last}")
+    raise RuntimeError("订阅地址不可用（已尝试 %d 个候选）：%s" % (len(tried), "; ".join(tried)))
+
 
 
 def parse_userinfo(text: str) -> Dict[str, Any]:
@@ -128,6 +180,7 @@ def add(url: str, name: str = "", tier: str = TIER_OWN) -> Dict[str, Any]:
         fid = feed_id(url)
         for f in feeds:
             if f.get("id") == fid:
+                f["url"] = url                     # 永远保留真实地址，刷新时才能用
                 f["name"] = name or f.get("name") or mask_url(url)
                 f["tier"] = normalize_tier(tier or f.get("tier", TIER_OWN))
                 save(feeds)
@@ -169,13 +222,92 @@ def set_enabled(fid: str, enabled: bool) -> bool:
 
 
 # ------------------------------------------------------------------ 刷新
+def _pull(url: str) -> tuple:
+    """抓取 + 解析，按候选地址逐个试；返回 (解析结果, 生效地址)。"""
+    errors: List[str] = []
+    for cand in candidate_urls(url):
+        try:
+            text = fetch(cand)
+        except Exception as exc:
+            errors.append(f"{mask_url(cand)} → {type(exc).__name__}")
+            continue
+        res = core_importer.parse(text, source="feed")
+        if res.count:
+            return res, cand
+        why = res.notes[0] if res.notes else f"{res.format or '未知格式'}，没有可识别节点"
+        errors.append(f"{mask_url(cand)} → {why}")
+    raise RuntimeError("订阅抓取失败，已尝试 %d 个候选：%s" % (len(errors), "；".join(errors)))
+
+
+def _tag(items: List[Dict[str, Any]], tier: str, feed: Optional[Dict[str, Any]] = None
+         ) -> List[Dict[str, Any]]:
+    """给刚解析出的节点打上来源与层级，选路时才能"自备订阅优先"。
+
+    同一份订阅里常有同主机同端口的重复条目（不同地区名），这里按"协议 + 主机 + 端口 + 配置"
+    先去一次重，避免池子里一堆重复节点。
+    """
+    out, seen = [], set()
+    for p in items:
+        key = (p.get("protocol"), p.get("ip"), p.get("port"),
+               json.dumps(p.get("config") or {}, sort_keys=True, ensure_ascii=False))
+        if key in seen:
+            continue
+        seen.add(key)
+        q = dict(p)
+        q["tier"] = normalize_tier(tier or TIER_OWN)
+        q["source"] = f"sub:{feed.get('name')}" if feed else "import"
+        if feed:
+            q["feed_id"] = feed.get("id", "")
+        out.append(q)
+    return out
+
+
+def ingest(url: str = "", text: str = "", tier: str = TIER_OWN) -> Dict[str, Any]:
+    """一次性导入：优先用粘贴内容，其次按候选地址抓取。
+
+    四个入口（桌面 / Web / CLI / MCP）共用这一份逻辑，返回结构化诊断而不是"地址无效"。
+    """
+    out: Dict[str, Any] = {"items": [], "count": 0, "format": "", "error": "",
+                           "url_used": "", "feed": None}
+    if (text or "").strip():
+        res = core_importer.parse(text, source="paste")
+        out.update(count=res.count, format=res.format)
+        if not res.count:
+            out["error"] = res.notes[0] if res.notes else "内容里没有可识别的节点"
+            return out
+        out["items"] = _tag(list(res.proxies), tier)
+    elif (url or "").strip():
+        feed = add(url, tier=tier)          # 先登记，导入成功后即可在订阅源里刷新
+        out["feed"] = public_feed(feed)
+        try:
+            res, used = _pull(url)
+        except Exception as exc:
+            out["error"] = f"{type(exc).__name__}: {exc}"
+            feed.update({"updated_at": _now(), "error": out["error"], "count": 0})
+            with _lock:
+                feeds = [f if f.get("id") != feed["id"] else feed for f in load()]
+                save(feeds)
+            return out
+        out.update(count=res.count, format=res.format, url_used=used,
+                   items=_tag(list(res.proxies), feed.get("tier", tier), feed))
+        feed.update({"updated_at": _now(), "count": res.count, "format": res.format,
+                     "error": "", "resolved": used})
+        with _lock:
+            feeds = [f if f.get("id") != feed["id"] else feed for f in load()]
+            save(feeds)
+        out["feed"] = public_feed(feed)
+    else:
+        out["error"] = "没有订阅地址，也没有粘贴内容"
+    return out
+
+
 def refresh_one(feed: Dict[str, Any], pool) -> Dict[str, Any]:
     """抓取单个订阅并把节点并入池；返回更新后的 feed（含 error 字段的实情）。"""
     fetch.last_userinfo = ""
     try:
-        text = fetch(feed["url"])
+        res, used = _pull(feed["url"])
+        feed["resolved"] = used
         userinfo = parse_userinfo(getattr(fetch, "last_userinfo", "") or "")
-        res = core_importer.parse(text, source=f"sub:{feed['name']}")
         if not res.count:
             raise ValueError(res.notes[0] if res.notes else "订阅内容里没有可识别节点")
         nodes = []
@@ -226,14 +358,21 @@ def summary(feeds: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
         "ok": len([f for f in feeds if f.get("count") and not f.get("error")]),
         "failed": len([f for f in feeds if f.get("error")]),
         "nodes": sum(int(f.get("count") or 0) for f in feeds),
-        "feeds": [
-            {**{k: v for k, v in f.items() if k != "url"},
-             "url": mask_url(f.get("url", ""))}
-            for f in feeds
-        ],
+        "feeds": [_public(f) for f in feeds],
     }
 
 
+_MASK_KEYS = ("url", "url_used", "resolved")     # 任何出现过订阅地址的字段
+
+
+def _public(feed: Dict[str, Any]) -> Dict[str, Any]:
+    """对外输出：所有可能含订阅地址的字段一律脱敏（token 不出进程）。"""
+    out = {k: v for k, v in feed.items() if k not in _MASK_KEYS}
+    for k in _MASK_KEYS:
+        if feed.get(k):
+            out[k] = mask_url(str(feed.get(k)))
+    return out
+
+
 def public_feed(feed: Dict[str, Any]) -> Dict[str, Any]:
-    return {**{k: v for k, v in feed.items() if k != "url"},
-            "url": mask_url(feed.get("url", ""))}
+    return _public(feed)

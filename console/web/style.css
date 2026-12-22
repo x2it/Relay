@@ -84,10 +84,15 @@ code, .mono { font-family: var(--mono); font-size: .93em; }
 .link { color: var(--pri-2); font-size: 12.5px; }
 .link:hover { text-decoration: underline; }
 
-/* 滚动条 */
+/* 滚动条：细、常驻，内容超出时右侧始终可见但不抢戏 */
+.scroll { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.22) transparent; }
 .scroll::-webkit-scrollbar, .code::-webkit-scrollbar, .drawer-body::-webkit-scrollbar { width: 10px; height: 10px; }
+.scroll::-webkit-scrollbar-track, .code::-webkit-scrollbar-track, .drawer-body::-webkit-scrollbar-track { background: transparent; }
 .scroll::-webkit-scrollbar-thumb, .code::-webkit-scrollbar-thumb, .drawer-body::-webkit-scrollbar-thumb {
-  background: var(--line); border-radius: 99px; border: 3px solid transparent; background-clip: content-box;
+  background: rgba(255,255,255,.22); border-radius: 99px; border: 2px solid transparent; background-clip: content-box;
+}
+.scroll::-webkit-scrollbar-thumb:hover, .code::-webkit-scrollbar-thumb:hover, .drawer-body::-webkit-scrollbar-thumb:hover {
+  background: rgba(255,255,255,.34); background-clip: content-box;
 }
 
 /* ---------------- 布局 ---------------- */
@@ -283,7 +288,9 @@ code, .mono { font-family: var(--mono); font-size: .93em; }
   background: var(--card-2); border: 1px solid var(--line-soft); border-radius: var(--r-sm);
 }
 .search input::placeholder { color: var(--fg-faint); }
-.filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.filters { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+.filter-group { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.filter-group + .filter-group { padding-left: 14px; border-left: 1px solid var(--line-soft); }
 .chip {
   height: 28px; padding: 0 11px; border-radius: 99px; font-size: 12.5px;
   background: transparent; border: 1px solid var(--line-soft); color: var(--fg-dim); transition: .14s;

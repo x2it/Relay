@@ -6,11 +6,12 @@ import threading
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
-from config import (APP_NAME, APP_VERSION, FONT_FAMILY, FONT_SIZE,
+from config import (APP_VERSION, FONT_FAMILY, FONT_SIZE,
                     MODE_LABELS,
                     theme)
 from ui.style import (apply_style, RoundedButton, StatusBar, Card, Icon, NavItem,
                       TermLine, RelayEntry, BrandMark, SectionTitle)
+from ui import theme_service
 from ui.dialogs import SettingsDialog, SourcesDialog, SubscriptionDialog, HelpDialog
 from core import store, fetcher, checker
 from core.local_proxy import LocalProxyServer, ProxyRotator, SystemProxyManager
@@ -26,10 +27,13 @@ COL_HEADERS = {
     "source": "来源", "last_check": "最后检测",
 }
 COL_WIDTH = {
-    "idx": 44, "status_dot": 36, "ip": 150, "port": 60, "protocol": 70, "https": 50,
-    "country": 70, "anonymity": 80, "latency": 80, "speed": 110,
-    "source": 130, "last_check": 140,
+    "idx": 42, "status_dot": 26, "ip": 208, "port": 62, "protocol": 96, "https": 52,
+    "country": 62, "anonymity": 74, "latency": 72, "speed": 88,
+    "source": 150, "last_check": 112,
 }
+# 只有「来源」列随窗口拉伸，其余固定宽度，避免长文本把别的列挤变形
+_PAGE_SIZE = 200          # 列表一页多少行：一次性插 3 万行 Treeview 会卡死
+COL_STRETCH = {"source"}
 
 
 def _status_text(p):
@@ -56,6 +60,21 @@ def _dot_char(p):
     return Icon.DOT_ON if p.get("alive") else Icon.DOT_FAIL
 
 
+def _source_text(p):
+    """来源列显示得干净些：订阅显示「自备订阅」，公开源只留站点与短名。"""
+    tier = str(p.get("tier") or "").lower()
+    raw = (p.get("source") or "").strip()
+    if tier == "own":
+        return "自备订阅"
+    if not raw:
+        return "—"
+    raw = raw.replace(" SC", "").replace("  ", " ")
+    if "/" in raw:
+        site, _, name = raw.partition("/")
+        raw = f"{site} · {name}" if name else site
+    return raw if len(raw) <= 20 else raw[:19] + "…"
+
+
 def _dot_color(p):
     if not p.get("last_check"):
         return theme.COLOR_TEXT_FAINT
@@ -66,7 +85,8 @@ class MainWindow:
     def __init__(self, root: tk.Tk):
         self.root = root
         apply_style(root)
-        root.title(f"{APP_NAME} · 节点加速控制台")
+        # 标题栏只写产品定位：品牌名交给应用内 wordmark，避免同一个名字在一屏出现两次
+        root.title("节点加速控制台")
         root.geometry("1180x720")
         root.minsize(960, 560)
         root.configure(bg=theme.COLOR_BG)
@@ -75,6 +95,11 @@ class MainWindow:
         self.proxies = store.load_proxies()
         self.settings = store.load_settings()
         self.sources = store.load_sources()
+
+        # 主题：从设置恢复（默认暗色）。必须在建控件之前生效，
+        # 否则首屏会用默认色板建好，再切换时需要整树迁移一次。
+        theme_service.apply(self.settings.get("theme") or "dark", restyle=False)
+        apply_style(root)
 
         # 自动保存定时器（每 15 秒）
         self._last_save_time = time.time()
@@ -118,7 +143,7 @@ class MainWindow:
         # 启动时显示已加载代理数
         if self.proxies:
             alive = sum(1 for p in self.proxies if p.get("alive"))
-            self.prog_lbl.configure(text=f"已加载 {len(self.proxies)} 个代理 · {alive} 个可用")
+            self.prog_lbl.configure(text=f"已加载 {len(self.proxies)} 个节点 · {alive} 个可用")
         # 启动即拉起本地代理监听，省去手动点「启动本地代理」
         self._auto_start_proxy()
 
@@ -142,7 +167,7 @@ class MainWindow:
         TermLine(top).pack(fill="x", side="bottom")
 
         # 品牌锚点：窗口标题已含「Relay」，这里只保留 wordmark + 当前视图名
-        self.brand = BrandMark(top, view_name="首页")
+        self.brand = BrandMark(top)
         self.brand.pack(side="left", padx=(18, 0))
 
         # 导航：中文标签，与视图名共用同一行标题语义
@@ -159,22 +184,23 @@ class MainWindow:
             side="right", padx=(6, 0), pady=9)
 
         # 紧急恢复（始终可见，小而醒目）
-        RoundedButton(top, f"{Icon.ALARM} 恢复", command=self._on_emergency_restore,
+        RoundedButton(top, f"{Icon.RESTORE} 恢复", command=self._on_emergency_restore,
                       kind="danger").pack(side="right", padx=(6, 14), pady=9)
 
-        # 模式切换
-        tk.Label(top, text="模式", bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT_FAINT,
-                 font=(FONT_FAMILY, FONT_SIZE)).pack(side="right", padx=(0, 0))
+        # 模式切换：先排控件再排标签，右对齐后读起来是「模式 [智能]」
         self.mode_var = tk.StringVar(
-            value=MODE_LABELS.get(self.settings.get("mode", "smart"), "smart"))
-        cb_mode = ttk.Combobox(top, textvariable=self.mode_var, width=8,
+            value=MODE_LABELS.get(self.settings.get("mode", "smart"), "智能"))
+        cb_mode = ttk.Combobox(top, textvariable=self.mode_var, width=6,
                                state="readonly", values=list(MODE_LABELS.values()))
-        cb_mode.pack(side="right", padx=(6, 8), pady=9)
+        cb_mode.pack(side="right", padx=(0, 12), pady=9)
         cb_mode.bind("<<ComboboxSelected>>", lambda e: self._on_mode_change())
+        tk.Label(top, text="模式", bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT_FAINT,
+                 font=(FONT_FAMILY, FONT_SIZE)).pack(side="right", padx=(0, 6))
 
         # ---- 内容区：三视图容器 ----
         content = tk.Frame(self.root, bg=theme.COLOR_BG)
         content.pack(fill="both", expand=True)
+        self.content = content
 
         self._view_home = self._build_view_home(content)
         self._view_list = self._build_view_list(content)
@@ -189,17 +215,49 @@ class MainWindow:
         self.status.set("local", f"本地代理 {self.settings['local_host']}:{self.settings['local_port']} 未运行")
         self.status.set("upstream", "当前上游 无")
         self.status.set("stats", "请求 0 · 成功 0")
-        self.status.set("count", "代理 0")
+        self.status.set("count", "经代理 0")
 
         self._tick()
         # 主题变更事件：设置对话框切主题时让主窗口即时重绘
         self.root.bind("<<RelayThemeChanged>>", lambda e: self._reapply_theme())
 
     # ---------- 主题即时应用 ----------
+    def _rebuild_views(self) -> bool:
+        """按当前主题重建三个页面：控件的颜色全部来自 theme token，
+        比事后遍历猜「这个 frame 是卡片还是背景」可靠得多。"""
+        try:
+            current = getattr(self, "_current_view", "home")
+            for attr in ("_view_home", "_view_list", "_view_conf"):
+                w = getattr(self, attr, None)
+                if w is not None:
+                    w.destroy()
+                    setattr(self, attr, None)
+            self.root.configure(bg=theme.COLOR_BG)
+            self.content.configure(bg=theme.COLOR_BG)
+            self._view_home = self._build_view_home(self.content)
+            self._view_list = self._build_view_list(self.content)
+            self._view_conf = self._build_view_conf(self.content)
+            self._switch_view(current if current in ("home", "list", "conf") else "home")
+            return True
+        except Exception as exc:      # 重建失败就退回逐控件刷色，不至于变全黑
+            print(f"[theme] rebuild failed: {exc}")
+            return False
+
     def _reapply_theme(self):
-        """切换主题后：重建 ttk style + 递归改 tk 控件色 + 刷新 Treeview/Combobox/Scrollbar。"""
+        """切换主题后：交给 theme_service 统一迁色（整棵控件树，含弹窗）。
+
+        v1 起不再靠"重建页面"换肤：重建会丢滚动位置与选中行，也修不好弹窗。
+        颜色迁移由 ui.theme_service 完成，自绘组件各自实现 apply_theme()。
+        """
+        try:
+            theme_service.apply(theme.name, self.root)
+            return
+        except Exception as exc:
+            print(f"[theme] service failed, fallback to rebuild: {exc}")
         apply_style(self.root)
         self.root.configure(bg=theme.COLOR_BG)
+        if self._rebuild_views():
+            return
 
         # 收集所有已存在的 Treeview + Combobox + Toplevel（设置/抓取源对话框）
         # 因为 ttk style 重配后已实例化的 Treeview.Heading 不会自动刷新，需要手动 configure
@@ -318,9 +376,9 @@ class MainWindow:
         # 刷新系统代理按钮颜色
         self._update_sys_proxy_btn()
         # 刷新 4 个核心按钮颜色
-        self.btn_fetch.rebuild(f"{Icon.FETCH} 抓取代理", kind="primary")
+        self.btn_fetch.rebuild(f"{Icon.FETCH} 抓取节点", kind="soft")
         self.btn_check.rebuild(f"{Icon.CHECK} 验证全部", kind="soft")
-        self.btn_oneshot.rebuild(f"{Icon.ONESHOT} 一键流程", kind="primary")
+        self.btn_oneshot.rebuild(f"{Icon.ONESHOT} 一键流程 ▾", kind="primary")
         self.btn_toggle.rebuild(
             (f"{Icon.STOP} 停止本地代理" if self.server and self.server.is_running()
              else f"{Icon.START} 启动本地代理"),
@@ -328,6 +386,7 @@ class MainWindow:
 
     # ---------- 视图切换 ----------
     def _switch_view(self, name):
+        self._current_view = name
         for key, w in (("home", self._view_home), ("list", self._view_list),
                        ("conf", self._view_conf)):
             w.pack_forget()
@@ -335,13 +394,48 @@ class MainWindow:
         self.nav_home.set_selected(name == "home")
         self.nav_list.set_selected(name == "list")
         self.nav_conf.set_selected(name == "conf")
-        self.brand.set_view({"home": "首页", "list": "节点", "conf": "配置"}.get(name, "首页"))
         if name == "list":
             self._refresh_table()
 
     # ============ HOME 视图：总览 + 主流程 ============
     def _build_view_home(self, parent):
-        v = tk.Frame(parent, bg=theme.COLOR_BG)
+        # 首页内容较多：包一层可滚动容器，窗口再矮也不会把底部信息裁掉
+        outer = tk.Frame(parent, bg=theme.COLOR_BG)
+        canvas = tk.Canvas(outer, bg=theme.COLOR_BG, highlightthickness=0, bd=0)
+        vsb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+
+        v = tk.Frame(canvas, bg=theme.COLOR_BG)
+        holder = canvas.create_window((0, 0), window=v, anchor="nw")
+
+        def _sync(_e=None):
+            """内容高度决定滚动区；内容不足一屏时把画布里的窗口撑满视口并锁回顶部，
+            否则视图停在中间会露出上下两块空白。"""
+            cw, ch = canvas.winfo_width(), canvas.winfo_height()
+            need = v.winfo_reqheight()
+            h = max(need, ch, 1)
+            canvas.itemconfigure(holder, width=max(cw, 1), height=h)
+            canvas.configure(scrollregion=(0, 0, max(cw, 1), max(h, need)))
+            if need <= ch:
+                canvas.yview_moveto(0)
+
+        v.bind("<Configure>", _sync)
+        canvas.bind("<Configure>", lambda e: (canvas.itemconfigure(holder, width=e.width), _sync()))
+
+        def _on_wheel(e):
+            """只有指针真的停在这块画布上时才滚动，避免滚节点表把首页带跑。"""
+            px, py = canvas.winfo_pointerxy()
+            inside = (canvas.winfo_rootx() <= px <= canvas.winfo_rootx() + canvas.winfo_width()
+                      and canvas.winfo_rooty() <= py <= canvas.winfo_rooty() + canvas.winfo_height())
+            if not inside:
+                return
+            step = -1 * (e.delta // 120) if getattr(e, "delta", 0) else (1 if e.num == 5 else -1)
+            canvas.yview_scroll(step, "units")
+
+        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            canvas.bind(seq, _on_wheel)
         pad = tk.Frame(v, bg=theme.COLOR_BG)
         pad.pack(fill="both", expand=True, padx=16, pady=12)
 
@@ -353,12 +447,15 @@ class MainWindow:
 
         row1 = tk.Frame(tb, bg=theme.COLOR_CARD)
         row1.pack(fill="x")
-        self.btn_fetch = RoundedButton(row1, f"{Icon.FETCH} 抓取代理", command=self._on_fetch)
-        self.btn_fetch.pack(side="left", padx=6)
+        # 主次分明：一键流程是唯一的强调按钮，抓取/验证是它的两个步骤，其余为次要操作
+        self.btn_fetch = RoundedButton(row1, f"{Icon.FETCH} 抓取节点", command=self._on_fetch,
+                                       kind="soft")
+        self.btn_fetch.pack(side="left", padx=(0, 6))
         self.btn_check = RoundedButton(row1, f"{Icon.CHECK} 验证全部", command=self._on_check_btn_click, kind="soft")
         self.btn_check.pack(side="left", padx=6)
         self._vsep(row1)
-        self.btn_oneshot = RoundedButton(row1, f"{Icon.ONESHOT} 一键流程", command=self._on_oneshot)
+        self.btn_oneshot = RoundedButton(row1, f"{Icon.ONESHOT} 一键流程 ▾",
+                                         command=self._show_oneshot_menu)
         self.btn_oneshot.pack(side="left", padx=6)
         self._vsep(row1)
         self.btn_toggle = RoundedButton(row1, f"{Icon.START} 启动本地代理", command=self._on_toggle_server)
@@ -376,7 +473,7 @@ class MainWindow:
         self._vsep(row2)
         RoundedButton(row2, f"{Icon.CLEAR} 清空不可用", command=self._on_clear_dead, kind="ghost").pack(side="left", padx=6)
         RoundedButton(row2, f"{Icon.DELETE} 删除选中", command=self._on_delete, kind="danger").pack(side="left", padx=6)
-        self.btn_sys_proxy = RoundedButton(row2, "系统代理：关", command=self._on_toggle_system_proxy, kind="soft")
+        self.btn_sys_proxy = RoundedButton(row2, "系统代理 · 关", command=self._on_toggle_system_proxy, kind="soft")
         self.btn_sys_proxy.pack(side="right", padx=(6, 0))
 
         # 进程可视化行
@@ -395,30 +492,87 @@ class MainWindow:
                                  fg=theme.COLOR_TEXT_FAINT, font=(FONT_FAMILY, FONT_SIZE))
         self.stat_lbl.pack(side="right")
 
-        # 总览信息：本地代理 / 上游 / 统计
+        # 总览信息：三行对齐的「状态点 · 名称 · 数值」，读起来是一张表而不是三句话
         over = Card(pad)
-        over.pack(fill="both", expand=True, pady=(10, 0))
+        over.pack(fill="x", pady=(10, 0))
         oi = tk.Frame(over, bg=theme.COLOR_CARD, padx=18, pady=16)
         oi.pack(fill="both", expand=True)
-        SectionTitle(oi, "运行状态", "出口与引擎").pack(anchor="w", pady=(0, 10))
+        SectionTitle(oi, "运行状态", "出口与引擎").pack(anchor="w", pady=(0, 12))
 
-        self.home_local_lbl = tk.Label(oi, text="", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
-                                       font=(FONT_FAMILY, FONT_SIZE + 1))
-        self.home_local_lbl.pack(anchor="w", pady=3)
-        self.home_upstream_lbl = tk.Label(oi, text="", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
-                                          font=(FONT_FAMILY, FONT_SIZE + 1))
-        self.home_upstream_lbl.pack(anchor="w", pady=3)
-        self.home_stats_lbl = tk.Label(oi, text="", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
-                                       font=(FONT_FAMILY, FONT_SIZE + 1))
-        self.home_stats_lbl.pack(anchor="w", pady=3)
-        tk.Label(oi, text="", bg=theme.COLOR_CARD).pack(anchor="w")
-        self.home_tip = tk.Label(oi, text="一键流程：抓取 → 验证 → 启动本地代理，浏览器代理设为 127.0.0.1:8888 即可",
+        grid = tk.Frame(oi, bg=theme.COLOR_CARD)
+        grid.pack(anchor="w")
+        grid.columnconfigure(1, minsize=92)          # 名称列固定宽度，三行数值左缘对齐
+        self._over_rows = {}
+        for row, key in enumerate(("本地代理", "当前上游", "流量统计")):
+            dot = tk.Label(grid, text="○", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
+                           font=(FONT_FAMILY, FONT_SIZE + 1))
+            dot.grid(row=row, column=0, sticky="w", pady=4)
+            tk.Label(grid, text=key, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
+                     font=(FONT_FAMILY, FONT_SIZE + 1),
+                     anchor="w").grid(row=row, column=1, sticky="w", padx=(4, 8))
+            value = tk.Label(grid, text="", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
+                             font=(FONT_FAMILY, FONT_SIZE + 1), anchor="w", justify="left")
+            value.grid(row=row, column=2, sticky="w", pady=4)
+            self._over_rows[key] = (dot, value)
+        self.home_local_lbl = self._over_rows["本地代理"][1]
+        self.home_upstream_lbl = self._over_rows["当前上游"][1]
+        self.home_stats_lbl = self._over_rows["流量统计"][1]
+
+        self.home_tip = tk.Label(oi, text="一键流程：抓取 → 验证 → 启动本地代理；浏览器代理指向左侧地址即可",
                                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
                                  font=(FONT_FAMILY, FONT_SIZE - 1))
-        self.home_tip.pack(anchor="w", pady=(8, 0))
-        return v
+        self.home_tip.pack(anchor="w", pady=(14, 0))
 
-    # ============ LIST 视图：代理表 ============
+        # 节点池：真实计数 + 比例条（可用 / 不可用 / 未检测），让首页有信息密度而不是一片空
+        pool = Card(pad)
+        pool.pack(fill="x", pady=(10, 0))
+        pi = tk.Frame(pool, bg=theme.COLOR_CARD, padx=18, pady=14)
+        pi.pack(fill="x")
+        SectionTitle(pi, "节点池", "来源与可用比例").pack(anchor="w", pady=(0, 10))
+        self.pool_counts_lbl = tk.Label(pi, text="", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
+                                        font=(FONT_FAMILY, FONT_SIZE + 1))
+        self.pool_counts_lbl.pack(anchor="w")
+        bar = tk.Frame(pi, bg=theme.COLOR_HOVER, height=6)
+        bar.pack(fill="x", pady=(8, 0))
+        bar.pack_propagate(False)
+        self.pool_bar_ok = tk.Frame(bar, bg=theme.COLOR_GOOD)
+        self.pool_bar_bad = tk.Frame(bar, bg=theme.COLOR_BAD)
+        self.pool_bar_un = tk.Frame(bar, bg=theme.COLOR_BORDER)
+        for piece in (self.pool_bar_ok, self.pool_bar_bad, self.pool_bar_un):
+            piece.pack(side="left", fill="y")
+        self.pool_note_lbl = tk.Label(pi, text="", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
+                                      font=(FONT_FAMILY, FONT_SIZE - 1))
+        self.pool_note_lbl.pack(anchor="w", pady=(8, 0))
+        return outer
+
+    def _update_pool_card(self):
+        """按真实统计刷新节点池卡片（没有数据就说没有，不编造）。"""
+        if not hasattr(self, "pool_counts_lbl"):
+            return
+        total = len(self.proxies)
+        ok = sum(1 for p in self.proxies if p.get("alive"))
+        bad = sum(1 for p in self.proxies if p.get("alive") is False and p.get("last_check"))
+        unknown = max(total - ok - bad, 0)
+        self.pool_counts_lbl.configure(
+            text=f"共 {total} 个 · 可用 {ok} · 不可用 {bad} · 未检测 {unknown}")
+
+        def width_of(n):
+            return int(600 * n / total) if total else 0
+
+        for piece, n in ((self.pool_bar_ok, ok), (self.pool_bar_bad, bad),
+                         (self.pool_bar_un, unknown)):
+            piece.configure(width=width_of(n))
+        if total == 0:
+            note = "节点池为空：用「订阅导入」导入自己的订阅，或在控制台「节点」页抓取公开源"
+        elif ok == 0:
+            note = "还没有可用节点：先「验证全部」筛一遍，公开节点失效很快"
+        else:
+            own = sum(1 for p in self.proxies
+                      if str(p.get("tier") or "").lower() == "own")
+            note = f"其中自备订阅 {own} 个，选路优先用你导入的节点"
+        self.pool_note_lbl.configure(text=note)
+
+    # ============ LIST 视图：节点列表 ============
     def _build_view_list(self, parent):
         v = tk.Frame(parent, bg=theme.COLOR_BG)
         pad = tk.Frame(v, bg=theme.COLOR_BG)
@@ -444,15 +598,8 @@ class MainWindow:
         cb_proto.pack(side="left", padx=(4, 12))
         cb_proto.bind("<<ComboboxSelected>>", lambda e: self._refresh_table())
 
-        # "能力"维度：能否打开 HTTPS 站点（CONNECT 隧道能力）。与左侧"协议"维度正交，
-        # 避免两者语义撞车导致"功能重叠"的困惑。
-        tk.Label(filt, text="能力", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
-                 font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
-        self.https_var = tk.StringVar(value="全部")
-        cb_https = ttk.Combobox(filt, textvariable=self.https_var, width=13, state="readonly",
-                                values=["全部", "支持HTTPS站点", "仅明文"])
-        cb_https.pack(side="left", padx=(4, 12))
-        cb_https.bind("<<ComboboxSelected>>", lambda e: self._refresh_table())
+        # "能力"维度已并入状态与协议：加密协议天然支持 HTTPS，再单列一个筛选项
+        # 只会和协议筛选重复，故不再单独提供。
 
         tk.Label(filt, text="状态", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
@@ -481,15 +628,28 @@ class MainWindow:
         tk.Label(filt, text="KB/s", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left", padx=(0, 4))
 
-        self.count_lbl = tk.Label(filt, text="", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
-                                  font=(FONT_FAMILY, FONT_SIZE))
-        self.count_lbl.pack(side="right")
-
         # 表格卡片
         table_card = Card(pad)
         table_card.pack(fill="both", expand=True)
+
+        # 表格上方一条摘要带：计数放这里，筛选栏就不会被右侧文字挤压
+        tbar = tk.Frame(table_card, bg=theme.COLOR_CARD)
+        tbar.pack(fill="x", padx=14, pady=(10, 6))
+        self.count_lbl = tk.Label(tbar, text="", bg=theme.COLOR_CARD,
+                                  fg=theme.COLOR_TEXT_MUTED,
+                                  font=(FONT_FAMILY, FONT_SIZE))
+        self.count_lbl.pack(side="left")
+        self.page_lbl = tk.Label(tbar, text="1 / 1 页", bg=theme.COLOR_CARD,
+                                 fg=theme.COLOR_TEXT_FAINT,
+                                 font=(FONT_FAMILY, FONT_SIZE - 1))
+        self.page_lbl.pack(side="right", padx=(8, 0))
+        for txt, delta in (("›", 1), ("‹", -1)):
+            RoundedButton(tbar, txt, kind="ghost",
+                          command=lambda d=delta: self._turn_page(d)).pack(
+                side="right", padx=(4, 0))
+
         tw = tk.Frame(table_card, bg=theme.COLOR_CARD)
-        tw.pack(fill="both", expand=True, padx=1, pady=1)
+        tw.pack(fill="both", expand=True, padx=1, pady=(0, 1))
 
         self.tree = ttk.Treeview(tw, columns=COLUMNS, show="headings")
         sortable = {"idx", "ip", "port", "protocol", "country", "anonymity",
@@ -501,7 +661,8 @@ class MainWindow:
             else:
                 self.tree.heading(c, text=COL_HEADERS[c])
             anchor = "e" if c in ("idx", "port", "latency", "speed") else "w"
-            self.tree.column(c, width=COL_WIDTH[c], anchor=anchor, stretch=True)
+            self.tree.column(c, width=COL_WIDTH[c], minwidth=COL_WIDTH[c] - 18,
+                             anchor=anchor, stretch=(c in COL_STRETCH))
         self.tree.tag_configure("ok", foreground=theme.COLOR_GOOD)
         self.tree.tag_configure("bad", foreground=theme.COLOR_BAD)
         self.tree.tag_configure("alt", background=theme.COLOR_ROW_ALT)
@@ -526,13 +687,13 @@ class MainWindow:
                             activebackground=theme.COLOR_PRIMARY, activeforeground="#ffffff",
                             bd=0, relief="flat", font=(FONT_FAMILY, FONT_SIZE),
                             borderwidth=0, selectcolor=theme.COLOR_PRIMARY)
-        self.menu.add_command(label="锁定此代理", command=self._lock_selected)
+        self.menu.add_command(label="锁定此节点", command=self._lock_selected)
         self.menu.add_command(label="解除锁定", command=self._unlock)
-        self.menu.add_command(label=f"{Icon.PIN} 设为当前上游", command=self._set_current_upstream)
-        self.menu.add_command(label=f"{Icon.CHECK} 单独验证", command=self._on_check_selected)
-        self.menu.add_command(label=f"{Icon.COPY} 复制 ip:port", command=self._copy_selected)
+        self.menu.add_command(label="设为当前上游", command=self._set_current_upstream)
+        self.menu.add_command(label="单独验证", command=self._on_check_selected)
+        self.menu.add_command(label="复制 ip:port", command=self._copy_selected)
         self.menu.add_separator()
-        self.menu.add_command(label=f"{Icon.OP_REMOVE} 删除", command=self._on_delete)
+        self.menu.add_command(label="删除", command=self._on_delete)
         return v
 
     # ============ CONF 视图：设置入口 ============
@@ -542,34 +703,65 @@ class MainWindow:
         pad.pack(fill="both", expand=True, padx=16, pady=12)
 
         card = Card(pad)
-        card.pack(fill="both", expand=True)
+        card.pack(fill="x")
         ci = tk.Frame(card, bg=theme.COLOR_CARD, padx=18, pady=16)
         ci.pack(fill="both", expand=True)
 
-        SectionTitle(ci, "配置", "订阅、分流与监听").pack(anchor="w", pady=(0, 14))
+        SectionTitle(ci, "配置", "点开每一项调整，改完立即生效").pack(anchor="w", pady=(0, 12))
 
-        def conf_row(label, btn):
-            r = tk.Frame(ci, bg=theme.COLOR_CARD)
-            r.pack(fill="x", pady=6)
-            tk.Label(r, text=label, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
-                     font=(FONT_FAMILY, FONT_SIZE + 1)).pack(side="left", padx=(0, 18))
-            btn.pack(side="right")
+        items = [
+            ("设置", "代理监听、超时阈值、界面主题", self._open_settings),
+            ("订阅导入", "自备订阅、Clash / Surge / Shadowrocket 等格式自动识别",
+             self._on_import_subscription),
+            ("抓取源", "公开节点来源管理，可增删与优先级排序", self._open_sources),
+            ("分流规则", "直连清单与代理清单，智能分流", self._open_rules),
+        ]
+        for i, (title, desc, cmd) in enumerate(items):
+            if i:
+                tk.Frame(ci, height=1, bg=theme.COLOR_BORDER).pack(fill="x")
+            row = tk.Frame(ci, bg=theme.COLOR_CARD, cursor="hand2")
+            row.pack(fill="x", pady=1)
+            left = tk.Frame(row, bg=theme.COLOR_CARD)
+            left.pack(side="left", fill="x", expand=True, pady=9)
+            t = tk.Label(left, text=title, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
+                         font=(FONT_FAMILY, FONT_SIZE + 1), anchor="w")
+            t.pack(anchor="w")
+            d = tk.Label(left, text=desc, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
+                         font=(FONT_FAMILY, FONT_SIZE - 1), anchor="w")
+            d.pack(anchor="w", pady=(2, 0))
+            arrow = tk.Label(row, text="›", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
+                             font=(FONT_FAMILY, FONT_SIZE + 5))
+            arrow.pack(side="right", padx=(10, 2))
+            for w in (row, left, t, d, arrow):
+                w.bind("<Button-1>", lambda e, c=cmd: c())
+                w.bind("<Enter>", lambda e, r=row: self._conf_hover(r, True))
+                w.bind("<Leave>", lambda e, r=row: self._conf_hover(r, False))
 
-        conf_row("本地代理监听 / Token / 阈值", RoundedButton(ci, "[ed] 设置", command=self._open_settings, kind="soft"))
-        conf_row("抓取源管理（A/B/C/D/E + 自定义）", RoundedButton(ci, "[ed] 抓取源", command=self._open_sources, kind="soft"))
-        conf_row("智能分流规则（直连 / 代理清单）", RoundedButton(ci, "[ed] 规则", command=self._open_rules, kind="soft"))
-
-        tk.Label(ci, text="", bg=theme.COLOR_CARD).pack(anchor="w", pady=2)
-        SectionTitle(ci, "关于").pack(anchor="w", pady=(14, 8))
-        tk.Label(ci, text=f"版本 {APP_VERSION} · 版本元信息不进主视觉",
+        about = Card(pad)
+        about.pack(fill="x", pady=(12, 0))
+        ai = tk.Frame(about, bg=theme.COLOR_CARD, padx=18, pady=14)
+        ai.pack(fill="both", expand=True)
+        SectionTitle(ai, "关于").pack(anchor="w", pady=(0, 8))
+        tk.Label(ai, text=f"版本 {APP_VERSION}  ·  本地优先，节点与令牌只存在这台机器上",
                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(anchor="w")
-        tk.Label(ci, text="HTTP/HTTPS/SOCKS4/SOCKS5 与 SS/VMess/VLess/Trojan 订阅节点统一调度",
+        tk.Label(ai, text="HTTP / HTTPS / SOCKS4 / SOCKS5 与 SS / VMess / VLESS / Trojan 统一调度",
                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(anchor="w", pady=(4, 0))
-        tk.Label(ci, text="© 2026 知行工作室", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
-                 font=(FONT_FAMILY, FONT_SIZE - 1)).pack(anchor="w", pady=(14, 0))
+        tk.Label(ai, text="© 2026 知行工作室", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
+                 font=(FONT_FAMILY, FONT_SIZE - 1)).pack(anchor="w", pady=(10, 0))
         return v
+
+    def _conf_hover(self, row, on):
+        bg = theme.COLOR_HOVER if on else theme.COLOR_CARD
+        row.configure(bg=bg)
+        for w in row.winfo_children():
+            if isinstance(w, tk.Frame):
+                w.configure(bg=bg)
+                for ww in w.winfo_children():
+                    ww.configure(bg=bg)
+            else:
+                w.configure(bg=bg)
 
     def _vsep(self, parent):
         tk.Frame(parent, width=1, bg=theme.COLOR_BORDER).pack(side="left", fill="y", padx=10, pady=4)
@@ -598,7 +790,6 @@ class MainWindow:
     def _filter(self):
         kw = self.search_var.get().strip().lower()
         proto = self.proto_var.get()
-        https_sel = self.https_var.get()
         st = self.status_var.get()
         # 数值范围
         max_lat = None
@@ -622,15 +813,6 @@ class MainWindow:
                 proto_key = next((k for k, v in PROTOCOL_LABELS.items() if v == proto), proto)
                 if p["protocol"] != proto_key:
                     continue
-            # 能力维度：支持HTTPS站点 = 加密协议 / HTTPS / 或验证通过 https_ok 的代理
-            #          仅明文 = 除以上之外（只适合普通 HTTP 明文站点，不能 CONNECT）
-            can_https = (p.get("protocol") in ENCRYPTED_PROTOCOLS
-                         or p.get("protocol") == "https"
-                         or bool(p.get("https_ok")))
-            if https_sel == "支持HTTPS站点" and not can_https:
-                continue
-            if https_sel == "仅明文" and can_https:
-                continue
             txt = _status_text(p)
             if st == "可用" and txt != "可用":
                 continue
@@ -682,7 +864,14 @@ class MainWindow:
     def _refresh_table(self):
         self.tree.delete(*self.tree.get_children())
         rows = self._filter()
-        for n, (i, p) in enumerate(rows):
+        page = getattr(self, "_page", 0)
+        pages = max(1, (len(rows) + _PAGE_SIZE - 1) // _PAGE_SIZE)
+        page = min(page, pages - 1)
+        self._page = page
+        if hasattr(self, "page_lbl"):
+            self.page_lbl.configure(text=f"{page + 1} / {pages} 页")
+        start = page * _PAGE_SIZE
+        for n, (i, p) in enumerate(rows[start:start + _PAGE_SIZE]):
             tags = []
             if p.get("alive"):
                 tags.append("ok")
@@ -692,16 +881,16 @@ class MainWindow:
                 tags.append("alt")
             dot = _dot_char(p)
             proto = p.get("protocol", "http")
-            if proto in ENCRYPTED_PROTOCOLS or p.get("https_ok"):
+            if p.get("alive") and (proto in ENCRYPTED_PROTOCOLS or p.get("https_ok")):
                 https_mark = "✓"
             else:
                 https_mark = ""
             self.tree.insert("", "end", iid=str(i), values=(
-                n + 1, dot, p["ip"], p["port"],
+                start + n + 1, dot, p["ip"], p["port"],
                 PROTOCOL_LABELS.get(p["protocol"], p["protocol"]), https_mark,
-                p.get("country", ""),
-                p.get("anonymity", ""), _latency_text(p), _speed_text(p),
-                p.get("source", ""), p.get("last_check", ""),
+                p.get("country", "") or "—",
+                p.get("anonymity", "") or "—", _latency_text(p), _speed_text(p),
+                _source_text(p), (p.get("last_check") or "")[5:19],
             ), tags=tuple(tags))
         # 圆点列用彩色：直接改 tag 颜色不方便，这里用 image 不可行；
         # 改为：圆点字符颜色随行 tag。简化：保留字符即可，可用行绿色。
@@ -711,8 +900,13 @@ class MainWindow:
         if shown is None:
             shown = len(self._filter())
         alive = sum(1 for p in self.proxies if p.get("alive"))
-        self.count_lbl.configure(text=f"显示 {shown} / 共 {len(self.proxies)}  ·  可用 {alive}")
-        self.status.set("count", f"代理 {len(self.proxies)} · 可用 {alive}")
+        self.count_lbl.configure(
+            text=f"筛选 {shown} / 共 {len(self.proxies)}  ·  可用 {alive}  ·  每页 {_PAGE_SIZE} 行")
+        self.status.set("count", f"节点 {len(self.proxies)} · 可用 {alive}")
+
+    def _turn_page(self, delta):
+        self._page = max(0, getattr(self, "_page", 0) + delta)
+        self._refresh_table()
 
     def _selected_indices(self):
         return [int(x) for x in self.tree.selection()]
@@ -850,7 +1044,7 @@ class MainWindow:
     def _on_check_selected(self):
         idxs = self._selected_indices()
         if not idxs:
-            messagebox.showinfo("提示", "请先选中要验证的代理")
+            messagebox.showinfo("提示", "请先选中要验证的节点")
             return
         self._check([self.proxies[i] for i in idxs], source_label="选中")
 
@@ -858,6 +1052,7 @@ class MainWindow:
         if not targets:
             return
         self._check_cancel.clear()
+        self._check_t0 = time.time()
         self._set_busy(True, for_check=True)
         self.prog_bar["maximum"] = len(targets)
         self.prog_bar["value"] = 0
@@ -892,12 +1087,29 @@ class MainWindow:
     def _check_one_done(self, done, total):
         self.prog_bar["value"] = done
         alive = sum(1 for p in self.proxies if p.get("alive"))
-        if self._check_cancel.is_set():
-            # 取消后仍会收到已经 submit 的回调，不改文案避免闪烁
-            pass
-        else:
-            self.prog_lbl.configure(text=f"验证 {done}/{total}")
+        if not self._check_cancel.is_set():
+            now = time.time()
+            t0 = getattr(self, "_check_t0", None)
+            if t0 is None:
+                self._check_t0 = t0 = now
+            span = max(now - t0, 0.001)
+            rate = done / span
+            left = (total - done) / rate if rate > 0 else 0
+            eta = f"{left / 60:.0f} 分" if left >= 60 else f"{left:.0f} 秒"
+            alive_now = sum(1 for p in self.proxies if p.get("alive"))
+            tail = " · 已有可用，可先开始使用" if alive_now else ""
+            self.prog_lbl.configure(
+                text=f"验证 {done}/{total} · 可用 {alive_now} · {rate:.1f} 个/秒"
+                     + (f" · 剩余约 {eta}" if done < total else "") + tail)
         self.stat_lbl.configure(text=f"已发现可用 {alive}")
+        if alive and getattr(self, "_busy", False):
+            # 有可用节点就把主流程放开：不等全量验证跑完
+            for btn in (getattr(self, "btn_quick", None),):
+                if btn is not None:
+                    try:
+                        btn.set_enabled(True)
+                    except Exception:
+                        pass
         # 周期性刷新表格（每若干个刷新一次，避免卡顿）
         if done % 20 == 0 or done == total:
             self._refresh_table()
@@ -929,6 +1141,60 @@ class MainWindow:
         messagebox.showerror("验证异常", str(e))
 
     # ---------------- 一键流程 ----------------
+    def _show_oneshot_menu(self):
+        """一键流程下拉：连通、直达已验证站点、配置、恢复。"""
+        m = tk.Menu(self.root, tearoff=0, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
+                    activebackground=theme.COLOR_HOVER, activeforeground=theme.COLOR_TEXT,
+                    bd=0, relief="flat", font=("Microsoft YaHei UI", 10))
+        m.add_command(label="一键连通（抓取 → 验证 → 启动）", command=self._on_oneshot)
+        m.add_separator()
+        for name, url in (("打开 Google", "https://www.google.com/"),
+                          ("打开 YouTube", "https://www.youtube.com/"),
+                          ("打开 Facebook", "https://www.facebook.com/"),
+                          ("打开 GitHub", "https://github.com/")):
+            m.add_command(label=name, command=lambda u=url: self._open_site(u))
+        m.add_separator()
+        m.add_command(label="一键配置（开系统代理，全机生效）", command=self._on_quick_config)
+        m.add_command(label="一键恢复（关系统代理，回到默认）", command=self._on_quick_restore)
+        try:
+            x = self.btn_oneshot.winfo_rootx()
+            y = self.btn_oneshot.winfo_rooty() + self.btn_oneshot.winfo_height() + 4
+            m.tk_popup(x, y)
+        finally:
+            m.grab_release()
+
+    def _open_site(self, url: str):
+        """经本地代理打开站点：先把链路准备好，再交给默认浏览器。"""
+        import webbrowser
+        if not (self.server and self.server.is_running()):
+            if not messagebox.askyesno("还没启动", "本地代理尚未运行。\n先跑一次「一键连通」，成功后就打开？"):
+                return
+            self._on_oneshot()
+            return
+        if not self.sys_proxy_mgr.is_applied:
+            alive = sum(1 for p in self.proxies if p.get("alive"))
+            if alive == 0:
+                messagebox.showwarning("没有可用节点", "先「一键连通」验证出可用节点，再打开站点。")
+                return
+            self._on_toggle_system_proxy()
+        self.status.set("keepalive", f"正在打开 {url}")
+        webbrowser.open(url)
+
+    def _on_quick_config(self):
+        """一键配置：本地代理 + 系统代理（浏览器零配置即可用）。"""
+        if not (self.server and self.server.is_running()):
+            self._on_toggle_server()
+        if not self.sys_proxy_mgr.is_applied:
+            self._on_toggle_system_proxy()
+        self.status.set("keepalive", "已配置：本地代理 + 系统代理，浏览器直接可用")
+
+    def _on_quick_restore(self):
+        """一键恢复：关掉系统代理，回到不影响系统的状态。"""
+        if self.sys_proxy_mgr.is_applied:
+            self.sys_proxy_mgr.emergency_restore()
+        self._update_sys_proxy_btn()
+        self.status.set("keepalive", "已恢复：系统代理关闭，流量回到直连")
+
     def _on_oneshot(self):
         """抓取 → 验证 → 启动本地代理。"""
         if self._busy:
@@ -1031,11 +1297,11 @@ class MainWindow:
         self._set_busy(False)
         if not self.server and alive > 0:
             self._start_server()
-        msg = f"一键流程完成\n\n可用代理：{alive} 个\n本地代理："
+        msg = f"一键流程完成\n\n可用节点：{alive} 个\n本地代理："
         if self.server:
             msg += f"{self.settings['local_host']}:{self.settings['local_port']} 运行中\n浏览器代理设为该地址即可使用"
         else:
-            msg += "未启动（无可用代理）"
+            msg += "未启动（无可用节点）"
         messagebox.showinfo("一键流程", msg)
 
     # ---------------- 诊断面板 ----------------
@@ -1126,22 +1392,22 @@ class MainWindow:
                 bad(f"端口 {host}:{port} 未被占用，需先点「启动本地代理」")
 
         write("")
-        write("【2 / 5】可用代理池检查", "h")
+        write("【2 / 5】可用节点检查", "h")
         alive_cnt = sum(1 for p in self.proxies if p.get("alive"))
         if alive_cnt > 0:
-            ok(f"可用代理：{alive_cnt} / {len(self.proxies)}")
+            ok(f"可用节点：{alive_cnt} / {len(self.proxies)}")
             cur = self.rotator.current()
             if cur:
                 ok(f"当前上游：{cur['ip']}:{cur['port']} ({cur['protocol']}, {cur.get('latency_ms',0)}ms)"
                    + (" · 锁定中" if self.rotator.is_locked() else ""))
                 if self.rotator.is_locked() and cur.get("speed_kbps", 0) < 10:
                     w(f"锁定的代理速度仅 {cur.get('speed_kbps',0):.1f} KB/s，可能打不开网页")
-                    w("建议：右键 → 解除锁定，让软件自动切换其他代理")
+                    w("建议：右键 → 解除锁定，让软件自动切换其他节点")
             else:
                 w("还未选中上游，软件会在第一个请求时自动选")
         else:
-            bad("可用代理为 0")
-            w("必须先点「抓取代理 → 验证全部」得到可用代理才能用")
+            bad("可用节点为 0")
+            w("必须先点「抓取节点 → 验证全部」得到可用节点才能用")
 
         write("")
         write("【3 / 5】本机能直连外网吗？（判断是否需用代理）", "h")
@@ -1153,10 +1419,10 @@ class MainWindow:
             w(f"无法直接连 8.8.8.8:53（{e}）· 本机外网可能受限，必须靠代理")
 
         write("")
-        write("【4 / 5】用当前上游代理尝试访问 Google", "h")
+        write("【4 / 5】用当前上游节点尝试访问 Google", "h")
         cur = self.rotator.pick() if self.rotator.current() is None else self.rotator.current()
         if not cur:
-            bad("无上游代理可测")
+            bad("无上游节点可测")
         else:
             from core.protocols import PROTOCOL_LABELS
             proto_lbl = PROTOCOL_LABELS.get(cur.get("protocol", "http"), cur.get("protocol", "http"))
@@ -1204,13 +1470,13 @@ class MainWindow:
                             head_line = buf.split(b'\r\n', 1)[0][:80]
                             ok(f"隧道建立成功，拿到响应（{len(buf)}B，首行{head_line}） · {elapsed}ms")
                         else:
-                            w(f"隧道建立但无响应返回 · {elapsed}ms（代理可能已不稳定）")
+                            w(f"隧道建立但无响应返回 · {elapsed}ms（节点可能已不稳定）")
                     except Exception as e2:
                         w(f"隧道建立成功但发送 GET 失败：{e2} · {elapsed}ms")
                 else:
                     elapsed = int((time.time() - start) * 1000)
                     bad(f"无法通过该代理建立 HTTPS 隧道 · {elapsed}ms")
-                    w("建议：验证选中、解除锁定、换其他代理，或重新抓取验证一批")
+                    w("建议：验证选中、解除锁定、换其他节点，或重新抓取验证一批")
             except Exception as e:
                 bad(f"异常：{e}")
 
@@ -1238,7 +1504,7 @@ class MainWindow:
                 st = self.server.stats
                 if st["requests"] > 0:
                     ok(f"浏览器→软件：已有 {st['requests']} 个请求进入")
-                    write(f"    代理 {st.get('proxy',0)} · 直连 {st.get('direct',0)} · 失败 {st['fail']}", "dim")
+                    write(f"    经代理 {st.get('proxy',0)} · 直连 {st.get('direct',0)} · 失败 {st['fail']}", "dim")
                 else:
                     w(f"软件启动后请求数为 0 → 浏览器代理可能没设到 {host}:{port}")
                     w("  修：Chrome 去 选项→系统→代理设置，地址和端口都填对")
@@ -1251,12 +1517,12 @@ class MainWindow:
         write("─" * 56, "dim")
         write("快速修复建议（按优先级）：", "h")
         if alive_cnt == 0:
-            write("  ① 「抓取代理 → 验证全部」先拿到可用代理", "warn")
+            write("  ① 「抓取节点 → 验证全部」先拿到可用节点", "warn")
         write("  ② 点「启动本地代理」", "warn")
         if alive_cnt > 0 and cur and cur.get("speed_kbps", 0) < 10:
-            write("  ③ 右键代理 → 解除锁定，让自动切换选快代理", "warn")
+            write("  ③ 右键节点 → 解除锁定，让自动切换选快代理", "warn")
         write("  ④ 浏览器代理设为 127.0.0.1:8888（HTTP 和 HTTPS 都要）", "warn")
-        write("  ⑤ 如仍不通，重新抓取验证（免费代理易失效）", "warn")
+        write("  ⑤ 如仍不通，重新抓取验证（公开节点易失效）", "warn")
 
         btn.set_text("▶ 重新诊断")
         btn.configure_state("normal")
@@ -1305,7 +1571,7 @@ class MainWindow:
         except Exception as e:  # 控制台坏掉不影响代理主功能
             self.console_app = None
             print(f"[console] attach failed: {e}")
-        self.btn_toggle.set_text(f"{Icon.STOP} 停止本地代理")
+        self.btn_toggle.rebuild("停止本地代理", kind="danger")
         self.btn_toggle.kind = "danger"
         self.btn_toggle._fill = "#e5484d"
         self.btn_toggle._fill_hover = "#c93a3f"
@@ -1343,7 +1609,7 @@ class MainWindow:
     def _engine_sync(self, force: bool = False):
         """把出站切到 sing-box 内核，并跟随上游变化重启；无内核则回内置协议栈。
 
-        桌面端此前只跑内置 Python 协议栈，与 CLI / 控制台（走 sing-box）能力不一致：
+        桌面前端此前只跑内置 Python 协议栈，与 CLI/控制台（走 sing-box）能力不一致：
         同一台机器、同一个节点，命令行能通、界面不通。这里统一成"协议交内核"。
         """
         if not self.server:
@@ -1399,11 +1665,7 @@ class MainWindow:
         if self.server:
             self.server.stop()
             self.server = None
-        self.btn_toggle.set_text(f"{Icon.START} 启动本地代理")
-        self.btn_toggle.kind = "primary"
-        self.btn_toggle._fill = theme.COLOR_PRIMARY
-        self.btn_toggle._fill_hover = "#2f5bd6"
-        self.btn_toggle.itemconfigure(self.btn_toggle._shape, fill=theme.COLOR_PRIMARY)
+        self.btn_toggle.rebuild("启动本地代理", kind="primary")
         self.status.set_dot(theme.COLOR_TEXT_FAINT)
         self.status.set("local", f"本地代理 {self.settings['local_host']}:{self.settings['local_port']} 未运行")
 
@@ -1443,27 +1705,22 @@ class MainWindow:
             messagebox.showinfo("已恢复", "系统代理已关闭，网络已恢复直连。\n如仍有问题请手动检查。")
 
     def _update_sys_proxy_btn(self):
+        """系统代理按钮：配色全部来自 token，只按状态换 kind。"""
         if self.sys_proxy_mgr.is_applied:
-            self.btn_sys_proxy.set_text("系统代理：开")
-            self.btn_sys_proxy.kind = "danger"
-            self.btn_sys_proxy._fill = "#e5484d"
-            self.btn_sys_proxy._fill_hover = "#c93a3f"
-            self.btn_sys_proxy.itemconfigure(self.btn_sys_proxy._shape, fill="#e5484d")
+            self.btn_sys_proxy.rebuild("系统代理 · 开", kind="danger")
         else:
-            self.btn_sys_proxy.set_text("系统代理：关")
-            self.btn_sys_proxy.kind = "soft"
-            self.btn_sys_proxy._fill = theme.COLOR_PRIMARY_SOFT
-            self.btn_sys_proxy._fill_hover = "#dbe5ff"
-            self.btn_sys_proxy.itemconfigure(self.btn_sys_proxy._shape, fill=theme.COLOR_PRIMARY_SOFT)
+            self.btn_sys_proxy.rebuild("系统代理 · 关", kind="soft")
 
-    # ---------------- 设置 / 源 ----------------
     def _open_settings(self):
         dlg = SettingsDialog(self.root, self.settings)
         self.root.wait_window(dlg)
         if dlg.result:
             old = (self.settings["local_host"], self.settings["local_port"])
+            old_theme = theme.name
             self.settings.update(dlg.result)
             store.save_settings(self.settings)
+            if self.settings.get("theme") and self.settings["theme"] != old_theme:
+                theme_service.apply(self.settings["theme"], self.root)
             self.rotator.auto_switch = self.settings.get("auto_switch", True)
             self.rotator.set_quality_gate(
                 max_latency_ms=self.settings.get("max_latency_ms", 3000),
@@ -1565,7 +1822,11 @@ class MainWindow:
         messagebox.showinfo("导入完成", f"导入 {len(items)} 个，新增 {added} 个")
 
     def _on_import_subscription(self):
-        """订阅导入：粘贴订阅地址或分享链接 / Base64 订阅内容。"""
+        """订阅导入：粘贴订阅地址或分享链接 / Base64 订阅内容。
+
+        走 core.feeds.ingest，与 Web / CLI / MCP 同一份逻辑：地址会自动尝试等价入口
+        （换协议、去显式端口、补默认端口），失败时把每一步的原因如实回显。
+        """
         dlg = SubscriptionDialog(self.root)
         self.root.wait_window(dlg)
         if dlg.result is None:
@@ -1575,31 +1836,34 @@ class MainWindow:
         self.prog_lbl.configure(text="订阅导入中…")
 
         def work():
-            items = []
+            from core import feeds as core_feeds
+            items, notes = [], []
+            for url in urls:
+                rep = core_feeds.ingest(url=url)
+                items.extend(rep.get("items") or [])
+                if rep.get("error"):
+                    notes.append(rep["error"])
+                elif rep.get("count"):
+                    notes.append(f"{rep['count']} 个节点（{rep['format']}）")
+            if text.strip():
+                rep = core_feeds.ingest(text=text)
+                items.extend(rep.get("items") or [])
+                if rep.get("error"):
+                    notes.append(rep["error"])
             try:
-                import requests
-                for url in urls:
-                    try:
-                        resp = requests.get(url, timeout=30, verify=False)
-                        if resp.status_code < 400:
-                            items.extend(parse_subscription(resp.text))
-                    except Exception:
-                        continue
-            except Exception:
-                pass
-            items.extend(parse_subscription(text))
-            try:
-                self.root.after(0, lambda it=items: self._subscription_done(it))
+                self.root.after(0, lambda: self._subscription_done(items, notes))
             except Exception:
                 self._set_busy(False)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _subscription_done(self, items):
+    def _subscription_done(self, items, notes=None):
+        notes = notes or []
         if not items:
-            self.prog_lbl.configure(text="未解析到代理")
+            self.prog_lbl.configure(text="订阅导入失败")
             self._set_busy(False)
-            messagebox.showinfo("订阅导入", "未从订阅内容中解析到代理\n请检查订阅地址是否有效")
+            detail = "\n".join(notes[-3:]) if notes else "订阅内容里没有可识别的协议。"
+            messagebox.showinfo("订阅导入", "没有取到节点。\n\n" + detail)
             return
         self.proxies, added = store.merge_proxies(self.proxies, items)
         self._force_save()
@@ -1608,7 +1872,8 @@ class MainWindow:
         self._set_busy(False)
         messagebox.showinfo("订阅导入",
                             f"解析 {len(items)} 个节点，新增 {added} 个\n"
-                            f"加密代理需点「验证全部」才会标记可用")
+                            + ("\n".join(notes[:3]) + "\n" if notes else "")
+                            + "订阅已登记，可在「配置 · 订阅源」里刷新或停用")
 
     def _on_export(self):
         # 奥卡姆剃刀：导出 = 导出当前筛选结果（需要什么就筛什么导出）
@@ -1616,7 +1881,7 @@ class MainWindow:
         data = [p for _, p in rows]
         if not data:
             data = self.proxies  # 筛选为空时回退到全部
-        label = f"导出 {len(data)} 个代理"
+        label = f"导出 {len(data)} 个节点"
         path = filedialog.asksaveasfilename(
             title=label,
             defaultextension=".json",
@@ -1662,14 +1927,14 @@ class MainWindow:
         except Exception as e:
             messagebox.showerror("导出失败", str(e))
             return
-        messagebox.showinfo("导出完成", f"已导出 {len(proxies)} 个代理\n{path}")
+        messagebox.showinfo("导出完成", f"已导出 {len(proxies)} 个节点\n{path}")
 
     # ---------------- 删除 ----------------
     def _on_delete(self):
         idxs = sorted(set(self._selected_indices()), reverse=True)
         if not idxs:
             return
-        if not messagebox.askyesno("确认", f"删除选中的 {len(idxs)} 个代理？"):
+        if not messagebox.askyesno("确认", f"删除选中的 {len(idxs)} 个节点？"):
             return
         for i in idxs:
             if 0 <= i < len(self.proxies):
@@ -1744,78 +2009,109 @@ class MainWindow:
         self._update_count()
 
     def _update_home_overview(self):
-        """HOME 视图总览标签：本地代理 / 上游 / 统计。"""
+        """HOME 视图总览：状态点 + 名称 + 数值，三行对齐。"""
         if not hasattr(self, "home_local_lbl"):
             return
         host = self.settings["local_host"]
         port = self.settings["local_port"]
+        rows = self._over_rows
         if self.server:
-            dot, color = "●", theme.COLOR_GOOD
-            local_txt = f"本地代理  {host}:{port}  运行中"
+            rows["本地代理"][0].configure(text="●", fg=theme.COLOR_GOOD)
+            rows["本地代理"][1].configure(text=f"{host}:{port} · 运行中", fg=theme.COLOR_TEXT)
         else:
-            dot, color = "○", theme.COLOR_TEXT_FAINT
-            local_txt = f"本地代理  {host}:{port}  未运行"
-        self.home_local_lbl.configure(text=f"{dot} {local_txt}", fg=color)
+            rows["本地代理"][0].configure(text="○", fg=theme.COLOR_TEXT_FAINT)
+            rows["本地代理"][1].configure(text=f"{host}:{port} · 未运行", fg=theme.COLOR_TEXT_MUTED)
         cur = self.rotator.current()
         if cur:
-            lock_tag = " [锁定]" if self.rotator.is_locked() else ""
-            self.home_upstream_lbl.configure(
-                text=f"● 当前上游  {cur['ip']}:{cur['port']}  ({cur['protocol']}, "
-                     f"{cur.get('latency_ms', 0)}ms){lock_tag}", fg=theme.COLOR_GOOD)
+            lock_tag = " · 已锁定" if self.rotator.is_locked() else ""
+            rows["当前上游"][0].configure(text="●", fg=theme.COLOR_GOOD)
+            rows["当前上游"][1].configure(
+                text=f"{cur['ip']}:{cur['port']} · {cur['protocol']} · "
+                     f"{cur.get('latency_ms', 0)}ms{lock_tag}", fg=theme.COLOR_TEXT)
         else:
-            self.home_upstream_lbl.configure(text="○ 当前上游  无", fg=theme.COLOR_TEXT_FAINT)
+            rows["当前上游"][0].configure(text="○", fg=theme.COLOR_TEXT_FAINT)
+            rows["当前上游"][1].configure(text="尚未选中（先抓取并验证节点）",
+                                          fg=theme.COLOR_TEXT_FAINT)
+        alive = sum(1 for p in self.proxies if p.get("alive"))
         if self.server:
             st = self.server.stats
-            alive = sum(1 for p in self.proxies if p.get("alive"))
-            self.home_stats_lbl.configure(
-                text=f"● 统计  请求 {st['requests']} · 代理 {st.get('proxy',0)} · "
-                     f"直连 {st.get('direct',0)} · 失败 {st['fail']} · 可用代理 {alive}",
-                fg=theme.COLOR_TEXT_MUTED)
+            text = (f"请求 {st['requests']} · 经代理 {st.get('proxy', 0)} · "
+                    f"直连 {st.get('direct', 0)} · 失败 {st['fail']} · 可用节点 {alive}")
+            rows["流量统计"][0].configure(text="●", fg=theme.COLOR_TEXT_MUTED)
         else:
-            alive = sum(1 for p in self.proxies if p.get("alive"))
-            self.home_stats_lbl.configure(
-                text=f"○ 统计  代理 {len(self.proxies)} · 可用 {alive} · 本地代理未运行",
-                fg=theme.COLOR_TEXT_MUTED)
+            text = f"节点 {len(self.proxies)} · 可用 {alive} · 本地代理未运行"
+            rows["流量统计"][0].configure(text="○", fg=theme.COLOR_TEXT_FAINT)
+        rows["流量统计"][1].configure(text=text, fg=theme.COLOR_TEXT_MUTED)
 
     def _tick(self):
         if self.server:
             st = self.server.stats
             self.status.set("stats",
-                            f"请求 {st['requests']} · 代理 {st.get('proxy',0)} · "
-                            f"直连 {st.get('direct',0)} · 失败 {st['fail']}")
+                            f"请求 {st['requests']} · 经代理 {st.get('proxy', 0)} · "
+                            f"直连 {st.get('direct', 0)} · 失败 {st['fail']}")
             cur = self.rotator.current()
             alive = sum(1 for p in self.proxies if p.get("alive"))
             if cur:
-                lock_tag = " [锁定]" if self.rotator.is_locked() else ""
+                lock_tag = " · 已锁定" if self.rotator.is_locked() else ""
                 self.status.set("upstream",
-                                f"当前上游 {cur['ip']}:{cur['port']} ({cur['protocol']}, "
-                                f"{cur.get('latency_ms', 0)}ms){lock_tag}")
+                                f"当前上游 {cur['ip']}:{cur['port']} · {cur['protocol']} · "
+                                f"{cur.get('latency_ms', 0)}ms{lock_tag}")
             elif alive == 0:
-                self.status.set("upstream", "⚠ 无可用上游，请先抓取并验证代理")
+                self.status.set("upstream", "无可用节点，先抓取并验证")
             else:
                 self.status.set("upstream", f"可用 {alive} 个，等待选择上游…")
         self._update_home_overview()
+        self._update_pool_card()
         self.root.after(1000, self._tick)
 
     def on_close(self):
-        """关闭窗口 = 退到后台继续加速，不是退出。真正退出走「退出 Relay」。"""
-        if self.server and not getattr(self, "_really_quit", False):
+        """关闭窗口 = 收进托盘继续加速，不是退出。真正退出走托盘菜单 / Ctrl+Q。"""
+        if not getattr(self, "_really_quit", False):
+            self._ensure_tray()
             self.root.withdraw()
-            self.status.set("keepalive", "已在后台继续加速（Ctrl+Q 退出）")
+            if self._tray is not None and self._tray._icon is not None:
+                self.status.set("keepalive", "已收进托盘继续加速，双击托盘图标可唤回")
+                self._tray.notify("已收进托盘，加速继续运行")
+            else:
+                self.status.set("keepalive", "已在后台继续加速（Ctrl+Q 退出）")
             try:
                 from tkinter import messagebox as _mb
-                if not getattr(self, "_told_background", False):
+                if self._tray is None and not getattr(self, "_told_background", False):
+                    # 没有托盘才需要弹窗说明；有托盘时只用托盘气泡，不打断用户
                     self._told_background = True
                     _mb.showinfo("Relay 仍在运行",
-                                 "窗口已收起，加速继续。\n退出请按 Ctrl+Q 或托盘菜单。")
+                                 "窗口已收起，加速继续。\n按 Ctrl+Q 可彻底退出。")
             except Exception:
                 pass
             return
         self.quit_app()
 
+    def _ensure_tray(self):
+        """首次收起时创建托盘图标；无托盘环境则保持原来的后台行为。"""
+        if getattr(self, "_tray", None) is not None:
+            return
+        from ui.tray import Tray
+        self._tray = Tray(
+            on_show=lambda: self.root.after(0, self.show_from_tray),
+            on_quit=lambda: self.root.after(0, self.quit_app),
+        )
+        if not self._tray.start():
+            self._tray = None
+
+    def show_from_tray(self):
+        self.root.deiconify()
+        self.root.lift()
+        try:
+            self.root.focus_force()
+        except Exception:
+            pass
+
     def quit_app(self):
         """真正退出：先停看门狗与代理（含恢复系统代理），再销毁窗口。"""
         self._really_quit = True
+        if getattr(self, "_tray", None) is not None:
+            self._tray.stop()
+            self._tray = None
         self._stop_watchdog()
         if self.server:
             self.server.stop()
@@ -1826,7 +2122,15 @@ class MainWindow:
         self.root.destroy()
 
     def restore_window(self):
+        """从托盘/后台把窗口提上来：还原 → 短暂置顶 → 抢焦点，最后取消置顶。"""
         self.root.deiconify()
+        try:
+            self.root.lift()
+            self.root.attributes("-topmost", True)
+            self.root.after(200, lambda: self.root.attributes("-topmost", False))
+            self.root.focus_force()
+        except Exception:
+            pass
 
     # ---------------- 自动保存 ----------------
     def _start_auto_save(self):

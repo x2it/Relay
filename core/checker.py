@@ -16,7 +16,8 @@ from typing import List, Dict, Callable, Optional, Tuple
 
 import requests
 
-from config import CHECK_TIMEOUT, CHECK_TEST_URL, CHECK_WORKERS, SPEED_SAMPLE_BYTES
+from config import (CHECK_TIMEOUT, CHECK_TEST_URL, CHECK_WORKERS,
+                    SPEED_SAMPLE_BYTES, SCREEN_TIMEOUT)
 from core import store
 from core.concurrency import BUDGETS, bounded_workers, isolated
 
@@ -25,6 +26,20 @@ try:
     urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 except Exception:
     pass
+
+
+def _tcp_ok(ip: str, port: int, timeout: float = SCREEN_TIMEOUT) -> bool:
+    """第一段快筛：只做 TCP 握手。
+
+    死节点占绝大多数（公开源实测 99.7%），对它们跑完整真探测是纯浪费：
+    8 秒超时 × 上万个节点，怎么调并发都慢。1.2 秒握手能把 90%+ 的死节点挡在外面，
+    而且不占内核探针配额。
+    """
+    try:
+        with socket.create_connection((ip, int(port)), timeout=timeout):
+            return True
+    except Exception:
+        return False
 
 
 def _proxy_url(p: Dict) -> str:
@@ -222,13 +237,53 @@ def _test_connect_tunnel(proxy: Dict, target_host: str = "www.google.com",
 
 ENCRYPTED_PROTOCOLS = ("ss", "vmess", "vless", "trojan")
 
+# 加密节点的验证必须走真实内核：内置协议实现只用于兜底，
+# 否则会出现"内核能连通、验证器说不可用"的假阴性（用户看到可用 0）。
+_PROBE_LOCK = threading.Lock()
+_PROBE_ENGINE = None
+
+
+def _socks_tunnel_ok(socks: str, timeout: int = CHECK_TIMEOUT) -> bool:
+    """经内核的 socks 入站取 204，和实际加速用的是同一条链路。"""
+    from core.selftest import _socks_probe
+    code = _socks_probe(socks, "https://www.gstatic.com/generate_204", timeout=max(8, timeout))
+    return code in ("204", "200")
+
+
+def _check_via_engine(proxy: Dict, timeout: int = CHECK_TIMEOUT) -> Optional[Dict]:
+    global _PROBE_ENGINE
+    from core.engine import SingBoxEngine
+    ok = False
+    latency = 0
+    t0 = time.time()
+    with _PROBE_LOCK:
+        try:
+            if _PROBE_ENGINE is None:
+                _PROBE_ENGINE = SingBoxEngine()
+            if not _PROBE_ENGINE.binary:
+                return None
+            st = _PROBE_ENGINE.start(proxy)
+            if st.running and st.socks:
+                ok = _socks_tunnel_ok(st.socks, timeout)
+                latency = int((time.time() - t0) * 1000) if ok else 0
+        except Exception:
+            ok = False
+        finally:
+            try:
+                if _PROBE_ENGINE is not None:
+                    _PROBE_ENGINE.stop()
+            except Exception:
+                pass
+    proxy["https_ok"] = ok
+    store.update_proxy_status(proxy, ok, latency, 0.0)
+    return proxy
+
 
 def _check_encrypted(proxy: Dict, timeout: int = CHECK_TIMEOUT) -> Dict:
-    """加密代理检测：建立隧道 → TLS 握手 → 读取响应数据。
-
-    这类代理并非标准 HTTP 代理，无法用 requests 走代理，因此直接通过
-    加密隧道访问 www.google.com 并完成 TLS 握手，能拿到数据即判定可用。
-    """
+    """加密代理检测：优先用真实内核起节点再探测 204，内核不可用时退回内置实现。"""
+    via_engine = _check_via_engine(proxy, timeout=timeout)
+    if via_engine is not None:
+        return via_engine
     from core.protocols import connect_proxy, tls_over_stream
     t0 = time.time()
     stream = None
@@ -270,6 +325,17 @@ def check_one(proxy: Dict, test_url: str = CHECK_TEST_URL,
               timeout: int = CHECK_TIMEOUT) -> Dict:
     """验证单个代理：HTTP 连通性 → CONNECT 隧道能力 → 测速。"""
     proto = proxy.get("protocol", "http")
+
+    # 第 0 段：TCP 快筛。连不上就没有后面的指标可谈，1.2 秒判死。
+    if not _tcp_ok(proxy.get("ip"), proxy.get("port") or 0):
+        proxy["alive"] = False
+        proxy["https_ok"] = False
+        proxy["latency_ms"] = 0
+        proxy["speed_kbps"] = 0.0
+        store.update_proxy_status(proxy, False, 0, 0.0)
+        proxy["fail_streak"] = int(proxy.get("fail_streak") or 0) + 1
+        return proxy
+
     if proto in ENCRYPTED_PROTOCOLS:
         return _check_encrypted(proxy, timeout=timeout)
 
@@ -349,68 +415,133 @@ def check_one(proxy: Dict, test_url: str = CHECK_TEST_URL,
     return proxy
 
 
+def _priority_key(p: Dict) -> tuple:
+    """验证顺序：自备订阅 > 历史可用 > 历史快 > 其余。
+
+    用户要的是「尽快有能用的节点」，而不是「把两万多个死节点挨个礼貌地问一遍」。
+    """
+    own = 0 if (p.get("tier") == "own") else 1
+    alive = 0 if p.get("alive") else 1
+    lat = int(p.get("latency_ms") or 99999)
+    return (own, alive, lat)
+
+
 def check_batch(proxies: List[Dict],
                 workers: int = CHECK_WORKERS,
                 on_done: Optional[Callable[[Dict, int, int], None]] = None,
                 only_unchecked: bool = False,
                 cancel_event: Optional["threading.Event"] = None) -> Tuple[List[Dict], bool]:
-    """并发验证。
+    """两段式验证：TCP 快筛 → 分批真探测，边验边出结果。
 
     返回 (proxies, was_cancelled)。
-    - was_cancelled=True 表示在 cancel_event 触发后主动中止，剩余未验证条目跳过。
-    - 分块 submit：点取消后还没入池的任务不再提交，响应速度从"几万个任务全跑完"
-      缩成"当前 chunk + worker 数"内即退出。
     """
     workers = bounded_workers(workers, CHECK_WORKERS, 1, 96)
-    probe = BUDGETS("probe")
-    targets = []
-    for p in proxies:
-        if only_unchecked and p.get("last_check"):
-            continue
-        targets.append(p)
+    targets = [p for p in proxies if not (only_unchecked and p.get("last_check"))]
+    targets.sort(key=_priority_key)
     total = len(targets)
     done = 0
     cancelled = False
     lock = threading.Lock()
 
-    CHUNK = max(workers * 4, 64)  # 每次提交 4*workers，取消响应粒度 ≈ CHUNK
-
     def _is_cancel():
         return cancel_event is not None and cancel_event.is_set()
 
-    def _check(p):
-        slot = probe.try_slot(1.0)
-        if slot is None:            # 探针配额满：跳过而不是排队堆积
-            p["alive"] = False
-            return None
-        try:
-            return check_one(p)
-        finally:
-            slot.release()
+    def _mark_dead(p):
+        p["alive"] = False
+        p["https_ok"] = False
+        p["latency_ms"] = 0
+        p["speed_kbps"] = 0.0
+        store.update_proxy_status(p, False, 0, 0.0)
+        p["fail_streak"] = int(p.get("fail_streak") or 0) + 1
 
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        # 分块 submit：每块之前检查取消位
-        for i in range(0, total, CHUNK):
-            if _is_cancel():
-                cancelled = True
-                break
-            chunk = targets[i:i + CHUNK]
-            future_map = {ex.submit(_check, p): p for p in chunk}
-            for fut in as_completed(future_map):
-                p = future_map[fut]
+    def _mark_alive(p, latency):
+        p["alive"] = True
+        p["https_ok"] = True
+        p["latency_ms"] = int(latency)
+        p["speed_kbps"] = float(p.get("speed_kbps") or 0.0)
+        store.update_proxy_status(p, True, int(latency), p["speed_kbps"])
+        p["fail_streak"] = 0
+
+    def _report(p):
+        nonlocal done
+        with lock:
+            done += 1
+            d = done
+        if on_done:
+            isolated(on_done, p, d, total)
+
+    # ---- 第一段：TCP 快筛（高并发、不占内核）----
+    SCREEN_WORKERS = 256
+    screen_batch = SCREEN_WORKERS * 4
+    survivors: List[Dict] = []
+    for i in range(0, total, screen_batch):
+        if _is_cancel():
+            cancelled = True
+            break
+        chunk = targets[i:i + screen_batch]
+        with ThreadPoolExecutor(max_workers=SCREEN_WORKERS) as ex:
+            verdicts = list(ex.map(
+                lambda q: _tcp_ok(q.get("ip"), q.get("port") or 0), chunk))
+        for p, ok in zip(chunk, verdicts):
+            if ok:
+                survivors.append(p)
+            else:
+                _mark_dead(p)
+                _report(p)
+    if cancelled:
+        return proxies, True
+
+    # ---- 第二段：真探测，分批交付 ----
+    enc, plain = [], []
+    for p in survivors:
+        if (p.get("protocol") or "").lower() in ENCRYPTED_PROTOCOLS:
+            enc.append(p)
+        else:
+            plain.append(p)
+
+    # 2a 加密协议：一个内核挂一批 outbound，Clash API 并发问延迟
+    if enc and not _is_cancel():
+        try:
+            from core.batch_probe import BatchProber
+            prober = BatchProber(chunk=300, concurrency=max(16, workers // 2))
+
+            def _on_batch(idx, delay):
+                if idx >= len(enc):
+                    return
+                p = enc[idx]
+                if delay:
+                    _mark_alive(p, delay)
+                else:
+                    _mark_dead(p)
+                _report(p)
+
+            prober.probe(enc, on_result=_on_batch, cancel=cancel_event)
+        except Exception as exc:
+            print(f"[check] 批量内核不可用，退回逐节点：{exc}")
+            for p in enc:
+                if _is_cancel():
+                    cancelled = True
+                    break
                 try:
-                    fut.result()
+                    check_one(p)
                 except Exception:
-                    p["alive"] = False
-                    p["https_ok"] = False
-                with lock:
-                    done += 1
-                if on_done:
-                    isolated(on_done, p, done, total)   # 回调炸了不影响批处理
-    # 取消后剩余 targets 里未处理的也标成未检测（不要留上次的 old alive 误导用户）
-    if cancelled and done < total:
-        for p in targets[done:]:
-            p["alive"] = False
-            p["latency_ms"] = 0
-            p["speed_kbps"] = 0.0
+                    _mark_dead(p)
+                _report(p)
+
+    # 2b 明文协议：轻量 HTTP/SOCKS 探测，并发跑
+    if plain and not _is_cancel():
+        def _one(p):
+            if _is_cancel():
+                return
+            try:
+                check_one(p)
+            except Exception:
+                _mark_dead(p)
+            _report(p)
+
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            list(ex.map(_one, plain))
+
+    if _is_cancel():
+        cancelled = True
     return proxies, cancelled

@@ -22,7 +22,7 @@ import urllib.request
 from typing import Any, Dict, Optional
 
 PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "relay", "version": "3.0.0"}
+SERVER_INFO = {"name": "relay", "version": __import__("config").APP_VERSION}
 INSTRUCTIONS = (
     "Relay 提供「网络可达性」能力。当某个网址在当前网络访问不通（超时、被墙、"
     "DNS 污染）时，先调用 relay_fetch 取正文，而不是自己乱猜内容；需要换线路或"

@@ -133,14 +133,19 @@
             <input id="searchInput" placeholder="搜索 IP / 端口 / 协议 / 国家   按 / 聚焦" autocomplete="off">
           </div>
           <div class="filters" id="filters">
-            <button class="chip active" data-k="alive" data-v="">全部</button>
-            <button class="chip" data-k="alive" data-v="1">可用</button>
-            <button class="chip" data-k="https" data-v="1">HTTPS</button>
-            <button class="chip" data-k="proto" data-v="ss">SS</button>
-            <button class="chip" data-k="proto" data-v="vmess">VMess</button>
-            <button class="chip" data-k="proto" data-v="vless">VLESS</button>
-            <button class="chip" data-k="proto" data-v="trojan">Trojan</button>
-            <button class="chip" data-k="proto" data-v="http">HTTP</button>
+            <div class="filter-group" data-group="alive" role="group" aria-label="状态筛选">
+              <button class="chip active" data-k="alive" data-v="">全部</button>
+              <button class="chip" data-k="alive" data-v="1">可用</button>
+              <button class="chip" data-k="alive" data-v="0">不可用</button>
+            </div>
+            <div class="filter-group" data-group="proto" role="group" aria-label="协议筛选">
+              <button class="chip active" data-k="proto" data-v="">全部协议</button>
+              <button class="chip" data-k="proto" data-v="ss">SS</button>
+              <button class="chip" data-k="proto" data-v="vmess">VMess</button>
+              <button class="chip" data-k="proto" data-v="vless">VLESS</button>
+              <button class="chip" data-k="proto" data-v="trojan">Trojan</button>
+              <button class="chip" data-k="proto" data-v="http">HTTP</button>
+            </div>
           </div>
           <select id="sortSelect" class="select" aria-label="排序">
             <option value="score">按评分</option>

@@ -569,6 +569,8 @@ def detect(text: str) -> str:
     if not t:
         return "empty"
     low = t.lower()
+    if low.startswith(("<!doctype html", "<html")) or ("<html" in low[:400] and "</html>" in low):
+        return "html"
     if re.search(r"^\s*proxies\s*:", t, re.M) or ("proxy-groups:" in low and "proxies:" in low):
         return "clash"
     if t.startswith("{") or t.startswith("["):
@@ -615,6 +617,10 @@ def parse(text: str, source: str = "import") -> ImportResult:
     fmt = detect(raw)
     if fmt == "empty":
         return ImportResult("empty")
+    if fmt == "html":
+        res = ImportResult("html")
+        res.notes.append("拿到的是网页而不是订阅：多半是 token 失效、需要登录，或地址少了订阅路径")
+        return res
     if fmt == "base64":
         decoded = _try_b64(raw) or ""
         inner = parse(decoded, source=source)

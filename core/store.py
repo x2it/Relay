@@ -72,6 +72,8 @@ def merge_proxies(existing: List[Dict], new_items: List[Dict]) -> tuple:
             existing.append(item)
             seen[key] = len(existing) - 1
             added += 1
+        elif str(item.get("tier") or "").lower() == "own":
+            existing[seen[key]]["tier"] = "own"   # 同一节点既是公开源又来自自备订阅时，按自备订阅对待
     return existing, added
 
 

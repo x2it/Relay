@@ -3,6 +3,7 @@
 import sys
 import os
 import ctypes
+import threading
 
 # 让打包后能正确找到模块
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -36,10 +37,80 @@ def _notify_already_running():
     """已有实例时提示用户（无 tk 依赖）。"""
     ctypes.windll.user32.MessageBoxW(
         None, f"{APP_NAME} 已在运行，请勿重复打开。", APP_NAME, 0x40)
+def _find_app_window() -> int:
+    """找主窗口：标题只保证含「节点加速控制台」，不依赖品牌前缀怎么写。"""
+    user32 = ctypes.windll.user32
+    hits = []
+    WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+    def _cb(hwnd, _lparam):
+        n = user32.GetWindowTextLengthW(hwnd)
+        if n > 0:
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(hwnd, buf, n + 1)
+            if "节点加速控制台" in buf.value:
+                hits.append(hwnd)
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(_cb), 0)
+    for h in hits:
+        if user32.IsWindowVisible(h):
+            return h
+    return hits[0] if hits else 0
+
+
+_SHOW_EVENT_NAME = "Local\\Relay_ShowWindow"
+
+
+def _activate_existing_instance() -> bool:
+    """叫醒已有实例：把它从托盘/后台提上来，而不是甩一句「已在运行」。"""
+    created = False
+    try:
+        kernel32 = ctypes.windll.kernel32
+        user32 = ctypes.windll.user32
+        ev = kernel32.CreateEventW(None, False, False, _SHOW_EVENT_NAME)
+        if ev:
+            kernel32.SetEvent(ev)
+            created = True
+        hwnd = _find_app_window()
+        if hwnd:
+            user32.ShowWindow(hwnd, 9)          # SW_RESTORE
+            user32.SetForegroundWindow(hwnd)
+            return True
+    except Exception:
+        pass
+    return created
+
+
+def _spawn_show_listener(win):
+    """运行中实例：等第二个进程发来的「把我叫出来」信号。"""
+    try:
+        kernel32 = ctypes.windll.kernel32
+        ev = kernel32.CreateEventW(None, False, False, _SHOW_EVENT_NAME)
+    except Exception:
+        return
+    if not ev:
+        return
+
+    def loop():
+        while True:
+            try:
+                if kernel32.WaitForSingleObject(ev, 1000) == 0:
+                    win.root.after(0, win.restore_window)
+            except Exception:
+                return
+
+    threading.Thread(target=loop, daemon=True, name="relay-show-listener").start()
+
+
 
 
 def _set_window_icon(root: tk.Tk):
-    """设置窗口图标（打包与开发环境均生效）。"""
+    """设置窗口图标（打包与开发环境均生效）。
+
+    标题栏(iconbitmap) / 任务栏(iconphoto) / 托盘 用同一份 ico，
+    否则会出现"标题栏一个图标、任务栏另一个图标"的不一致。
+    """
     candidates = []
     if getattr(sys, "frozen", False):
         candidates.append(os.path.join(sys._MEIPASS, "assets", "Relay.ico"))
@@ -49,9 +120,21 @@ def _set_window_icon(root: tk.Tk):
         if os.path.exists(c):
             try:
                 root.iconbitmap(c)
-                return
+                root.wm_iconbitmap(default=c)
             except Exception:
                 pass
+            # 任务栏图标：PhotoImage 不认 ico，先转一张临时 png
+            try:
+                from PIL import Image
+                import tempfile
+                png = os.path.join(tempfile.gettempdir(), "relay_window_icon.png")
+                Image.open(c).convert("RGBA").resize((64, 64)).save(png)
+                img = tk.PhotoImage(file=png)
+                root.iconphoto(True, img)
+                root._relay_icon = img  # 防止被回收后图标丢失
+            except Exception:
+                pass
+            return
 
 
 def main():
@@ -60,9 +143,75 @@ def main():
         from core import selftest
         sys.exit(selftest.main([a for a in sys.argv[1:] if a != "--selftest"]))
 
+    # 无界面导入订阅：脚本 / Agent / 排障用，和界面走同一份 core.feeds
+    if "--import-sub" in sys.argv:
+        import json as _json
+        argv = [a for a in sys.argv[1:] if a != "--import-sub"]
+        url = argv[0] if argv and not argv[0].startswith("-") else ""
+        rest = argv[1:] if url else argv
+        out_path = ""
+        for i, a in enumerate(rest):
+            if a == "--json" and i + 1 < len(rest):
+                out_path = rest[i + 1]
+        from core import feeds, store
+        rep = feeds.ingest(url=url)
+        if rep.get("items"):
+            merged, added = store.merge_proxies(store.load_proxies(), rep["items"])
+            store.save_proxies(merged)
+            rep["added"], rep["total"] = added, len(merged)
+        line = (f"[import] {rep.get('count', 0)} 个节点（{rep.get('format') or '未知格式'}）"
+                f" 新增 {rep.get('added', 0)}  {rep.get('error') or ''}")
+        if out_path:
+            with open(out_path, "w", encoding="utf-8") as f:
+                _json.dump(rep, f, ensure_ascii=False, indent=2)
+        if sys.stdout is not None:
+            print(line)
+        else:
+            try:
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(None, line, "Relay · 订阅导入", 0x40)
+            except Exception:
+                pass
+        sys.exit(0 if rep.get("items") else 1)
+
+    # 无界面验证节点池：与界面「验证全部」同一条路径（加密节点走真实内核）
+    if "--verify" in sys.argv:
+        import json as _json
+        argv = [a for a in sys.argv[1:] if a != "--verify"]
+        out_path = ""
+        limit = 0
+        for i, a in enumerate(argv):
+            if a == "--json" and i + 1 < len(argv):
+                out_path = argv[i + 1]
+            if a == "--limit" and i + 1 < len(argv):
+                try:
+                    limit = int(argv[i + 1])
+                except Exception:
+                    limit = 0
+        from core import checker, store
+        pool = store.load_proxies()
+        targets = pool[:limit] if limit else pool
+        rows = []
+        for n in targets:
+            checker.check_one(n)
+            rows.append({"node": f"{n.get('protocol')}://{n.get('ip')}:{n.get('port')}",
+                         "name": n.get("name", ""), "alive": bool(n.get("alive")),
+                         "https_ok": bool(n.get("https_ok")), "latency_ms": n.get("latency_ms", 0)})
+        alive = sum(1 for r in rows if r["alive"])
+        store.save_proxies(pool)  # 验证结论写回节点池，界面/接口读到的才是真实状态
+        rep = {"checked": len(rows), "alive": alive, "items": rows}
+        if out_path:
+            with open(out_path, "w", encoding="utf-8") as f:
+                _json.dump(rep, f, ensure_ascii=False, indent=2)
+        line = f"[verify] 验证 {len(rows)} 个，可用 {alive} 个"
+        if sys.stdout is not None:
+            print(line)
+        sys.exit(0 if alive else 1)
+
     # 单实例：已有实例在运行时提示并退出
     if not _claim_single_instance():
-        _notify_already_running()
+        if not _activate_existing_instance():
+            _notify_already_running()
         return
 
     # 数据迁移先于界面：老版本数据升级到当前结构，失败也不阻塞启动
@@ -74,6 +223,13 @@ def main():
                   f"{rep.get('changed')} {rep.get('errors') or ''}")
     except Exception as exc:
         print(f"[Relay] 数据迁移跳过：{exc}")
+
+    # 任务栏归组：不加这句，Windows 会把进程挂到 python.exe 的图标上，
+    # 于是标题栏是我们的图标、任务栏却是解释器图标——正是"内外图标不一致"。
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("com.x2it.relay")
+    except Exception:
+        pass
 
     root = tk.Tk()
     try:
@@ -87,6 +243,7 @@ def main():
 
     app = MainWindow(root)
     root.protocol("WM_DELETE_WINDOW", app.on_close)
+    _spawn_show_listener(app)
     # 全局异常捕获：任何未处理异常都恢复系统代理
     import atexit
     def _global_cleanup():

@@ -1,17 +1,14 @@
-# Relay · 出站链路控制台
+# Relay · 免费代理工具箱
 
 [![CI](https://github.com/x2it/Relay/actions/workflows/ci.yml/badge.svg)](https://github.com/x2it/Relay/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-3.0.0-blue)
+![Version](https://img.shields.io/github/v/release/x2it/Relay)
 ![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)
 
-一个内核、四种界面：把「取节点 → 验节点 → 选路 → 代理」做成可被浏览器、命令行、Agent 与桌面共同调用的能力层。
+免费代理工具箱：一键抓取、多级验证、转发公开代理与加密节点。Windows 桌面版 + Android 版，极简极客视觉，知行工作室出品。
 
-同一套 `core/` 之上有四个入口——**Web 控制台、HTTP API、CLI/MCP、Windows 桌面**（Android 复用同一份能力清单）。
-协议栈交给 [sing-box](https://github.com/SagerNet/sing-box) 内核，项目本身只负责编排：能力注册表、并发预算、熔断、持久化与界面。
+**Relay** is a free proxy toolbox with a Windows desktop edition (Python + tkinter) and an Android edition (Kotlin + Compose). It fetches public proxies from 44 open sources, validates them in layers, and forwards traffic through a local HTTP proxy or a VPN tunnel.
 
-**Relay** is an outbound-link control plane with one kernel and four surfaces (Web console, HTTP API, CLI/MCP, Windows desktop), built on the sing-box engine.
-
-<img src="https://raw.githubusercontent.com/x2it/Relay/main/banner.png" alt="Relay" width="100%">
+<img src="https://raw.githubusercontent.com/x2it/Relay/main/banner.png" alt="Relay · 免费代理工具箱" width="100%">
 
 ## 安全与合规
 
@@ -25,18 +22,12 @@
 > 免责声明（摘要）：本项目是网络调试与可观测性工具，请在遵守所在地法律法规与你所接入网络条款的前提下使用；
 > 不提供节点售卖或账号共享，不对第三方节点作任何担保，请勿通过不可信节点传输敏感信息。
 
-## 四个入口
+## 两个版本
 
-| 入口 | 形态 | 启动方式 | 版本 |
-|------|------|----------|------|
-| Web 控制台 | 浏览器 / 手机浏览器 | `python -m console serve` | 3.0.0 |
-| HTTP API | 任意脚本、第三方 UI | 同上，`/api/v1/*` | 3.0.0 |
-| CLI / MCP | 终端、Agent 运行时 | `python -m relayctl` / stdio MCP | 3.0.0 |
-| Windows 桌面 | 单文件 `Relay.exe` | 双击，或 `Relay.exe --selftest` | 3.0.0 |
-| Android | `app-release.apk` | 安装即用，内核 `libbox` | 2.0.0 |
-
-四个入口共享同一份能力注册表与同一条出站链路，能力清单由 `GET /api/v1/ui/manifest` 下发，
-新增一项能力只需在 `console/plugins/` 里注册一次，界面、API、CLI、MCP 同时可见（见 `docs/14-引擎与多端能力对齐.md`）。
+| 版本 | 平台 | 路径 | 当前版本 |
+|------|------|------|------|
+| Relay Desktop | Windows 桌面 | 根目录 | v2.0.0 |
+| Relay Android | Android | `android/` | v2.0.0 |
 
 ---
 
@@ -101,12 +92,8 @@ python -m console --port 8765       # 读本地 relay 数据目录，独立起�
 
 ```bash
 pip install -r requirements.txt
-python main.py                 # 打开桌面界面
-python main.py --selftest      # 不开界面，直接验证「内核 → 本地代理 → 真实站点」
+python main.py
 ```
-
-`--selftest` 会按当前节点池选一路节点起内核，然后依次访问 YouTube / Google / Facebook / GitHub，
-只有返回 200 且页面有非空 `<title>` 才算通过；`--json out.json` 可留档，退出码非 0 表示链路不通。
 
 ### 测试
 

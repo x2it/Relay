@@ -530,11 +530,13 @@ function bind() {
   $('#filters').addEventListener('click', e => {
     const chip = e.target.closest('.chip');
     if (!chip) return;
-    $$('#filters .chip').forEach(c => c.classList.remove('active'));
+    // 两组筛选各自独立：状态一组、协议一组，互不干扰
+    const group = chip.closest('.filter-group');
+    if (group) $$('.chip', group).forEach(c => c.classList.remove('active'));
+    else $$('#filters .chip').forEach(c => c.classList.remove('active'));
     chip.classList.add('active');
     const k = chip.dataset.k, v = chip.dataset.v;
     if (k === 'alive') state.filters.alive = v;
-    if (k === 'https') state.filters.https = v;
     if (k === 'proto') state.filters.proto = v;
     reload();
   });

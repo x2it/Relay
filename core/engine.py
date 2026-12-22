@@ -31,7 +31,7 @@ from typing import Any, Dict, List, Optional, Tuple
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 FROZEN = bool(getattr(sys, "frozen", False))
-# PyInstaller 单文件运行时，数据解包到 _MEIPASS；引擎要能在那里被找到
+# PyInstaller 单文件运行时，数据被解包到 _MEIPASS；引擎要能在那里被找到
 BASE = getattr(sys, "_MEIPASS", None) or ROOT
 EXE_DIR = os.path.dirname(os.path.abspath(sys.executable))
 
@@ -44,7 +44,7 @@ def find_binary(name: str = "sing-box") -> Optional[str]:
     """按优先级找内核可执行文件：环境变量 → 包内 bin/ → 程序目录 → PATH。
 
     Windows 自动补 .exe；PyInstaller 单文件从 _MEIPASS 里找；
-    不用 os.access(X_OK) 判断（Windows 上恒真，判断不出可执行性）。
+    不再用 os.access(X_OK) 判断（Windows 上恒真，判断不出可执行性）。
     """
     env = os.environ.get("RELAY_SINGBOX")
     if env and os.path.isfile(env):
@@ -269,15 +269,23 @@ class SingBoxEngine:
 
     # ---- 自检 ----
     def version(self) -> str:
+        """读内核版本。首次运行时杀软扫描会让进程启动变慢，所以重试两次。"""
         if not self.binary:
             return ""
-        try:
-            out = subprocess.run([self.binary, "version"], capture_output=True,
-                                 text=True, timeout=8)
-            return (out.stdout or "").strip().splitlines()[0] if out.stdout else ""
-        except Exception as e:
-            self._status.last_error = f"{type(e).__name__}: {e}"
-            return ""
+        last = ""
+        for _ in range(2):
+            try:
+                out = subprocess.run([self.binary, "version"], capture_output=True,
+                                     text=True, timeout=20)
+                txt = (out.stdout or "") or (out.stderr or "")
+                line = txt.strip().splitlines()[0] if txt.strip() else ""
+                if line:
+                    return line
+            except Exception as e:
+                last = f"{type(e).__name__}: {e}"
+        if last:
+            self._status.last_error = last
+        return ""
 
     def check_config(self, cfg: Dict[str, Any]) -> tuple:
         """用内核自己校验配置——比我们猜字段名可靠。"""
@@ -285,8 +293,9 @@ class SingBoxEngine:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(cfg, f)
         try:
+            # 首次调用时杀毒软件要扫描 74MB 内核，10s 容易误判为节点不可用 → 放宽到 30s
             r = subprocess.run([self.binary, "check", "-c", path],
-                               capture_output=True, text=True, timeout=10)
+                               capture_output=True, text=True, timeout=30)
             return r.returncode == 0, (r.stderr or r.stdout or "").strip()[:300]
         except Exception as e:
             return False, f"{type(e).__name__}: {e}"

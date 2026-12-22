@@ -1,11 +1,19 @@
 # -*- coding: utf-8 -*-
-"""Relay terminal 主题：圆角按钮、细窄滚动条、卡片、ghost 按钮、terminal 导航。
+"""Relay 视觉基础件：颜色 token 的消费者、圆角按钮、卡片、导航、状态栏。
 
-标记规范（全 app 统一）：
-  开关  = [●] 开 / [○] 关
-  选择  = [✓] 选中 / [ ] 未选中
-  行内操作 = [ed] 编辑 / [rm] 删除
-  禁止使用 [x] / [X]（易被误读为"关闭/错误"）。
+图标规范（v1，全应用唯一，见 docs/14-架构与设计系统.md）
+-------------------------------------------------------
+中文界面里，按钮上的 Unicode 符号既抢眼又不表达语义（⤓ 抓取 / ↧ 导入 / ⌫ 清空
+在等宽字体下还会和文字基线错位），历史上三套图标（Unicode 字符、位图 ico、
+canvas 手绘）并存，正是"图标混乱"的来源。v1 起定死一条：
+
+  **按钮、菜单、行内操作一律纯文字；图标只用于两处——状态点与品牌字标。**
+
+理由：中文标签本身已经说明动作，加符号只会增加噪音；状态点（●/○）是真正需要
+快速扫读的信号，保留并统一尺寸与语义。
+
+新增界面时请勿再引入符号图标；确需图形化的能力，在 Android/Web 端用矢量图标，
+桌面端保持文字（同一能力在不同端允许形态不同，语义必须一致）。
 """
 import tkinter as tk
 from tkinter import ttk
@@ -13,27 +21,16 @@ from tkinter import ttk
 from config import (FONT_FAMILY, FONT_SIZE, theme)
 
 
-# ---------- 统一图标体系（Unicode 符号，零依赖，符合 Relay 标记规范） ----------
+def txt(text: str) -> str:
+    """规整标签文案：折叠连续空白并去掉首尾空格（拼图标占位后不留空穴）。"""
+    return " ".join((text or "").split())
+
+
+# ---------- 标记体系（仅状态，不含操作图标） ----------
 class Icon:
-    # 操作类
-    FETCH = "⤓"        # 抓取/下载
-    CHECK = "✓"        # 验证/完成
-    CHECK_SEL = "◎"    # 验证选中
-    ONESHOT = "⚡"      # 一键流程
-    START = "▶"        # 启动
-    STOP = "■"         # 停止
-    IMPORT = "↧"       # 导入
-    EXPORT = "↥"       # 导出
-    EXPORT_ALIVE = "★" # 导出可用
-    SETTINGS = "⚙"     # 设置
-    SOURCE = "❖"       # 抓取源
-    SEARCH = "⌕"       # 搜索
-    COPY = "❐"         # 复制
-    PIN = "★"          # 设为当前上游
-    SUBSCRIBE = "↻"     # 订阅导入
-    ALARM = "⚠"        # 紧急/警告
-    CLEAR = "⌫"        # 清空/清理（不用 ✕，避免误读为关闭）
-    DELETE = "−"       # 删除（不用 ✕，避免误读为错误）
+    """操作图标位次已废弃（值为空串），保留属性名以免旧调用点崩溃。"""
+
+    EXPORT_ALIVE = ""
     # 状态类（规范：禁止 [x]/[X]）
     DOT_ON = "●"       # 可用 / 开
     DOT_OFF = "○"      # 未检测 / 关
@@ -41,39 +38,62 @@ class Icon:
     DOT_RUN = "●"      # 运行中
     OK_MARK = "OK"
     FAIL_MARK = "ERR"
-    # 选择类（规范：选择 = [✓]/[ ]，不用圆圈）
-    SEL_ON = "✓"       # 选中
-    SEL_OFF = " "      # 未选中
-    # 行内操作
-    OP_EDIT = "[ed]"   # 编辑
-    OP_REMOVE = "[rm]" # 删除
+    # 选择类（对话框里的开关语义）
+    SEL_ON = "●"
+    SEL_OFF = "○"
     SEP = "·"          # 分隔
 
+    # 操作图标位次已废弃：值为空串，仅为兼容旧调用点（文案由 txt() 规整）
+    FETCH = CHECK = CHECK_SEL = ONESHOT = START = STOP = ""
+    IMPORT = EXPORT = SETTINGS = SOURCE = SEARCH = COPY = PIN = ""
+    SUBSCRIBE = ALARM = RESTORE = CLEAR = DELETE = OP_EDIT = OP_REMOVE = ""
 
-class NavItem(tk.Label):
-    """terminal 导航项：选中=[HOME]，未选中= HOME 。"""
+
+class NavItem(tk.Frame):
+    """导航项：文字 + 选中时 2px 主色下划线。
+
+    选中态只靠"主色 + 加粗 + 下划线"表达，不再用 `[首页]` 这类括号标记：
+    括号在中文界面里既像命令行残留，又会让当前视图名在标题行重复出现一次。
+    """
 
     def __init__(self, master, label, selected=False, command=None, **kw):
-        self._label = label          # 如 "HOME"
+        super().__init__(master, bg=theme.COLOR_BAR, **kw)
+        self._label = label
         self._command = command
         self._selected = selected
-        super().__init__(master, text=self._fmt(selected),
-                         font=(FONT_FAMILY, FONT_SIZE + 1, "bold" if selected else "normal"),
-                         fg=theme.COLOR_PRIMARY if selected else theme.COLOR_TEXT_MUTED,
-                         bg=theme.COLOR_BAR, cursor="hand2", **kw)
-        self.bind("<Button-1>", self._on_click)
-        self.bind("<Enter>", lambda e: self.configure(fg=theme.COLOR_PRIMARY if self._selected else theme.COLOR_TEXT))
-        self.bind("<Leave>", lambda e: self.configure(
-            fg=theme.COLOR_PRIMARY if self._selected else theme.COLOR_TEXT_MUTED))
+        self.text = tk.Label(self, text=label, font=self._font(selected),
+                             fg=self._fg(selected), bg=theme.COLOR_BAR, cursor="hand2")
+        self.text.pack(side="top", padx=2)
+        self.line = tk.Frame(self, height=2, bg=self._line(selected))
+        self.line.pack(side="bottom", fill="x", pady=(3, 0))
+        for w in (self, self.text):
+            w.bind("<Button-1>", self._on_click)
+            w.bind("<Enter>", lambda e: self.text.configure(fg=theme.COLOR_PRIMARY))
+            w.bind("<Leave>", lambda e: self.text.configure(fg=self._fg(self._selected)))
 
-    def _fmt(self, selected):
-        return f"[{self._label}]" if selected else f" {self._label} "
+    @staticmethod
+    def _font(on):
+        return (FONT_FAMILY, FONT_SIZE + 1, "bold" if on else "normal")
+
+    @staticmethod
+    def _fg(on):
+        return theme.COLOR_PRIMARY if on else theme.COLOR_TEXT_MUTED
+
+    @staticmethod
+    def _line(on):
+        return theme.COLOR_PRIMARY if on else theme.COLOR_BAR
 
     def set_selected(self, on):
         self._selected = on
-        self.configure(text=self._fmt(on),
-                       font=(FONT_FAMILY, FONT_SIZE + 1, "bold" if on else "normal"),
-                       fg=theme.COLOR_PRIMARY if on else theme.COLOR_TEXT_MUTED)
+        self.text.configure(font=self._font(on), fg=self._fg(on))
+        self.line.configure(bg=self._line(on))
+
+    def apply_theme(self):
+        """换肤：按新 token 重算自身颜色（由 ui.theme_service 调用）。"""
+        self.configure(bg=theme.COLOR_BAR)
+        self.text.configure(bg=theme.COLOR_BAR, font=self._font(self._selected),
+                            fg=self._fg(self._selected))
+        self.line.configure(bg=self._line(self._selected))
 
     def _on_click(self, e):
         if self._command:
@@ -129,27 +149,34 @@ class RelayEntry(tk.Entry):
         if not self.get() and getattr(self, "_placeholder", None):
             self._show_placeholder()
 
+    def apply_theme(self):
+        self.configure(bg=theme.COLOR_ENTRY_BG, fg=theme.COLOR_TEXT,
+                       insertbackground=theme.COLOR_TEXT,
+                       highlightbackground=theme.COLOR_BORDER,
+                       highlightcolor=theme.COLOR_PRIMARY,
+                       selectbackground=theme.COLOR_PRIMARY_SOFT,
+                       selectforeground=theme.COLOR_PRIMARY)
+
 
 class BrandMark(tk.Frame):
     """品牌字标：全应用唯一的品牌锚点。
 
-    规范：窗口标题栏已承载「Relay」，应用内不再重复大字号项目名。
-    这里只保留一个小号 wordmark（"relay"）+ 细点分隔，后接当前视图名，
-    形成「品牌 · 视图」的唯一标题行，避免外壳一个名字、里层又一个名字。
+    规范：窗口标题栏已承载「Relay」，应用内不再重复项目名，也不在标题行重复当前视图名
+    （导航已经指明所在页面）。这里只保留一个小号 wordmark "relay"。
     """
 
-    def __init__(self, master, view_name="首页", **kw):
+    def __init__(self, master, view_name="", **kw):
         super().__init__(master, bg=theme.COLOR_BAR, **kw)
-        tk.Label(self, text="relay", bg=theme.COLOR_BAR, fg=theme.COLOR_PRIMARY,
-                 font=(FONT_FAMILY, FONT_SIZE + 1, "bold")).pack(side="left")
-        tk.Label(self, text="·", bg=theme.COLOR_BAR, fg=theme.COLOR_BORDER,
-                 font=(FONT_FAMILY, FONT_SIZE + 1)).pack(side="left", padx=7)
-        self.view = tk.Label(self, text=view_name, bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT,
-                             font=(FONT_FAMILY, FONT_SIZE + 1))
-        self.view.pack(side="left")
+        self._mark = tk.Label(self, text="relay", bg=theme.COLOR_BAR, fg=theme.COLOR_PRIMARY,
+                              font=(FONT_FAMILY, FONT_SIZE + 1, "bold"))
+        self._mark.pack(side="left")
+
+    def apply_theme(self):
+        self.configure(bg=theme.COLOR_BAR)
+        self._mark.configure(bg=theme.COLOR_BAR, fg=theme.COLOR_PRIMARY)
 
     def set_view(self, name: str):
-        self.view.configure(text=name)
+        """保留接口：标题行不再展示视图名，避免与导航重复。"""
 
 
 class SectionTitle(tk.Frame):
@@ -162,12 +189,23 @@ class SectionTitle(tk.Frame):
     def __init__(self, master, title, hint=None, bg=None, **kw):
         bg = bg or theme.COLOR_CARD
         super().__init__(master, bg=bg, **kw)
-        tk.Frame(self, bg=theme.COLOR_PRIMARY, width=3, height=14).pack(side="left")
-        tk.Label(self, text=title, bg=bg, fg=theme.COLOR_TEXT,
-                 font=(FONT_FAMILY, FONT_SIZE + 1, "bold")).pack(side="left", padx=(8, 0))
+        self._bar = tk.Frame(self, bg=theme.COLOR_PRIMARY, width=3, height=14)
+        self._bar.pack(side="left")
+        self._title = tk.Label(self, text=title, bg=bg, fg=theme.COLOR_TEXT,
+                               font=(FONT_FAMILY, FONT_SIZE + 1, "bold"))
+        self._title.pack(side="left", padx=(8, 0))
+        self._hint = None
         if hint:
-            tk.Label(self, text=hint, bg=bg, fg=theme.COLOR_TEXT_FAINT,
-                     font=(FONT_FAMILY, FONT_SIZE - 1)).pack(side="left", padx=(10, 0))
+            self._hint = tk.Label(self, text=hint, bg=bg, fg=theme.COLOR_TEXT_FAINT,
+                                  font=(FONT_FAMILY, FONT_SIZE - 1))
+            self._hint.pack(side="left", padx=(10, 0))
+
+    def apply_theme(self):
+        bg = self.cget("bg")
+        self._bar.configure(bg=theme.COLOR_PRIMARY)
+        self._title.configure(bg=bg, fg=theme.COLOR_TEXT)
+        if self._hint is not None:
+            self._hint.configure(bg=bg, fg=theme.COLOR_TEXT_FAINT)
 
 
 class DialogTitle(tk.Frame):
@@ -175,12 +213,21 @@ class DialogTitle(tk.Frame):
 
     def __init__(self, master, title, subtitle=None, **kw):
         super().__init__(master, bg=theme.COLOR_BG, **kw)
-        tk.Label(self, text=title, bg=theme.COLOR_BG, fg=theme.COLOR_PRIMARY,
-                 font=(FONT_FAMILY, 13, "bold")).pack(anchor="w")
+        self._title = tk.Label(self, text=title, bg=theme.COLOR_BG, fg=theme.COLOR_PRIMARY,
+                               font=(FONT_FAMILY, 13, "bold"))
+        self._title.pack(anchor="w")
+        self._sub = None
         if subtitle:
-            tk.Label(self, text=subtitle, bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
-                     font=(FONT_FAMILY, FONT_SIZE - 1)).pack(anchor="w", pady=(3, 0))
+            self._sub = tk.Label(self, text=subtitle, bg=theme.COLOR_BG,
+                                 fg=theme.COLOR_TEXT_MUTED, font=(FONT_FAMILY, FONT_SIZE - 1))
+            self._sub.pack(anchor="w", pady=(3, 0))
         TermLine(self).pack(fill="x", pady=(10, 0))
+
+    def apply_theme(self):
+        self.configure(bg=theme.COLOR_BG)
+        self._title.configure(bg=theme.COLOR_BG, fg=theme.COLOR_PRIMARY)
+        if self._sub is not None:
+            self._sub.configure(bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED)
 
 
 def apply_style(root: tk.Tk):
@@ -296,6 +343,7 @@ class RoundedButton(tk.Canvas):
 
     def __init__(self, master, text, command=None, kind="primary",
                  width=None, height=30, padx=14, **kw):
+        text = txt(text)
         bg = theme.COLOR_BG
         if master is not None:
             try:
@@ -375,8 +423,8 @@ class RoundedButton(tk.Canvas):
             self._command()
 
     def set_text(self, text):
-        self._text = text
-        self.itemconfigure(self._label, text=text)
+        self._text = txt(text)
+        self.itemconfigure(self._label, text=self._text)
 
     def set_enabled(self, on):
         self._enabled = on
@@ -417,9 +465,36 @@ class RoundedButton(tk.Canvas):
             self._fill = self._bg
             self._fill_hover = theme.COLOR_HOVER
             self._fg = theme.COLOR_TEXT
-        self._text = text
+        self._text = txt(text)
         self.itemconfigure(self._shape, fill=self._fill)
-        self.itemconfigure(self._label, text=text, fill=self._fg)
+        self.itemconfigure(self._label, text=self._text, fill=self._fg)
+
+    # ---------- 换肤契约 ----------
+    def _colors(self):
+        """按当前 kind + 当前 token 返回 (底色, 悬停色, 文字色)。"""
+        if self.kind == "primary":
+            return theme.COLOR_PRIMARY, theme.COLOR_PRIMARY_HOVER, theme.COLOR_ON_PRIMARY
+        if self.kind == "danger":
+            return theme.COLOR_DANGER_STRONG, theme.COLOR_DANGER_STRONG_HOVER, theme.COLOR_ON_PRIMARY
+        if self.kind == "soft":
+            return theme.COLOR_PRIMARY_SOFT, theme.COLOR_PRIMARY_SOFT_HOVER, theme.COLOR_PRIMARY
+        return self._bg, theme.COLOR_HOVER, theme.COLOR_TEXT      # ghost
+
+    def apply_theme(self):
+        try:
+            self._bg = self.master["bg"]
+        except Exception:
+            self._bg = theme.COLOR_BG
+        self._fill, self._fill_hover, self._fg = self._colors()
+        self._disabled_fill = theme.COLOR_BORDER
+        self._disabled_fg = theme.COLOR_TEXT_FAINT
+        self.configure(bg=self._bg)
+        if self._enabled:
+            self.itemconfigure(self._shape, fill=self._fill)
+            self.itemconfigure(self._label, fill=self._fg)
+        else:
+            self.itemconfigure(self._shape, fill=self._disabled_fill)
+            self.itemconfigure(self._label, fill=self._disabled_fg)
 
 
 class StatusBar(tk.Frame):
@@ -428,21 +503,43 @@ class StatusBar(tk.Frame):
     def __init__(self, master):
         super().__init__(master, bg=theme.COLOR_BAR, height=32)
         self._items = {}
+        self._seps = []
         self._sep_count = 0
         self._dot = tk.Label(self, text="●", fg=theme.COLOR_TEXT_FAINT,
                              bg=theme.COLOR_BAR, font=(FONT_FAMILY, 8))
         self._dot.pack(side="left", padx=(14, 6))
 
     def set_dot(self, color: str):
+        self._dot_color = color
         self._dot.configure(fg=color)
 
+    def apply_theme(self):
+        self.configure(bg=theme.COLOR_BAR)
+        self._dot.configure(bg=theme.COLOR_BAR)
+        for lbl in self._items.values():
+            lbl.configure(bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT_MUTED)
+        for lbl in self._seps:
+            lbl.configure(bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT_FAINT)
+
+    _BUDGET = {"local": 26, "upstream": 24, "keepalive": 34, "stats": 30,
+               "count": 22, "engine": 26}
+
+    @staticmethod
+    def _clip(text: str, limit: int) -> str:
+        """状态栏单行显示，超长截断而不是被窗口右边缘裁掉。"""
+        text = " ".join((text or "").split())
+        return text if len(text) <= limit else text[: limit - 1] + "…"
+
     def set(self, key: str, text: str):
+        text = self._clip(text, self._BUDGET.get(key, 28))
         if key in self._items:
             self._items[key].configure(text=text)
             return
         if self._sep_count:
-            tk.Label(self, text="·", fg=theme.COLOR_TEXT_FAINT, bg=theme.COLOR_BAR,
-                     font=(FONT_FAMILY, FONT_SIZE)).pack(side="left", padx=8)
+            sep = tk.Label(self, text="·", fg=theme.COLOR_TEXT_FAINT, bg=theme.COLOR_BAR,
+                           font=(FONT_FAMILY, FONT_SIZE))
+            sep.pack(side="left", padx=8)
+            self._seps.append(sep)
         lbl = tk.Label(self, text=text, fg=theme.COLOR_TEXT_MUTED, bg=theme.COLOR_BAR,
                        font=(FONT_FAMILY, FONT_SIZE))
         lbl.pack(side="left")
@@ -455,3 +552,6 @@ class Card(tk.Frame):
     def __init__(self, master, **kw):
         super().__init__(master, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER,
                          highlightthickness=1, bd=0, **kw)
+
+    def apply_theme(self):
+        self.configure(bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER)

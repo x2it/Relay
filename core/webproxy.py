@@ -58,14 +58,31 @@ class SSRFBlocked(ValueError):
     """目标地址落在内网/回环，出于安全拒绝。"""
 
 
+def _sniff_charset(body: bytes) -> str:
+    """响应头没写 charset 时，从 HTML 头部的 meta 里嗅一个（中文站常见 GBK）。"""
+    head = body[:4096].decode("ascii", "ignore")
+    m = _CHARSET_RE.search(head)
+    return (m.group(1) if m else "").lower()
+
+
 def decode_body(body: bytes, content_type: str = "") -> str:
+    candidates = []
     m = _CHARSET_RE.search(content_type or "")
-    enc = (m.group(1) if m else "utf-8").lower()
-    if enc in ("gb2312", "gbk"):
-        enc = "gb18030"
+    for enc in ((m.group(1) if m else ""), _sniff_charset(body), "utf-8"):
+        enc = (enc or "").strip().lower()
+        if enc in ("gb2312", "gbk"):
+            enc = "gb18030"
+        if enc and enc not in candidates:
+            candidates.append(enc)
+    # 先严格解码，避免"能解但解错"的整页乱码；都失败再兜底替换
+    for enc in candidates:
+        try:
+            return body.decode(enc)
+        except (LookupError, UnicodeDecodeError):
+            continue
     try:
-        return body.decode(enc, "replace")
-    except LookupError:
+        return body.decode("gb18030")
+    except Exception:
         return body.decode("utf-8", "replace")
 
 

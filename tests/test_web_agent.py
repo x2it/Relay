@@ -300,7 +300,8 @@ def test_base64_import_of_links(app):
 
 def test_health_and_openapi(app):
     h = json.loads(call(app, "GET", "/api/v1/health").body)
-    assert h["status"] == "ok" and h["version"] == "3.0.0"
+    from config import APP_VERSION
+    assert h["status"] == "ok" and h["version"] == APP_VERSION
     spec = json.loads(call(app, "GET", "/api/v1/openapi.json").body)
     assert spec["openapi"].startswith("3.")
     assert "/api/agent/fetch" in spec["paths"]

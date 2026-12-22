@@ -17,15 +17,35 @@ import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from config import APP_VERSION as VERSION
 from core.kernel import Kernel
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WEB_DIR = os.path.join(HERE, "web")
+
+
+def _resolve_web_dir() -> str:
+    """冻结（PyInstaller）后 __file__ 指向不存在的 .py，静态页必须走 _MEIPASS。"""
+    import sys
+    candidates = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(os.path.join(meipass, "console", "web"))
+    if getattr(sys, "frozen", False):
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        candidates.append(os.path.join(exe_dir, "console", "web"))
+        candidates.append(os.path.join(exe_dir, "_internal", "console", "web"))
+    candidates.append(os.path.join(HERE, "web"))
+    for path in candidates:
+        if os.path.isfile(os.path.join(path, "index.html")):
+            return path
+    return candidates[-1]
+
+
+WEB_DIR = _resolve_web_dir()
 
 
 # ---------------------------------------------------------------- 响应
 
-VERSION = "3.0.0"
 
 
 class Response:

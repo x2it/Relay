@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 """设置对话框 & 源管理对话框。"""
+import re
 import tkinter as tk
 from tkinter import ttk, messagebox
 
 from config import (FONT_FAMILY, FONT_SIZE, PROTOCOL_LABELS,
                     theme, APP_NAME)
 from ui.style import RoundedButton, RelayEntry, DialogTitle
+from ui import theme_service
 
 
 def _entry(parent, **kw):
@@ -66,7 +68,7 @@ class SettingsDialog(tk.Toplevel):
             row=5, column=1, sticky="w", pady=7)
 
         self.auto_var = tk.IntVar(value=1 if settings.get("auto_switch", True) else 0)
-        tk.Checkbutton(grid_frame, text="[●] 上游失效时自动切换", variable=self.auto_var,
+        tk.Checkbutton(grid_frame, text="上游失效时自动切换", variable=self.auto_var,
                        bg=theme.COLOR_BG, fg=theme.COLOR_TEXT, font=(FONT_FAMILY, FONT_SIZE),
                        activebackground=theme.COLOR_BG, selectcolor=theme.COLOR_CARD,
                        bd=0, highlightthickness=0).grid(
@@ -81,7 +83,7 @@ class SettingsDialog(tk.Toplevel):
         theme_row.grid(row=7, column=1, sticky="w", pady=(12, 7))
         for val, lbl in (("dark", "暗色"), ("light", "浅色")):
             rb = tk.Radiobutton(theme_row,
-                                text=f"[{('●' if self.theme_var.get() == val else '○')}] {lbl}",
+                                text=lbl,
                                 variable=self.theme_var, value=val,
                                 bg=theme.COLOR_BG, fg=theme.COLOR_TEXT,
                                 activebackground=theme.COLOR_BG,
@@ -108,28 +110,19 @@ class SettingsDialog(tk.Toplevel):
         self.geometry(f"+{master.winfo_rootx()+80}+{master.winfo_rooty()+80}")
 
     def _on_theme_change(self, val):
-        """点主题立即重绘对话框（让用户看到效果），并同步给主窗口。"""
-        theme.set(val)
-        self.configure(bg=theme.COLOR_BG)
-        # 重绘所有已知控件颜色（最小刷新范围）
-        for child in (self.winfo_children() + [self]):
-            try:
-                child.configure(bg=theme.COLOR_BG)
-            except Exception:
-                pass
+        """点主题立即整树换肤：本弹窗、主窗口、状态栏一次到位（theme_service 负责）。
+
+        v1 之前这里只刷自己的直接子控件，于是"弹窗换了、背后页面还是深色"。
+        现在统一交给 ui.theme_service：它从根窗口开始做 palette 迁移，弹窗是根
+        的子窗口，自然一起迁。
+        """
+        root = self.master.winfo_toplevel() if hasattr(self.master, "winfo_toplevel") else self.master
+        theme_service.apply(val, root)
         # 重新计算 radio 文本（[●]/[○] 切换）
         for rb in self._theme_radios:
-            cur_val = rb.cget("value")
-            lbl = "暗色" if cur_val == "dark" else "浅色"
             rb.configure(bg=theme.COLOR_BG, fg=theme.COLOR_TEXT,
                          activebackground=theme.COLOR_BG,
-                         selectcolor=theme.COLOR_CARD,
-                         text=f"[{('●' if cur_val == val else '○')}] {lbl}")
-        # 让主窗口也即时应用新主题
-        try:
-            self.master.event_generate("<<RelayThemeChanged>>", when="tail")
-        except Exception:
-            pass
+                         selectcolor=theme.COLOR_CARD)
 
     def _save(self):
         try:
@@ -606,11 +599,14 @@ class SubscriptionDialog(tk.Toplevel):
 
         tk.Label(body, text="订阅导入", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT,
                  font=(FONT_FAMILY, 13, "bold")).pack(anchor="w", pady=(0, 4))
-        tk.Label(body, text="支持 Shadowsocks / VMess / VLess / Trojan 等加密节点",
+        tk.Label(body, text="Shadowsocks / VMess / VLESS / Trojan / Hysteria2 / TUIC",
                  bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
-                 font=(FONT_FAMILY, FONT_SIZE - 1)).pack(anchor="w", pady=(0, 16))
+                 font=(FONT_FAMILY, FONT_SIZE - 1)).pack(anchor="w")
+        tk.Label(body, text="自动识别 Clash、sing-box、Surge、Quantumult X、Base64 与分享链接",
+                 bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
+                 font=(FONT_FAMILY, FONT_SIZE - 1)).pack(anchor="w", pady=(0, 14))
 
-        tk.Label(body, text="订阅地址（每行一个，将自动从远程抓取）",
+        tk.Label(body, text="订阅地址（每行一个，也可直接把内容一起粘进来）",
                  bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(anchor="w", pady=(0, 6))
         url_wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER,
@@ -621,7 +617,7 @@ class SubscriptionDialog(tk.Toplevel):
                                 padx=10, pady=8, wrap="word")
         self.txt_urls.pack(fill="x")
 
-        tk.Label(body, text="或直接粘贴分享链接 / Base64 订阅内容",
+        tk.Label(body, text="或直接粘贴分享链接 / Base64 订阅内容 / 配置文件正文",
                  bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(anchor="w", pady=(14, 6))
         text_wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER,
@@ -645,9 +641,15 @@ class SubscriptionDialog(tk.Toplevel):
         self.geometry(f"+{master.winfo_rootx()+80}+{master.winfo_rooty()+60}")
 
     def _save(self):
-        urls = [u.strip() for u in self.txt_urls.get("1.0", "end").splitlines()
-                if u.strip()]
-        text = self.txt_nodes.get("1.0", "end").strip()
+        raw_lines = [u.strip() for u in self.txt_urls.get("1.0", "end").splitlines() if u.strip()]
+        urls, spilled = [], []
+        for line in raw_lines:
+            # 地址框里混入正文是常见操作：认不出的行当作内容，不丢
+            if re.match(r"^https?://\S+$", line):
+                urls.append(line)
+            else:
+                spilled.append(line)
+        text = "\n".join(spilled + [self.txt_nodes.get("1.0", "end").strip()]).strip()
         if not urls and not text:
             messagebox.showerror("错误", "请输入订阅地址或粘贴订阅内容", parent=self)
             return

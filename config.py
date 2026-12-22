@@ -23,7 +23,7 @@ import sys
 
 # 应用基础信息
 APP_NAME = "Relay"
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.3.0"
 APP_COPYRIGHT = "© 2026 知行工作室"
 
 # 数据目录：打包后放在 exe 同级，绿色版可携带
@@ -64,7 +64,9 @@ DEFAULT_LOCAL_PORT = 8888
 CHECK_TIMEOUT = 8            # 单代理连通性超时(秒)
 CHECK_TEST_URL = "https://www.google.com/generate_204"
 CHECK_SPEED_URL = "https://www.google.com/generate_204"
-CHECK_WORKERS = 40           # 并发线程数
+CHECK_WORKERS = 160          # 并发线程数（快筛阶段还会再放大）
+POOL_CAP = 1000              # 节点池上限，超出按分数淘汰
+SCREEN_TIMEOUT = 1.2         # 第一段 TCP 快筛超时(秒)
 SPEED_SAMPLE_BYTES = 200_000  # 测速下载字节数
 
 # 抓取参数
@@ -349,9 +351,9 @@ PROXY_MODE_SMART = "smart"
 PROXY_MODE_DIRECT = "direct"
 PROXY_MODES = [PROXY_MODE_GLOBAL, PROXY_MODE_SMART, PROXY_MODE_DIRECT]
 MODE_LABELS = {
-    PROXY_MODE_GLOBAL: "global",
-    PROXY_MODE_SMART: "smart",
-    PROXY_MODE_DIRECT: "direct",
+    PROXY_MODE_GLOBAL: "全局",
+    PROXY_MODE_SMART: "智能",
+    PROXY_MODE_DIRECT: "直连",
 }
 
 # 智能模式下默认直连的国内常见域名（匹配域名后缀，子域命中即直连）
