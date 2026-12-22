@@ -12,7 +12,8 @@ from config import (APP_VERSION, FONT_FAMILY, FONT_SIZE,
 from ui.style import (apply_style, RoundedButton, StatusBar, Card, Icon, NavItem,
                       TermLine, RelayEntry, BrandMark, SectionTitle)
 from ui import theme_service
-from ui.dialogs import SettingsDialog, SourcesDialog, SubscriptionDialog, HelpDialog
+from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog,
+                        SourcesDialog, SubscriptionDialog, HelpDialog)
 from core import store, fetcher, checker
 from core.local_proxy import LocalProxyServer, ProxyRotator, SystemProxyManager
 from core.protocols import ALL_PROTOCOLS, PROTOCOL_LABELS, ENCRYPTED_PROTOCOLS, parse_subscription
@@ -180,7 +181,7 @@ class MainWindow:
             it.pack(side="left", padx=6)
 
         # 帮助（常驻，ghost 样式不抢戏但始终可见）
-        RoundedButton(top, "? 帮助", command=self._open_help, kind="ghost").pack(
+        RoundedButton(top, "帮助", command=self._open_help, kind="ghost").pack(
             side="right", padx=(6, 0), pady=9)
 
         # 紧急恢复（始终可见，小而醒目）
@@ -518,7 +519,7 @@ class MainWindow:
         self.home_upstream_lbl = self._over_rows["当前上游"][1]
         self.home_stats_lbl = self._over_rows["流量统计"][1]
 
-        self.home_tip = tk.Label(oi, text="一键流程：抓取 → 验证 → 启动本地代理；浏览器代理指向左侧地址即可",
+        self.home_tip = tk.Label(oi, text="一键流程：抓取、验证、再启动本地代理；浏览器代理指向左侧地址即可",
                                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
                                  font=(FONT_FAMILY, FONT_SIZE - 1))
         self.home_tip.pack(anchor="w", pady=(14, 0))
@@ -610,7 +611,7 @@ class MainWindow:
         cb_status.bind("<<ComboboxSelected>>", lambda e: self._refresh_table())
 
         self._vsep(filt)
-        tk.Label(filt, text="延迟≤", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+        tk.Label(filt, text="延迟不超过", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         self.max_lat_var = tk.StringVar()
         self.max_lat_var.trace_add("write", lambda *_: self._refresh_table())
@@ -619,7 +620,7 @@ class MainWindow:
         tk.Label(filt, text="ms", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left", padx=(0, 12))
 
-        tk.Label(filt, text="速度≥", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+        tk.Label(filt, text="速度不低于", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         self.min_spd_var = tk.StringVar()
         self.min_spd_var.trace_add("write", lambda *_: self._refresh_table())
@@ -707,14 +708,23 @@ class MainWindow:
         ci = tk.Frame(card, bg=theme.COLOR_CARD, padx=18, pady=16)
         ci.pack(fill="both", expand=True)
 
-        SectionTitle(ci, "配置", "点开每一项调整，改完立即生效").pack(anchor="w", pady=(0, 12))
+        SectionTitle(ci, "配置", "每一行是一个配置域，标题即二级页面名").pack(anchor="w", pady=(0, 12))
 
+        # 一级行 = 功能域（不出现"设置"这类集合名）；标题与二级对话框同名，
+        # 描述写清「改什么 + 什么时候生效」，需要重启的项必须在描述里写明。
         items = [
-            ("设置", "代理监听、超时阈值、界面主题", self._open_settings),
-            ("订阅导入", "自备订阅、Clash / Surge / Shadowrocket 等格式自动识别",
+            ("本地监听", "监听地址 / 端口 / 访问 Token · 保存后立即重启监听",
+             lambda: self._open_prefs(ListenDialog, restart_listener=True)),
+            ("验证与选路", "延迟上限 / 速度下限 / 上游失效自动切换 · 下次选路即生效",
+             lambda: self._open_prefs(RoutingDialog)),
+            ("界面外观", "暗色 / 浅色 · 切换即时生效并记住",
+             lambda: self._open_prefs(AppearanceDialog)),
+            ("订阅导入", "导入自备订阅，Clash / Surge / Shadowrocket 等格式自动识别",
              self._on_import_subscription),
-            ("抓取源", "公开节点来源管理，可增删与优先级排序", self._open_sources),
-            ("分流规则", "直连清单与代理清单，智能分流", self._open_rules),
+            ("抓取源", "公开节点来源的增删、优先级与抓取状态",
+             self._open_sources),
+            ("分流规则", "哪些域名直连、哪些必须走代理",
+             self._open_rules),
         ]
         for i, (title, desc, cmd) in enumerate(items):
             if i:
@@ -1146,7 +1156,7 @@ class MainWindow:
         m = tk.Menu(self.root, tearoff=0, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
                     activebackground=theme.COLOR_HOVER, activeforeground=theme.COLOR_TEXT,
                     bd=0, relief="flat", font=("Microsoft YaHei UI", 10))
-        m.add_command(label="一键连通（抓取 → 验证 → 启动）", command=self._on_oneshot)
+        m.add_command(label="一键连通（抓取、验证、启动）", command=self._on_oneshot)
         m.add_separator()
         for name, url in (("打开 Google", "https://www.google.com/"),
                           ("打开 YouTube", "https://www.youtube.com/"),
@@ -1196,7 +1206,7 @@ class MainWindow:
         self.status.set("keepalive", "已恢复：系统代理关闭，流量回到直连")
 
     def _on_oneshot(self):
-        """抓取 → 验证 → 启动本地代理。"""
+        """抓取、验证、再启动本地代理。"""
         if self._busy:
             return
         self._oneshot_phase = "fetch"
@@ -1344,7 +1354,7 @@ class MainWindow:
         tip = tk.Label(btns, text="", bg=theme.COLOR_BG, fg=theme.COLOR_PRIMARY,
                        font=(FONT_FAMILY, FONT_SIZE))
         tip.pack(side="left")
-        run_btn = RoundedButton(btns, "▶ 开始诊断",
+        run_btn = RoundedButton(btns, "开始诊断",
                                 command=lambda: self._run_diagnostic(dlg, run_btn, tip))
         run_btn.pack(side="right")
 
@@ -1369,8 +1379,8 @@ class MainWindow:
             dlg.update_idletasks()
 
         def ok(t): write(f"  ✓ {t}", "pass")
-        def bad(t): write(f"  ✕ {t}", "fail")
-        def w(t): write(f"  ⚠ {t}", "warn")
+        def bad(t): write(f"  x {t}", "fail")
+        def w(t): write(f"  {t}", "warn")
 
         import socket, time
 
@@ -1402,12 +1412,12 @@ class MainWindow:
                    + (" · 锁定中" if self.rotator.is_locked() else ""))
                 if self.rotator.is_locked() and cur.get("speed_kbps", 0) < 10:
                     w(f"锁定的代理速度仅 {cur.get('speed_kbps',0):.1f} KB/s，可能打不开网页")
-                    w("建议：右键 → 解除锁定，让软件自动切换其他节点")
+                    w("建议：右键解除锁定，让软件自动切换其他节点")
             else:
                 w("还未选中上游，软件会在第一个请求时自动选")
         else:
             bad("可用节点为 0")
-            w("必须先点「抓取节点 → 验证全部」得到可用节点才能用")
+            w("必须先点「抓取节点」再「验证全部」，拿到可用节点后才能用")
 
         write("")
         write("【3 / 5】本机能直连外网吗？（判断是否需用代理）", "h")
@@ -1495,7 +1505,7 @@ class MainWindow:
                     resp = b""
                 s.close()
                 if resp:
-                    ok(f"本机→127.0.0.1:{port} 联通，返回 {len(resp)}B")
+                    ok(f"本机到 127.0.0.1:{port} 联通，返回 {len(resp)}B")
                     first_line = resp.split(b'\r\n', 1)[0][:120]
                     write(f"    首行：{first_line}", "dim")
                 else:
@@ -1503,28 +1513,28 @@ class MainWindow:
                 # 统计栏请求计数校验
                 st = self.server.stats
                 if st["requests"] > 0:
-                    ok(f"浏览器→软件：已有 {st['requests']} 个请求进入")
+                    ok(f"浏览器到软件：已有 {st['requests']} 个请求进入")
                     write(f"    经代理 {st.get('proxy',0)} · 直连 {st.get('direct',0)} · 失败 {st['fail']}", "dim")
                 else:
-                    w(f"软件启动后请求数为 0 → 浏览器代理可能没设到 {host}:{port}")
-                    w("  修：Chrome 去 选项→系统→代理设置，地址和端口都填对")
+                    w(f"软件启动后请求数为 0，浏览器代理可能没设到 {host}:{port}")
+                    w("  修：Chrome 选项 - 系统 - 代理设置，地址和端口都填对")
                     w("  修：或装 SwitchyOmega，新建情景 HTTP {host}:{port} 并启用")
             except Exception as e:
                 bad(f"连不上本地代理 {host}:{port}：{e}")
                 w("确认代理已启动；如端口冲突去「设置」换端口")
 
         write("")
-        write("─" * 56, "dim")
+        write("-" * 56, "dim")
         write("快速修复建议（按优先级）：", "h")
         if alive_cnt == 0:
-            write("  ① 「抓取节点 → 验证全部」先拿到可用节点", "warn")
-        write("  ② 点「启动本地代理」", "warn")
+            write("  1. 「抓取节点」再「验证全部」，先拿到可用节点", "warn")
+        write("  2. 点「启动本地代理」", "warn")
         if alive_cnt > 0 and cur and cur.get("speed_kbps", 0) < 10:
-            write("  ③ 右键节点 → 解除锁定，让自动切换选快代理", "warn")
-        write("  ④ 浏览器代理设为 127.0.0.1:8888（HTTP 和 HTTPS 都要）", "warn")
-        write("  ⑤ 如仍不通，重新抓取验证（公开节点易失效）", "warn")
+            write("  3. 右键节点解除锁定，让自动切换选快代理", "warn")
+        write("  4. 浏览器代理设为 127.0.0.1:8888（HTTP 和 HTTPS 都要）", "warn")
+        write("  5. 如仍不通，重新抓取验证（公开节点易失效）", "warn")
 
-        btn.set_text("▶ 重新诊断")
+        btn.set_text("重新诊断")
         btn.configure_state("normal")
         tip_lbl.configure(text="诊断完成")
 
@@ -1683,7 +1693,7 @@ class MainWindow:
                 return
             alive = sum(1 for p in self.proxies if p.get("alive"))
             if alive == 0:
-                messagebox.showwarning("无法开启", "没有可用代理，请先「抓取 → 验证」")
+                messagebox.showwarning("无法开启", "没有可用代理，请先「抓取节点」再「验证全部」")
                 return
             host = self.settings["local_host"]
             port = self.settings["local_port"]
@@ -1711,26 +1721,37 @@ class MainWindow:
         else:
             self.btn_sys_proxy.rebuild("系统代理 · 关", kind="soft")
 
-    def _open_settings(self):
-        dlg = SettingsDialog(self.root, self.settings)
+    def _open_prefs(self, dialog_cls, restart_listener: bool = False):
+        """打开一个配置域对话框并应用结果。
+
+        字段不跨域，动作也分开：只有「本地监听」域改地址/端口/Token 需要重启，
+        选路门槛与自动切换对下一次选路即生效，主题立即整树换肤。
+        """
+        before = (self.settings.get("local_host"), self.settings.get("local_port"),
+                  self.settings.get("auth_token", ""))
+        before_theme = theme.name
+        dlg = dialog_cls(self.root, self.settings)
         self.root.wait_window(dlg)
-        if dlg.result:
-            old = (self.settings["local_host"], self.settings["local_port"])
-            old_theme = theme.name
-            self.settings.update(dlg.result)
-            store.save_settings(self.settings)
-            if self.settings.get("theme") and self.settings["theme"] != old_theme:
-                theme_service.apply(self.settings["theme"], self.root)
-            self.rotator.auto_switch = self.settings.get("auto_switch", True)
-            self.rotator.set_quality_gate(
-                max_latency_ms=self.settings.get("max_latency_ms", 3000),
-                min_speed_kbps=float(self.settings.get("min_speed_kbps", 0) or 0),
-            )
-            if self.server and (old != (self.settings["local_host"], self.settings["local_port"])
-                                or self.server.auth_token != self.settings.get("auth_token", "")):
-                self._stop_server()
-                self._start_server()
-            self._update_status_bar()
+        if not dlg.result:
+            return
+        self.settings.update(dlg.result)
+        store.save_settings(self.settings)
+
+        if self.settings.get("theme") and self.settings["theme"] != before_theme:
+            theme_service.apply(self.settings["theme"], self.root)
+
+        self.rotator.auto_switch = self.settings.get("auto_switch", True)
+        self.rotator.set_quality_gate(
+            max_latency_ms=self.settings.get("max_latency_ms", 3000),
+            min_speed_kbps=float(self.settings.get("min_speed_kbps", 0) or 0),
+        )
+
+        after = (self.settings.get("local_host"), self.settings.get("local_port"),
+                 self.settings.get("auth_token", ""))
+        if restart_listener and self.server and before != after:
+            self._stop_server()
+            self._start_server()
+        self._update_status_bar()
 
     def _open_sources(self):
         dlg = SourcesDialog(self.root, self.sources)
@@ -2122,7 +2143,7 @@ class MainWindow:
         self.root.destroy()
 
     def restore_window(self):
-        """从托盘/后台把窗口提上来：还原 → 短暂置顶 → 抢焦点，最后取消置顶。"""
+        """从托盘/后台把窗口提上来：依次还原、短暂置顶、抢焦点，最后取消置顶。"""
         self.root.deiconify()
         try:
             self.root.lift()

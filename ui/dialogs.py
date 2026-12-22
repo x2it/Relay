@@ -9,15 +9,33 @@ from config import (FONT_FAMILY, FONT_SIZE, PROTOCOL_LABELS,
 from ui.style import RoundedButton, RelayEntry, DialogTitle
 from ui import theme_service
 
+NL = chr(10)
+
 
 def _entry(parent, **kw):
     return RelayEntry(parent, **kw)
 
 
-class SettingsDialog(tk.Toplevel):
+class _PrefsDialog(tk.Toplevel):
+    """配置域对话框基类：**一个对话框只承载一个功能域**。
+
+    信息架构（一级页面 → 二级对话框，字段不跨域）：
+        配置页 本地监听   → ListenDialog     监听地址 / 端口 / 访问 Token
+        配置页 验证与选路 → RoutingDialog    延迟上限 / 速度下限 / 自动切换
+        配置页 界面外观   → AppearanceDialog 主题
+    历史上这些字段被塞进一个叫「设置」的弹窗里，于是"一级入口点进去看到的是
+    另一套层级"。按域拆开后，二级标题与一级行同名，用户不会迷路。
+    规范见 docs/16-信息架构与文案规范.md。
+    """
+
+    TITLE = ""
+    SUBTITLE = ""
+    TIP = ""
+    SIZE = "560x380"
+
     def __init__(self, master, settings: dict):
         super().__init__(master)
-        self.title("设置")
+        self.title(self.TITLE)
         self.configure(bg=theme.COLOR_BG)
         self.settings = dict(settings)
         self.result = None
@@ -27,130 +45,167 @@ class SettingsDialog(tk.Toplevel):
 
         body = tk.Frame(self, bg=theme.COLOR_BG, padx=24, pady=20)
         body.pack(fill="both", expand=True)
+        DialogTitle(body, self.TITLE, self.SUBTITLE).pack(anchor="w", pady=(0, 14))
 
-        # --- 注意：pack 和 grid 不能共享同一个父容器，否则 Tk 布局不渲染
-        #     这里 body.pack, 内部分成 title_frame.pack + grid_frame.pack
-        #     grid_frame 内部再用 grid()
-        DialogTitle(body, "· 设置", "本地代理监听与界面主题").pack(anchor="w", pady=(0, 14))
-
-        # 独立 grid_frame：纯 grid 布局，不和 pack 抢父容器
         grid_frame = tk.Frame(body, bg=theme.COLOR_BG)
         grid_frame.pack(fill="x")
+        self._grid = grid_frame
+        self._row_index = 1
 
-        def row(label_text, r):
-            tk.Label(grid_frame, text=label_text, bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
-                     font=(FONT_FAMILY, FONT_SIZE)).grid(
-                row=r, column=0, sticky="w", pady=7, padx=(0, 12))
+        self._build(grid_frame, self.settings)
 
-        row("监听地址", 1)
-        self.host_var = tk.StringVar(value=settings.get("local_host", "127.0.0.1"))
-        _entry(grid_frame, textvariable=self.host_var, width=24).grid(
-            row=1, column=1, sticky="w", pady=7)
-
-        row("监听端口", 2)
-        self.port_var = tk.StringVar(value=str(settings.get("local_port", 8888)))
-        _entry(grid_frame, textvariable=self.port_var, width=24).grid(
-            row=2, column=1, sticky="w", pady=7)
-
-        row("访问 Token", 3)
-        self.token_var = tk.StringVar(value=settings.get("auth_token", ""))
-        _entry(grid_frame, textvariable=self.token_var, width=30).grid(
-            row=3, column=1, sticky="w", pady=7)
-
-        row("最大延迟 (ms)", 4)
-        self.max_lat_var = tk.StringVar(value=str(settings.get("max_latency_ms", 3000)))
-        _entry(grid_frame, textvariable=self.max_lat_var, width=24).grid(
-            row=4, column=1, sticky="w", pady=7)
-
-        row("最小速度 (KB/s)", 5)
-        self.min_spd_var = tk.StringVar(value=str(settings.get("min_speed_kbps", 0)))
-        _entry(grid_frame, textvariable=self.min_spd_var, width=24).grid(
-            row=5, column=1, sticky="w", pady=7)
-
-        self.auto_var = tk.IntVar(value=1 if settings.get("auto_switch", True) else 0)
-        tk.Checkbutton(grid_frame, text="上游失效时自动切换", variable=self.auto_var,
-                       bg=theme.COLOR_BG, fg=theme.COLOR_TEXT, font=(FONT_FAMILY, FONT_SIZE),
-                       activebackground=theme.COLOR_BG, selectcolor=theme.COLOR_CARD,
-                       bd=0, highlightthickness=0).grid(
-            row=6, column=0, columnspan=2, sticky="w", pady=7)
-
-        tk.Label(grid_frame, text="界面主题", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
-                 font=(FONT_FAMILY, FONT_SIZE)).grid(
-            row=7, column=0, sticky="w", pady=(12, 7), padx=(0, 12))
-        self.theme_var = tk.StringVar(value=settings.get("theme", "dark"))
-        self._theme_radios = []  # 保存用于即时刷新
-        theme_row = tk.Frame(grid_frame, bg=theme.COLOR_BG)
-        theme_row.grid(row=7, column=1, sticky="w", pady=(12, 7))
-        for val, lbl in (("dark", "暗色"), ("light", "浅色")):
-            rb = tk.Radiobutton(theme_row,
-                                text=lbl,
-                                variable=self.theme_var, value=val,
-                                bg=theme.COLOR_BG, fg=theme.COLOR_TEXT,
-                                activebackground=theme.COLOR_BG,
-                                selectcolor=theme.COLOR_CARD,
-                                font=(FONT_FAMILY, FONT_SIZE), bd=0, highlightthickness=0,
-                                command=lambda v=val: self._on_theme_change(v))
-            rb.pack(side="left", padx=(0, 14))
-            self._theme_radios.append(rb)
-
-        tip = ("保存后重启本地代理监听生效（端口/Token/地址变更是下次启动生效）。\n"
-               "HTTPS 站点走 CONNECT 隧道，TLS 端到端加密，上游与本代理均看不到明文。\n"
-               "设置 Token 后请求需带 Header：X-Relay-Token: <token>。")
-        tk.Label(grid_frame, text=tip, bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+        tk.Label(grid_frame, text=self.TIP, bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE - 1), justify="left").grid(
-            row=8, column=0, columnspan=2, sticky="w", pady=(14, 0))
+            row=self._row_index, column=0, columnspan=2, sticky="w", pady=(14, 0))
 
+        # 主操作为最右（Windows 习惯）：先 pack 的靠右，所以先保存后取消
         btns = tk.Frame(grid_frame, bg=theme.COLOR_BG)
-        btns.grid(row=9, column=0, columnspan=2, sticky="e", pady=(20, 0))
-        RoundedButton(btns, "取消", command=self._cancel, kind="ghost").pack(side="right", padx=(8, 0))
+        btns.grid(row=self._row_index + 1, column=0, columnspan=2, sticky="e", pady=(20, 0))
         RoundedButton(btns, "保存", command=self._save).pack(side="right")
+        RoundedButton(btns, "取消", command=self._cancel, kind="ghost").pack(side="right", padx=(0, 8))
 
-        self.geometry("540x480")
+        self.geometry(self.SIZE)
         self.update_idletasks()
-        self.geometry(f"+{master.winfo_rootx()+80}+{master.winfo_rooty()+80}")
+        self.geometry(f"+{master.winfo_rootx() + 80}+{master.winfo_rooty() + 80}")
 
-    def _on_theme_change(self, val):
-        """点主题立即整树换肤：本弹窗、主窗口、状态栏一次到位（theme_service 负责）。
+    # ---------- 子类实现 ----------
+    def _field(self, label_text, var, width=24):
+        r = self._row_index
+        tk.Label(self._grid, text=label_text, bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
+                 font=(FONT_FAMILY, FONT_SIZE)).grid(
+            row=r, column=0, sticky="w", pady=7, padx=(0, 12))
+        _entry(self._grid, textvariable=var, width=width).grid(row=r, column=1, sticky="w", pady=7)
+        self._row_index += 1
 
-        v1 之前这里只刷自己的直接子控件，于是"弹窗换了、背后页面还是深色"。
-        现在统一交给 ui.theme_service：它从根窗口开始做 palette 迁移，弹窗是根
-        的子窗口，自然一起迁。
-        """
-        root = self.master.winfo_toplevel() if hasattr(self.master, "winfo_toplevel") else self.master
-        theme_service.apply(val, root)
-        # 重新计算 radio 文本（[●]/[○] 切换）
-        for rb in self._theme_radios:
-            rb.configure(bg=theme.COLOR_BG, fg=theme.COLOR_TEXT,
-                         activebackground=theme.COLOR_BG,
-                         selectcolor=theme.COLOR_CARD)
+    def _build(self, grid_frame, settings):
+        raise NotImplementedError
+
+    def _collect(self) -> dict:
+        raise NotImplementedError
 
     def _save(self):
         try:
-            port = int(self.port_var.get())
-            if not (1 <= port <= 65535):
-                raise ValueError()
-        except ValueError:
-            messagebox.showerror("错误", "端口必须是 1-65535 的整数", parent=self)
+            data = self._collect()
+        except ValueError as exc:
+            messagebox.showerror("请检查输入", str(exc), parent=self)
             return
-        try:
-            max_lat = int(self.max_lat_var.get())
-            min_spd = float(self.min_spd_var.get())
-        except ValueError:
-            messagebox.showerror("错误", "延迟/速度需为数字", parent=self)
-            return
-        self.result = {
-            "local_host": self.host_var.get().strip() or "127.0.0.1",
-            "local_port": port,
-            "auth_token": self.token_var.get().strip(),
-            "max_latency_ms": max_lat,
-            "min_speed_kbps": min_spd,
-            "auto_switch": bool(self.auto_var.get()),
-            "theme": self.theme_var.get(),
-        }
+        self.result = data
         self.destroy()
 
     def _cancel(self):
         self.destroy()
+
+
+class ListenDialog(_PrefsDialog):
+    """本地监听：代理在哪听、谁能用。"""
+
+    TITLE = "本地监听"
+    SUBTITLE = "浏览器与终端把这台机器当代理时连接的地址"
+    TIP = NL.join([
+        "保存后立即重启监听；浏览器里已配置的代理需要刷新一次页面。",
+        "访问 Token 留空表示只接受本机回环、不校验来源；填了之后请求需带",
+        "Header：X-Relay-Token: <token>。HTTPS 站点走 CONNECT 隧道，TLS 端到端",
+        "加密，本代理与上游都看不到明文。",
+    ])
+    SIZE = "580x408"
+
+    def _build(self, g, s):
+        self.host_var = tk.StringVar(value=s.get("local_host", "127.0.0.1"))
+        self.port_var = tk.StringVar(value=str(s.get("local_port", 8888)))
+        self.token_var = tk.StringVar(value=s.get("auth_token", ""))
+        self._field("监听地址", self.host_var)
+        self._field("监听端口", self.port_var)
+        self._field("访问 Token", self.token_var, width=30)
+
+    def _collect(self):
+        try:
+            port = int(self.port_var.get())
+        except ValueError:
+            raise ValueError("监听端口必须是 1-65535 的整数")
+        if not (1 <= port <= 65535):
+            raise ValueError("监听端口必须是 1-65535 的整数")
+        return {
+            "local_host": self.host_var.get().strip() or "127.0.0.1",
+            "local_port": port,
+            "auth_token": self.token_var.get().strip(),
+        }
+
+
+class RoutingDialog(_PrefsDialog):
+    """验证与选路：什么样的节点算合格。"""
+
+    TITLE = "验证与选路"
+    SUBTITLE = "决定哪些节点会被选中、失效后是否自动换"
+    TIP = NL.join([
+        "延迟上限与速度下限是准入门槛：超过上限或低于下限的节点不会被选为出口。",
+        "改完对下一次选路即生效，不需要重启代理。",
+    ])
+    SIZE = "580x360"
+
+    def _build(self, g, s):
+        self.max_lat_var = tk.StringVar(value=str(s.get("max_latency_ms", 3000)))
+        self.min_spd_var = tk.StringVar(value=str(s.get("min_speed_kbps", 0)))
+        self.auto_var = tk.IntVar(value=1 if s.get("auto_switch", True) else 0)
+        self._field("最大延迟 (ms)", self.max_lat_var)
+        self._field("最小速度 (KB/s)", self.min_spd_var)
+        tk.Checkbutton(g, text="上游失效时自动切换", variable=self.auto_var,
+                       bg=theme.COLOR_BG, fg=theme.COLOR_TEXT, font=(FONT_FAMILY, FONT_SIZE),
+                       activebackground=theme.COLOR_BG, selectcolor=theme.COLOR_CARD,
+                       bd=0, highlightthickness=0).grid(
+            row=self._row_index, column=0, columnspan=2, sticky="w", pady=7)
+        self._row_index += 1
+
+    def _collect(self):
+        try:
+            max_lat = int(self.max_lat_var.get())
+            min_spd = float(self.min_spd_var.get())
+        except ValueError:
+            raise ValueError("延迟上限需为整数毫秒，速度下限需为数字")
+        if max_lat <= 0 or min_spd < 0:
+            raise ValueError("延迟上限需大于 0，速度下限不能为负")
+        return {
+            "max_latency_ms": max_lat,
+            "min_speed_kbps": min_spd,
+            "auto_switch": bool(self.auto_var.get()),
+        }
+
+
+class AppearanceDialog(_PrefsDialog):
+    """界面外观：主题。"""
+
+    TITLE = "界面外观"
+    SUBTITLE = "配色方案，切换后立即应用到窗口、弹窗与状态栏"
+    TIP = "选择会被记住，下次启动沿用。浅色适合白天与投屏，暗色适合长时间盯屏。"
+    SIZE = "540x262"
+
+    def _build(self, g, s):
+        self.theme_var = tk.StringVar(value=s.get("theme", "dark"))
+        row = self._row_index
+        tk.Label(g, text="主题", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
+                 font=(FONT_FAMILY, FONT_SIZE)).grid(
+            row=row, column=0, sticky="w", pady=7, padx=(0, 12))
+        theme_row = tk.Frame(g, bg=theme.COLOR_BG)
+        theme_row.grid(row=row, column=1, sticky="w", pady=7)
+        self._row_index += 1
+        for val, lbl in (("dark", "暗色"), ("light", "浅色")):
+            tk.Radiobutton(theme_row, text=lbl, variable=self.theme_var, value=val,
+                           bg=theme.COLOR_BG, fg=theme.COLOR_TEXT,
+                           activebackground=theme.COLOR_BG, selectcolor=theme.COLOR_CARD,
+                           font=(FONT_FAMILY, FONT_SIZE), bd=0, highlightthickness=0,
+                           command=lambda v=val: self._on_theme_change(v)).pack(
+                side="left", padx=(0, 14))
+
+    def _on_theme_change(self, val):
+        """点主题立即整树换肤（theme_service 负责弹窗与主窗口同步）。"""
+        root = self.master.winfo_toplevel() if hasattr(self.master, "winfo_toplevel") else self.master
+        theme_service.apply(val, root)
+
+    def _collect(self):
+        return {"theme": self.theme_var.get()}
+
+
+# 兼容旧名（早期脚本引用 SettingsDialog）：等价于本地监听域
+SettingsDialog = ListenDialog
 
 
 class SourcesDialog(tk.Toplevel):
@@ -541,7 +596,7 @@ class RulesDialog(tk.Toplevel):
         e.insert(0, "example.com")
         e.pack(side="left", padx=(0, 6))
         RoundedButton(form, "+ 添加", command=lambda: self._add(key, e), kind="soft").pack(side="left", padx=(0, 6))
-        RoundedButton(form, "− 删除", command=lambda: self._del(key), kind="danger").pack(side="left")
+        RoundedButton(form, "删除", command=lambda: self._del(key), kind="danger").pack(side="left")
 
     def _add(self, key, entry):
         val = entry.get().strip().lower().lstrip(".")
@@ -667,7 +722,7 @@ class HelpDialog(tk.Toplevel):
     SECTIONS = [
         ("一、它是什么",
          "Relay 的「本地代理」是你电脑本地起的一个 HTTP 代理端口，默认 127.0.0.1:8888。\n"
-         "它本身不直接提供代理能力，而是充当 浏览器 ↔ 上游代理池 之间的「智能调度中间层」。\n\n"
+         "它本身不直接提供代理能力，而是充当 浏览器与上游代理池 之间的「智能调度中间层」。\n\n"
          "架构：\n"
          "  浏览器/系统（发请求到 127.0.0.1:8888）\n"
          "    ↓ 智能分流 · 自动切节点 · 协议翻译\n"
@@ -681,27 +736,27 @@ class HelpDialog(tk.Toplevel):
          "3. 智能分流：百度/淘宝走你家宽带（直连更快），Google/YouTube 走代理，本地路由器后台永远直连。\n"
          "4. 浏览器代理只设一次：永远 127.0.0.1:8888，换节点不用动浏览器设置。"),
         ("三、3 步就完事",
-         "Step 1  拿到可用代理池：点「⚡ 一键流程」= 抓取 → 验证（推荐新手直接按这个）\n"
+         "Step 1  拿到可用代理池：点「一键流程」= 抓取、验证（推荐新手直接按这个）\n"
          "Step 2  启动本地代理：应用启动已自动监听 127.0.0.1:8888（状态栏绿灯即就绪）\n"
-         "Step 3  浏览器设代理 → 二选一：\n"
+         "Step 3  浏览器设代理，二选一：\n"
          "        省心：点「系统代理：关」按钮（自动接管 Windows 系统代理，Chrome/Edge/Firefox 立即生效）\n"
          "        精细：装 SwitchyOmega，新建情景模式 = HTTP / 127.0.0.1 / 8888"),
         ("四、顶栏三种「模式」的区别",
-         "[smart]  (默认推荐) 国内直连 + 海外走代理 + 本机/局域网永远直连\n"
+         "「智能」  (默认推荐) 国内直连 + 海外走代理 + 本机/局域网永远直连\n"
          "[global] 全部走代理（本机/局域网依然直连，避免访问不了本地）\n"
          "[direct] 全直连（调试用：验证不用代理能不能连上）"),
         ("五、日常小技巧",
-         "· 某个节点特别快：LIST 页右键 → [★] 设为当前上游（锁定，软件不自动切）\n"
-         "· 网速变慢：右键 → 解除锁定，让它自动挑延迟最低的\n"
-         "· 每天点一次「⚡ 一键流程」刷新：免费代理失效率高\n"
+         "· 某个节点特别快：LIST 页右键，选「设为当前上游」（锁定，软件不自动切）\n"
+         "· 网速变慢：右键，解除锁定，让它自动挑延迟最低的\n"
+         "· 每天点一次「一键流程」刷新：免费代理失效率高\n"
          "· 关闭应用：系统代理会自动恢复（必达恢复，进程崩溃也不会让你断网）\n"
-         "· 真的断网了：顶栏右上角「⚠ 恢复」一键复原"),
+         "· 真的断网了：顶栏右上角「恢复」一键复原"),
         ("六、为什么不通？自检清单（对应界面「诊断」按钮）",
-         "所有网站都打不开 → ①先看「可用代理数」是不是 0（要先抓+验证）\n"
-         "                  → ②确认 8888 端口被 Relay 占着（诊断第 1/5 项）\n"
-         "国外上不去国内能上 → 可用代理全挂了；或你锁的节点太慢（解除锁定等切换）\n"
-         "国内上不去国外能上 → 顶栏模式改成 [smart]；或 CONF 页把直连域名恢复默认\n"
-         "localhost / 192.168.x.x 上不去 → 升级到 v1.7.1+（之前的分流 bug 已修）"),
+         "所有网站都打不开：先看「可用代理数」是不是 0（要先抓+验证）\n"
+         "                  再确认 8888 端口被 Relay 占着（诊断第 1/5 项）\n"
+         "国外上不去国内能上：可用代理全挂了；或你锁的节点太慢（解除锁定等切换）\n"
+         "国内上不去国外能上：顶栏模式改成 「智能」；或 CONF 页把直连域名恢复默认\n"
+         "localhost / 192.168.x.x 上不去：升级到 v1.7.1+（之前的分流 bug 已修）"),
     ]
 
     def __init__(self, master):
@@ -765,7 +820,7 @@ class HelpDialog(tk.Toplevel):
             txt.insert("end", "\n")
             self._insert_paragraph(txt, paragraph)
             txt.insert("end", "\n")
-        txt.insert("end", "─" * 72 + "\n", "d")
+        txt.insert("end", "-" * 72 + "\n", "d")
         txt.insert("end", f"{APP_NAME} · 本地代理永远优先让 localhost / 192.168 / 10.x 直连", "p")
         txt.configure(state="disabled")
 

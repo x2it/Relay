@@ -1,0 +1,97 @@
+# -*- coding: utf-8 -*-
+"""信息架构守卫：把 docs/16 的硬规则变成断言，防止再退化成"拼凑感"。
+
+不需要 Tk（只做源码结构断言），可在 CI/无显示环境跑。
+"""
+import io
+import os
+import re
+import unicodedata
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+UI = os.path.join(ROOT, "ui")
+
+
+def _read(name):
+    return io.open(os.path.join(UI, name), encoding="utf-8").read()
+
+
+def test_no_collection_name_as_top_level_row():
+    """一级行禁止出现「设置」这类集合名（配置页每一行都必须是功能域）。"""
+    src = _read("main_window.py")
+    block = src[src.index("items = ["):src.index("for i, (title, desc, cmd) in enumerate(items)")]
+    assert '("设置"' not in block
+    assert "设置" not in block, block
+
+
+def test_config_rows_are_domains_with_effect_note():
+    """每个一级行都要有「改什么 · 何时生效」的副标题。"""
+    src = _read("main_window.py")
+    block = src[src.index("items = ["):src.index("for i, (title, desc, cmd) in enumerate(items)")]
+    titles = re.findall(r'\("([^"]+)",\s*"', block)
+    assert titles[:3] == ["本地监听", "验证与选路", "界面外观"], titles
+    assert "分流规则" in titles and "抓取源" in titles
+    for desc in re.findall(r'"[^"]*?·\s*[^"]*?"', block):
+        assert ("生效" in desc) or ("重启" in desc), desc
+
+
+def test_dialog_titles_equal_top_level_rows():
+    """二级对话框标题必须与一级行标题一字不差。"""
+    dialogs = _read("dialogs.py")
+    for cls, title in (("ListenDialog", "本地监听"),
+                       ("RoutingDialog", "验证与选路"),
+                       ("AppearanceDialog", "界面外观")):
+        seg = dialogs[dialogs.index("class %s(_PrefsDialog):" % cls):]
+        seg = seg[:seg.index("class ", 10)] if "class " in seg[10:] else seg
+        assert 'TITLE = "%s"' % title in seg, cls
+
+
+def test_fields_do_not_cross_domains():
+    """监听域不得持有阈值/主题字段，外观域不得持有监听字段。"""
+    dialogs = _read("dialogs.py")
+    def body(cls):
+        seg = dialogs[dialogs.index("class %s(_PrefsDialog):" % cls):]
+        nxt = seg.find("\nclass ", 10)
+        return seg if nxt < 0 else seg[:nxt]
+
+    listen = body("ListenDialog")
+    assert "max_latency_ms" not in listen and "theme" not in listen
+    routing = body("RoutingDialog")
+    assert "local_port" not in routing and "auth_token" not in routing
+    appearance = body("AppearanceDialog")
+    assert "local_host" not in appearance and "max_latency_ms" not in appearance
+
+
+def test_glyph_policy():
+    """界面源码里只允许 5 类角色字符，其余符号一律算缺陷。"""
+    allowed = set("●○✓›‹▾↑↓·©")
+    bad = []
+    for name in os.listdir(UI):
+        if not name.endswith(".py"):
+            continue
+        src = _read(name)
+        # 只看字符串字面量里的符号，注释/docstring 不参与
+        for m in re.finditer(r'"([^"\n]{1,80})"|\'([^\'\n]{1,80})\'', src):
+            lit = m.group(1) or m.group(2)
+            for ch in lit:
+                if ch in allowed:
+                    continue
+                # 只抓"图形符号"：So/Sk/Sm 与箭头/框线区，汉字(So 之外)不算
+                cat = unicodedata.category(ch)
+                if ord(ch) < 128:
+                    continue
+                if cat in ("So", "Sk", "Sm") or 0x2190 <= ord(ch) <= 0x2BFF:
+                    bad.append((name, ch, lit))
+    assert not bad, bad[:10]
+
+
+def test_help_button_is_text_only():
+    src = _read("main_window.py")
+    assert '"帮助"' in src
+    assert '"? 帮助"' not in src
+
+
+def test_version_single_source():
+    """Web API 与窗口共用 config.APP_VERSION。"""
+    api = io.open(os.path.join(ROOT, "console", "api.py"), encoding="utf-8").read()
+    assert "from config import APP_VERSION as VERSION" in api
