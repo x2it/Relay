@@ -259,6 +259,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val p = selected
                 if (p == null || !p.isUsable()) return ToggleOutcome.Invalid("请先在「代理」页选一个可用代理")
+                // 仅 HTTP 的节点连上也打不开 HTTPS 站点：当场说清楚，不让用户以为连上就能上网
+                if (p.httpOnly()) {
+                    return ToggleOutcome.Invalid("该节点仅能代理 HTTP，浏览器打不开 HTTPS 站点：请用「找可用」换一个")
+                }
                 val intent = prepareVpnIntent()
                 if (intent != null) {
                     VpnPrepareBridge.pending = p

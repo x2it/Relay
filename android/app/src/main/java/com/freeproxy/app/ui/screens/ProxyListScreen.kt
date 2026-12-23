@@ -88,7 +88,8 @@ private val COMMON_COUNTRIES = listOf("CN", "US", "DE", "JP", "FR", "GB", "IN", 
 
 private val CHIP_LABELS = mapOf(
     QuickChip.ALL to "全部",
-    QuickChip.USABLE_L2 to "仅可用",
+    QuickChip.USABLE_L2 to "可用",
+    QuickChip.HTTP_ONLY to "仅HTTP",
     QuickChip.GOOGLE to "Google",
     QuickChip.GITHUB to "GitHub",
     QuickChip.FACEBOOK to "Facebook",
@@ -107,7 +108,7 @@ private val SORT_LABELS = mapOf(
 
 /** 首屏常驻的 4 个 chip（高频）；其余进「更多」 */
 private val PRIMARY_CHIPS = listOf(
-    QuickChip.ALL, QuickChip.USABLE_L2, QuickChip.GOOGLE, QuickChip.SOCKS5,
+    QuickChip.ALL, QuickChip.USABLE_L2, QuickChip.HTTP_ONLY, QuickChip.GOOGLE, QuickChip.SOCKS5,
 )
 
 /**
@@ -216,7 +217,10 @@ fun ProxyListScreen(
                         )
                         Text(
                             buildString {
-                                append("${state.dbCount} 条 · 可用 ${state.usable}")
+                                append(
+                                    "${state.dbCount} 条 · 可用 ${state.usable}" +
+                                        if (state.httpOnly > 0) " · 仅HTTP ${state.httpOnly}" else ""
+                                )
                                 if (state.dbCount > com.freeproxy.app.data.ProxyRepository.UI_LIST_LIMIT) {
                                     append(" · 显示前 ${com.freeproxy.app.data.ProxyRepository.UI_LIST_LIMIT} 条")
                                 }
@@ -414,7 +418,8 @@ fun ProxyListScreen(
                                 }
                             } else {
                                 Text(
-                                    "共 ${state.total} 个代理 · ${state.usable} 个可用",
+                                    "共 ${state.total} 个代理 · ${state.usable} 个可用" +
+                                        if (state.httpOnly > 0) " · ${state.httpOnly} 个仅HTTP" else "",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = OnSurfaceDim,
                                     modifier = Modifier.padding(vertical = 4.dp),
@@ -965,6 +970,16 @@ private fun ProxyRow(
                             color = speedColor,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    // 仅 HTTP：能连上但建不了 HTTPS 隧道，浏览器打不开 —— 必须显式标注
+                    if (p.httpOnly()) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "仅HTTP",
+                            color = Warn,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
                         )
                     }
                     // 已验证 Google/YT/Fb 至少通过一个：用一个小绿点表示

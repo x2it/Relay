@@ -45,7 +45,7 @@ import kotlin.math.max
 // ========================================================================
 enum class SortKey { COMPOSITE, LATENCY, SPEED, SUCCESS, NEWEST }
 
-enum class QuickChip { ALL, USABLE_L2, GOOGLE, GITHUB, FACEBOOK, ELITE, HTTPS_TUNNEL, SOCKS5 }
+enum class QuickChip { ALL, USABLE_L2, HTTP_ONLY, GOOGLE, GITHUB, FACEBOOK, ELITE, HTTPS_TUNNEL, SOCKS5 }
 
 // ========================================================================
 // ProxyListState 追加字段
@@ -73,6 +73,8 @@ data class ProxyListState(
     val total: Int = 0,
     /** 筛选后可用条数（workCount ≥ 1） */
     val usable: Int = 0,
+    /** 仅 HTTP：能连、能代理明文，但建不了 HTTPS 隧道 */
+    val httpOnly: Int = 0,
     /** 当前已渲染条数（分页），避免数万条一次性进 LazyColumn */
     val shown: Int = 0,
     /** 列表是否还有更多可加载 */
@@ -145,7 +147,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
 
             // 过滤 + 排序可能涉及数万条，放到 Default 调度器，避免阻塞主线程造成卡顿/假死；
             // 单次重排异常只记录日志并回退空列表，绝不冒泡到 StateFlow 收集端导致闪退。
-            val (filtered, usable) = runCatching {
+            val (filtered, usable, httpOnly) = runCatching {
                 withContext(Dispatchers.Default) {
                     val cntrsUpper = cntrs.map { it.uppercase() }.toSet()
                     val full = all.asSequence()
@@ -165,11 +167,13 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         .sortedWith(comparatorFor(sk))
                         .toList()
-                    full to full.count { it.workCount >= 1 }
+                    val usableNow = full.count { it.tunnelReady() }
+                    val httpOnlyNow = full.count { it.httpOnly() }
+                    Triple(full, usableNow, httpOnlyNow)
                 }
             }.getOrElse { t ->
                 com.freeproxy.app.CrashLog.write(appCtx, "列表重排", t)
-                emptyList<ProxyInfo>() to 0
+                Triple(emptyList<ProxyInfo>(), 0, 0)
             }
             val visible = filtered.take(page)
             ProxyListState(
@@ -178,7 +182,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 sortKey = sk, activeChips = chips, countries = cntrs,
                 stage = stg, alive = alv, canCancel = cancelable,
                 hasMore = more, notice = note,
-                total = filtered.size, usable = usable,
+                total = filtered.size, usable = usable, httpOnly = httpOnly,
                 shown = visible.size, hasMoreItems = filtered.size > visible.size,
                 dbCount = dbc,
             )
@@ -191,7 +195,9 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
     private fun Sequence<ProxyInfo>.applyChips(chips: Set<QuickChip>): Sequence<ProxyInfo> {
         if (chips.isEmpty() || QuickChip.ALL in chips) return this
         var s = this
-        if (QuickChip.USABLE_L2 in chips) s = s.filter { it.workCount >= 1 || it.latencyMs != null }
+        // 「可用」只认 HTTPS 隧道（对齐桌面 core.store.usable），仅 HTTP 单独一档
+        if (QuickChip.USABLE_L2 in chips) s = s.filter { it.tunnelReady() }
+        if (QuickChip.HTTP_ONLY in chips) s = s.filter { it.httpOnly() }
         if (QuickChip.GOOGLE in chips) s = s.filter { it.validGoogle }
         if (QuickChip.GITHUB in chips) s = s.filter { it.validYoutube }
         if (QuickChip.FACEBOOK in chips) s = s.filter { it.validFacebook }

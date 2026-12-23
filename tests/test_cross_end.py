@@ -281,3 +281,23 @@ def test_usable_means_https_tunnel_not_merely_alive():
     # Web 端已有同口径的两个卡片，不再合并成一个「可用节点」
     html = _read(WEB, "index.html")
     assert "HTTPS 可用" in html
+
+
+def test_android_usable_semantics_match_desktop():
+    """Android 的「可用」必须与桌面 core.store.usable 同义：只认 HTTPS 隧道。"""
+    java = os.path.join(ANDROID, "java", "com", "freeproxy", "app")
+    info = _read(java, "data", "model", "ProxyInfo.kt")
+    assert "fun tunnelReady(): Boolean = lastChecked > 0 && httpsTunnel && workCount > 0" in info
+    assert "fun httpOnly(): Boolean = lastChecked > 0 && !httpsTunnel && workCount > 0" in info
+
+    vm = _read(java, "ui", "ProxyListViewModel.kt")
+    assert "full.count { it.tunnelReady() }" in vm, "可用计数必须只算隧道通过"
+    assert "full.count { it.httpOnly() }" in vm, "仅 HTTP 必须单独计数"
+    assert "QuickChip.HTTP_ONLY" in vm
+
+    screen = _read(java, "ui", "screens", "ProxyListScreen.kt")
+    assert '"仅HTTP"' in screen, "列表必须显式标注仅 HTTP 节点"
+    assert "state.httpOnly" in screen
+
+    home = _read(java, "ui", "HomeViewModel.kt")
+    assert "p.httpOnly()" in home, "仅 HTTP 节点连接前必须拦下并说明原因"

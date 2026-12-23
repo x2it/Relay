@@ -137,6 +137,19 @@ data class ProxyInfo(
      */
     fun isUsable(): Boolean =
         host.isNotBlank() && port in 1..65535 && (failCount < 5 || selected)
+
+    /**
+     * 浏览器可用 = 能建 HTTPS 隧道（与桌面 `core.store.usable`、Web「HTTPS 可用」同义）。
+     *
+     * 「能连上」不等于「能上 Google」：公开源里大量节点 TCP 通、http:// 通，
+     * 但 CONNECT 被拒（httpsTunnel=false）。这类节点只代理明文 HTTP，
+     * 浏览器打不开任何 HTTPS 站点，不能对用户宣称「可用」。
+     * 判据要求至少成功过一次（workCount>0），避免「刚导入、从未测」被算作可用。
+     */
+    fun tunnelReady(): Boolean = lastChecked > 0 && httpsTunnel && workCount > 0
+
+    /** 仅 HTTP：能连、能代理明文 http，但建不了 HTTPS 隧道 —— 浏览器用不了。 */
+    fun httpOnly(): Boolean = lastChecked > 0 && !httpsTunnel && workCount > 0
 }
 
 /**
