@@ -81,3 +81,26 @@ def test_lock_thread_smoke():
     for t in threads:
         t.join()
     assert errors == []
+
+
+def test_untested_alive_node_is_selectable():
+    """刚导入订阅、还没测速的节点（latency_ms 缺失/0）必须可选。
+
+    回归：旧实现按 `p.get("latency_ms", 99999)` 判门槛，未测速一律被当成 99999ms，
+    导致「导完订阅刚点启动就 502 No Available Upstream」。
+    """
+    pool = [{"ip": "3.3.3.3", "port": 8080, "protocol": "http",
+             "alive": True, "https_ok": True}]
+    r = ProxyRotator(lambda: pool)
+    assert r.pick_https() is pool[0]
+    assert pool[0] in r._candidates()
+    pool[0]["latency_ms"] = 0
+    assert r.pick_https() is pool[0]
+
+
+def test_measured_slow_node_still_filtered():
+    """真测出延迟且超上限的节点仍要被剔除，门槛不能形同虚设。"""
+    pool = [{"ip": "4.4.4.4", "port": 8080, "protocol": "http",
+             "alive": True, "https_ok": True, "latency_ms": 9000}]
+    r = ProxyRotator(lambda: pool, max_latency_ms=3000)
+    assert r._candidates() == []

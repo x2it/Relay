@@ -384,7 +384,10 @@ class ProxyRotator:
         """单个代理是否满足品质门槛（alive + 延迟≤上限 + 速度≥下限）。未测速的节点按 alive 放行。"""
         if not p.get("alive"):
             return False
-        if p.get("latency_ms", 99999) > self.max_latency_ms:
+        # 延迟门槛只对「真测出延迟」的节点生效。未测速（None / 0）不能按 99999 处理：
+        # 那样刚导入订阅、还没跑验证时全部节点都被判超限，一启动就是 502 No Available Upstream。
+        lat = p.get("latency_ms")
+        if lat and lat > self.max_latency_ms:
             return False
         # 速度门槛：仅对已测过速度的节点生效（speed_kbps > 0 说明真测过）。
         # 新抓回来、还没验证的节点（speed_kbps=0）不应被过滤，否则用户无节点可用。
