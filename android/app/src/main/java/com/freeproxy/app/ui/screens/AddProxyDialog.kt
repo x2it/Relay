@@ -131,7 +131,7 @@ fun AddProxyDialog(
         },
         title = {
             Text(
-                "> add node",
+                "add node",
                 style = MaterialTheme.typography.titleLarge,
                 color = OnSurface,
                 fontFamily = FontFamily.Monospace,

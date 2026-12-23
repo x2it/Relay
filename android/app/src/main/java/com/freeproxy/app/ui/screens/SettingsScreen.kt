@@ -96,7 +96,7 @@ fun SettingsScreen(
         TopAppBar(
             title = {
                 Text(
-                    "> 设置",
+                    "设置",
                     style = MaterialTheme.typography.titleLarge,
                     color = OnSurface,
                     fontFamily = FontFamily.Monospace,
@@ -150,7 +150,7 @@ fun SettingsScreen(
             }
             val routeHint = if (routeMode == RouteMode.SMART) "智能：国内直连" else "全局：全部代理"
             Text(
-                "> $routeHint · 需重启 VPN 生效",
+                "$routeHint · 需重启 VPN 生效",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
                 color = OnSurfaceMute,
@@ -375,7 +375,7 @@ fun SettingsScreen(
             shape = RoundedCornerShape(14.dp),
             onDismissRequest = { showUrlEdit = false },
             title = {
-                Text("> 检测网址", color = OnSurface, fontFamily = FontFamily.Monospace)
+                Text("检测网址", color = OnSurface, fontFamily = FontFamily.Monospace)
             },
             text = {
                 Column {
@@ -450,7 +450,7 @@ fun SettingsScreen(
             shape = RoundedCornerShape(14.dp),
             onDismissRequest = { showAppPicker = false },
             title = {
-                Text("> 应用直连", color = OnSurface, fontFamily = FontFamily.Monospace)
+                Text("应用直连", color = OnSurface, fontFamily = FontFamily.Monospace)
             },
             text = {
                 Column {
@@ -470,7 +470,7 @@ fun SettingsScreen(
                                 .padding(14.dp)
                         ) {
                             Column {
-                                Text("> 需要应用列表权限",
+                                Text("需要应用列表权限",
                                     color = Warn, fontWeight = FontWeight.Bold, fontSize = 12.sp,
                                     fontFamily = FontFamily.Monospace)
                                 Spacer(Modifier.height(6.dp))
@@ -496,7 +496,7 @@ fun SettingsScreen(
                                         .padding(vertical = 10.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("> 去授权", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                                    Text("去授权", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
                                         fontFamily = FontFamily.Monospace)
                                 }
                             }
@@ -538,7 +538,7 @@ fun SettingsScreen(
                             .background(Surface3)) {
                             Column(Modifier.verticalScroll(rememberScrollState())) {
                                 if (filtered.isEmpty()) {
-                                    Text("> 无匹配应用", Modifier.padding(16.dp), color = OnSurfaceDim,
+                                    Text("无匹配应用", Modifier.padding(16.dp), color = OnSurfaceDim,
                                         fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                                 } else {
                                     filtered.forEach { app: AppEntry ->
@@ -624,7 +624,7 @@ private fun TNav(label: String, value: String, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "> $label",
+            "$label",
             fontFamily = FontFamily.Monospace,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,

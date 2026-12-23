@@ -86,15 +86,48 @@ def update_proxy_status(proxy: Dict, alive: bool, latency_ms: int,
     return proxy
 
 
+def _merge_default_sources(items: List[Dict]) -> List[Dict]:
+    """把出厂默认源合并进用户清单：**按 url 对齐**，只增不覆盖。
+
+    历史行为是「sources.json 存在就直接返回」，于是老用户永远拿不到新增源，
+    也拿不到默认源修正过的 parser（例如 E 类加密源从 subscription 改 auto 之后，
+    老用户的 Clash 格式源会一直抓成 0 条，看起来像"源坏了"）。
+    用户自己改过的 enabled / 顺序 / 自定义源一律保留，只补缺失与修正默认源的 parser。
+    """
+    by_url = {str(s.get("url") or ""): s for s in items}
+    changed = False
+    for default in DEFAULT_SOURCES:
+        cur = by_url.get(default["url"])
+        if cur is None:
+            items.append(dict(default))
+            changed = True
+            continue
+        if default.get("parser") and cur.get("parser") != default["parser"]:
+            cur["parser"] = default["parser"]
+            changed = True
+        if not cur.get("mirrors") and default.get("mirrors"):
+            cur["mirrors"] = list(default["mirrors"])
+            changed = True
+    if changed:
+        try:
+            save_sources(items)
+        except Exception:
+            pass
+    return items
+
+
 def load_sources() -> List[Dict]:
     if not os.path.exists(SOURCES_FILE):
         save_sources(DEFAULT_SOURCES)
         return list(DEFAULT_SOURCES)
     try:
         with open(SOURCES_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
+            items = json.load(f)
     except Exception:
         return list(DEFAULT_SOURCES)
+    if not isinstance(items, list):
+        return list(DEFAULT_SOURCES)
+    return _merge_default_sources(items)
 
 
 def save_sources(sources: List[Dict]) -> None:

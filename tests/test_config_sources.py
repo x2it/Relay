@@ -4,7 +4,7 @@ import config
 
 REQUIRED_FIELDS = ("name", "url", "parser", "protocol", "category",
                    "mirrors", "timeout", "enabled")
-VALID_PARSERS = {"plain", "html_table", "geonode_json", "subscription"}
+VALID_PARSERS = {"plain", "html_table", "geonode_json", "subscription", "auto"}
 VALID_CATEGORIES = {"A", "B", "C", "D", "E"}
 
 

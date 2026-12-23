@@ -23,7 +23,7 @@ import sys
 
 # 应用基础信息
 APP_NAME = "Relay"
-APP_VERSION = "3.3.6"
+APP_VERSION = "3.3.7"
 APP_COPYRIGHT = "© 2026 知行工作室"
 
 # 数据目录：打包后放在 exe 同级，绿色版可携带
@@ -295,33 +295,33 @@ DEFAULT_SOURCES = [
     # 说明：这里只放"每天自己会重测并换血"的源，能显著提高开箱即用率；
     # 失效的源保留在列表里也不影响使用，只是抓不到节点（失败会如实记账）。
     _src("sub/haiwanai 每日实测", _GH + "haiwanai/free-nodes/main/sub.yaml",
-         parser="subscription", protocol="auto", category="E", timeout=25_000,
+         parser="auto", protocol="auto", category="E", timeout=25_000,
          mirrors=_gh_mirrors(_GH + "haiwanai/free-nodes/main/sub.yaml")),
     _src("sub/free18", _GH + "free18/v2ray/refs/heads/main/c.yaml",
-         parser="subscription", protocol="auto", category="E", timeout=25_000),
+         parser="auto", protocol="auto", category="E", timeout=25_000),
     _src("sub/anaer", _GH + "anaer/Sub/main/clash.yaml",
-         parser="subscription", protocol="auto", category="E", timeout=25_000,
+         parser="auto", protocol="auto", category="E", timeout=25_000,
          mirrors=_gh_mirrors(_GH + "anaer/Sub/main/clash.yaml")),
     _src("sub/ermaozi", _GH + "ermaozi/get_subscribe/main/subscribe/v2ray.txt",
-         parser="subscription", protocol="auto", category="E", timeout=25_000,
+         parser="auto", protocol="auto", category="E", timeout=25_000,
          mirrors=_gh_mirrors(_GH + "ermaozi/get_subscribe/main/subscribe/v2ray.txt")),
     _src("sub/ALIILAPRO", _GH + "ALIILAPRO/v2rayNG-Config/main/sub.txt",
-         parser="subscription", protocol="auto", category="E", timeout=25_000,
+         parser="auto", protocol="auto", category="E", timeout=25_000,
          mirrors=_gh_mirrors(_GH + "ALIILAPRO/v2rayNG-Config/main/sub.txt")),
     _src("sub/mahdibland", _GH + "mahdibland/ShadowsocksAggregator/master/Eternity",
-         parser="subscription", protocol="auto", category="E", timeout=25_000,
+         parser="auto", protocol="auto", category="E", timeout=25_000,
          mirrors=_gh_mirrors(_GH + "mahdibland/ShadowsocksAggregator/master/Eternity")),
     _src("sub/roosterkid", _GH + "roosterkid/openproxylist/main/V2RAY_RAW.txt",
-         parser="subscription", protocol="auto", category="E", timeout=25_000,
+         parser="auto", protocol="auto", category="E", timeout=25_000,
          mirrors=_gh_mirrors(_GH + "roosterkid/openproxylist/main/V2RAY_RAW.txt")),
     _src("sub/freefq", _GH + "freefq/free/master/v2",
-         parser="subscription", protocol="auto", category="E", timeout=25_000,
+         parser="auto", protocol="auto", category="E", timeout=25_000,
          mirrors=_gh_mirrors(_GH + "freefq/free/master/v2")),
     _src("sub/Pawdroid", _GH + "Pawdroid/Free-servers/main/sub",
-         parser="subscription", protocol="auto", category="E", timeout=25_000,
+         parser="auto", protocol="auto", category="E", timeout=25_000,
          mirrors=_gh_mirrors(_GH + "Pawdroid/Free-servers/main/sub")),
     _src("sub/v2rayfree.cc", "https://v2rayfree.cc/sub/clash.yaml",
-         parser="subscription", protocol="auto", category="E", timeout=25_000),
+         parser="auto", protocol="auto", category="E", timeout=25_000),
 ]
 
 # 分类标签（terminal 展示用）

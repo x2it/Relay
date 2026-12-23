@@ -96,7 +96,7 @@ fun SubscriptionsScreen(
             TopAppBar(
                 title = {
                     Text(
-                        "> 订阅源",
+                        "订阅源",
                         style = MaterialTheme.typography.titleLarge,
                         color = OnSurface,
                         fontFamily = FontFamily.Monospace,
@@ -135,7 +135,7 @@ fun SubscriptionsScreen(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
             )
             Text(
-                "> 刷新后立即合并入池并生效 · 导入动作在首页工具栏",
+                "刷新后立即合并入池并生效 · 导入动作在首页工具栏",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
                 color = OnSurfaceMute,
@@ -143,7 +143,7 @@ fun SubscriptionsScreen(
             )
             if (progress.isNotBlank()) {
                 Text(
-                    "> $progress",
+                    "$progress",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
                     color = Seed,
@@ -155,7 +155,7 @@ fun SubscriptionsScreen(
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            "> 还没有登记订阅",
+                            "还没有登记订阅",
                             color = OnSurfaceDim,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 13.sp,
@@ -197,7 +197,7 @@ fun SubscriptionsScreen(
             onDismissRequest = { removing = null },
             title = {
                 Text(
-                    "> 移除订阅",
+                    "移除订阅",
                     color = OnSurface,
                     fontFamily = FontFamily.Monospace,
                 )

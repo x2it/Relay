@@ -502,7 +502,7 @@ private fun LogEntry(
             Box(Modifier.size(5.dp).clip(CircleShape).background(Good))
             Spacer(Modifier.width(8.dp))
             Text(
-                "> 运行日志",
+                "运行日志",
                 color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace,
             )

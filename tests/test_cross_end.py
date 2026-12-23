@@ -301,3 +301,24 @@ def test_android_usable_semantics_match_desktop():
 
     home = _read(java, "ui", "HomeViewModel.kt")
     assert "p.httpOnly()" in home, "仅 HTTP 节点连接前必须拦下并说明原因"
+
+
+def test_android_has_no_ascii_pseudo_icons():
+    """安卓端不得再用「> 」这类 ASCII 伪图标前缀。
+
+    桌面端 v1 图标规范（ui/style.py、docs/14）只允许 ● ○ ✓ › ▾ ↑ ↓ · ©，
+    并明确禁止 [x]/[ ] 与 "> " 这类伪图标——它们跨字体错位，是"界面像拼凑"的根因。
+    安卓历史上把 "> " 当行首装饰，等于同一能力在两套视觉语言里长成两个样。
+    """
+    java = os.path.join(ANDROID, "java", "com", "freeproxy", "app", "ui")
+    offenders = []
+    for root, _dirs, files in os.walk(java):
+        for name in files:
+            if not name.endswith(".kt"):
+                continue
+            path = os.path.join(root, name)
+            with open(path, "r", encoding="utf-8") as f:
+                for i, line in enumerate(f, 1):
+                    if '"> ' in line or '"&gt; ' in line:
+                        offenders.append(f"{name}:{i}")
+    assert not offenders, f"安卓端出现 ASCII 伪图标前缀：{offenders[:5]}"

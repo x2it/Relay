@@ -4,6 +4,7 @@
 通过 monkeypatch 把数据文件重定向到 tmp_path，不污染真实 data/ 目录。
 """
 import pytest
+import json
 
 from core import store
 
@@ -115,3 +116,29 @@ def test_load_sources_missing_falls_back_defaults(db_paths):
     import config
     sources = store.load_sources()
     assert len(sources) == len(config.DEFAULT_SOURCES)
+
+
+def test_load_sources_merges_new_defaults_without_clobbering_user(tmp_path, monkeypatch):
+    """回归：sources.json 已存在时，老用户也必须拿到新增源与修正过的 parser。"""
+    from config import DEFAULT_SOURCES
+    from core import store
+
+    path = tmp_path / "sources.json"
+    kept = dict(DEFAULT_SOURCES[0])
+    kept["enabled"] = False                      # 用户手动关掉的开关要保留
+    custom = {"name": "我的源", "url": "https://example.com/my.txt",
+              "parser": "plain", "protocol": "http", "enabled": True}
+    # 模拟老文件：只有一条默认源（parser 被旧版本写成 subscription）+ 一条自定义源
+    legacy = dict(kept)
+    legacy["parser"] = "plain" if DEFAULT_SOURCES[0].get("parser") == "auto" else "auto"
+    path.write_text(json.dumps([legacy, custom], ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(store, "SOURCES_FILE", str(path))
+    monkeypatch.setattr(store, "DEFAULT_SOURCES", DEFAULT_SOURCES)
+
+    items = store.load_sources()
+    urls = [s["url"] for s in items]
+    assert "https://example.com/my.txt" in urls, "自定义源不能被吃掉"
+    assert DEFAULT_SOURCES[-1]["url"] in urls, "新增默认源必须补进来"
+    got = next(s for s in items if s["url"] == DEFAULT_SOURCES[0]["url"])
+    assert got["parser"] == DEFAULT_SOURCES[0]["parser"], "默认源的 parser 修正必须落到老文件"
+    assert got["enabled"] is False, "用户自己关掉的开关不能被恢复"

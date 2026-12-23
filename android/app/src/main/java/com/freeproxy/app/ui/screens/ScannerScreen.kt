@@ -157,7 +157,7 @@ fun ScannerScreen(
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(
-                    "> camera permission denied",
+                    "camera permission denied",
                     color = OnSurfaceDim,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 14.sp,
@@ -304,7 +304,7 @@ private fun ScanOverlay(
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "> scan",
+                    "scan",
                     color = Color.White.copy(alpha = 0.6f),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,

@@ -113,11 +113,41 @@ def _parse_subscription(text: str, protocol: str, source_name: str) -> List[Dict
     return nodes
 
 
+def _parse_auto(text: str, protocol: str, source_name: str) -> List[Dict]:
+    """自适应解析：分享链接 / Clash YAML / sing-box JSON / Base64 订阅 / 明文列表。
+
+    为什么需要它：公开的免费加密源里，一半是 `proxies:` 的 Clash YAML，一半是
+    Base64 分享链接。历史上这里只有 `subscription`（只认分享链接），于是
+    `sub.yaml` / `clash.yaml` 一类源被稳定解析成 0 条——用户看到的是
+    「源还在、就是抓不到节点」，而真相是解析器不认这种格式。
+    现在按 `importer.detect` 的判定分流，一个源不管哪种写法都能进池。
+    """
+    from core import importer as _imp
+
+    fmt = _imp.detect(text)
+    nodes: List[Dict] = []
+    if fmt == "clash":
+        nodes = list(_imp.parse_clash(text).proxies)
+    elif fmt == "singbox":
+        nodes = list(_imp.parse_singbox(text).proxies)
+    elif fmt == "base64":
+        nodes = _parse_subscription(text, protocol, source_name)
+    else:
+        nodes = _parse_subscription(text, protocol, source_name)
+        if not nodes:
+            nodes = _parse_plain(text, protocol, source_name)
+    for node in nodes:
+        node["source"] = source_name
+        node.setdefault("country", "")
+    return nodes
+
+
 _PARSERS = {
     "plain": _parse_plain,
     "html_table": _parse_html_table,
     "geonode_json": _parse_geonode_json,
     "subscription": _parse_subscription,
+    "auto": _parse_auto,
 }
 
 

@@ -119,7 +119,7 @@ fun SourceManageScreen(
             TopAppBar(
                 title = {
                     Text(
-                        "> 数据源",
+                        "数据源",
                         style = MaterialTheme.typography.titleLarge,
                         color = OnSurface,
                         fontFamily = FontFamily.Monospace,
@@ -187,7 +187,7 @@ fun SourceManageScreen(
             if (sources.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        "> 加载中…",
+                        "加载中…",
                         color = OnSurfaceDim,
                         fontFamily = FontFamily.Monospace,
                     )
@@ -234,7 +234,7 @@ fun SourceManageScreen(
             onDismissRequest = { deletingItem = null },
             title = {
                 Text(
-                    "> 删除数据源",
+                    "删除数据源",
                     color = OnSurface,
                     fontFamily = FontFamily.Monospace,
                 )
@@ -413,7 +413,7 @@ private fun SourceEditorDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                if (item?.entity == null) "> 新增数据源" else "> 编辑数据源",
+                if (item?.entity == null) "新增数据源" else "编辑数据源",
                 color = OnSurface,
                 fontFamily = FontFamily.Monospace,
                 style = MaterialTheme.typography.titleMedium,

@@ -131,3 +131,58 @@ def test_own_nodes_rank_before_free():
             "latency_ms": 200, "tier": "own"}
     rot = ProxyRotator(lambda: [free, paid])
     assert rot.pick() is paid, "自备订阅节点应优先于公开源（即便延迟更高）"
+
+
+# ---------------- 公开源解析器：必须认得 Clash YAML ----------------
+
+_CLASH_YAML = """proxies:
+  - name: "测试-ss"
+    type: ss
+    server: 1.2.3.4
+    port: 8388
+    cipher: aes-256-gcm
+    password: "pw"
+  - name: "测试-vless"
+    type: vless
+    server: 5.6.7.8
+    port: 443
+    uuid: "11111111-2222-3333-4444-555555555555"
+    tls: true
+    servername: example.com
+"""
+
+_LINKS = "ss://YWVzLTI1Ni1nY206cHc@9.9.9.9:8388#node\n"
+
+
+def test_fetcher_auto_parses_clash_yaml():
+    """回归：免费加密源一半是 Clash YAML，旧 parser 只认分享链接 → 稳定解析成 0 条。"""
+    from core.fetcher import _parse_auto
+
+    nodes = _parse_auto(_CLASH_YAML, "auto", "unit-clash")
+    assert len(nodes) == 2, nodes
+    assert {n["protocol"] for n in nodes} == {"ss", "vless"}
+    assert all(n["source"] == "unit-clash" for n in nodes)
+
+
+def test_fetcher_auto_parses_share_links():
+    from core.fetcher import _parse_auto
+
+    nodes = _parse_auto(_LINKS, "auto", "unit-links")
+    assert len(nodes) == 1 and nodes[0]["protocol"] == "ss"
+
+
+def test_fetcher_auto_falls_back_to_plain_hostport():
+    from core.fetcher import _parse_auto
+
+    nodes = _parse_auto("10.0.0.1:8080\n10.0.0.2:3128\n", "http", "unit-plain")
+    assert len(nodes) == 2 and nodes[0]["protocol"] == "http"
+
+
+def test_default_sources_use_auto_parser_for_encrypted_subs():
+    """加密订阅源必须走 auto：写死 subscription 会让 clash 格式的源永远抓不到。"""
+    from config import DEFAULT_SOURCES
+
+    encrypted = [s for s in DEFAULT_SOURCES if s.get("category") == "E"]
+    assert encrypted, "E 类加密订阅源不能为空"
+    assert all(s["parser"] == "auto" for s in encrypted), \
+        [s["name"] for s in encrypted if s["parser"] != "auto"]
