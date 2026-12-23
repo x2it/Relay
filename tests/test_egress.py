@@ -249,3 +249,22 @@ def test_diagnostic_sections_numbered_1_to_6():
     nums = re.findall(r"【(\d) / 6】", src)
     assert nums == ["1", "2", "3", "4", "5", "6"], nums
     assert "/ 5】" not in src
+
+
+def test_advice_steps_are_contiguous_and_use_real_addr():
+    """建议按条件拼，但序号必须由界面连排 1..n，地址必须用实际监听地址。"""
+    steps = egress.advice_for(0, 0, proxy_running=False, proxy_addr="127.0.0.1:8899")
+    assert len(steps) == 4
+    assert any("127.0.0.1:8899" in s for s in steps)
+    assert not any(s.strip()[:2] in ("1.", "2.") for s in steps), "序号不能写进文案"
+    # 一切正常时只剩「设代理」「重抓」两步
+    assert len(egress.advice_for(5, 500, True, "127.0.0.1:8888")) == 2
+    # 快了就不该再教用户「解除锁定」
+    assert not any("解除锁定" in s for s in egress.advice_for(5, 500, True, "a:b"))
+
+
+def test_no_hardcoded_listen_addr_in_diagnostic():
+    """诊断文案不许再写死 127.0.0.1:8888（用户改过端口就会教错）。"""
+    from pathlib import Path
+    src = Path("ui/main_window.py").read_text(encoding="utf-8")
+    assert "浏览器代理设为 127.0.0.1:8888" not in src

@@ -264,6 +264,29 @@ def _proxy_verdict(proxy: str, host: str, port: int, timeout: float,
             pass
 
 
+def advice_for(alive: int, speed_kbps: float = 0.0, proxy_running: bool = True,
+               proxy_addr: str = "") -> List[str]:
+    """按当前状态列出修复步骤（不带序号、不带写死地址，由界面按 1..n 连排）。
+
+    两个必须遵守的点，都是被真实截图验出来的毛病：
+    1. 序号不能写进文案。建议是按条件拼的，写死序号就会出现「1、2、4、5」跳号，
+       用户以为漏了一条。
+    2. 地址不能写死 127.0.0.1:8888。用户改过端口后，建议还教他去设旧端口，
+       照着做只会更乱。
+    """
+    steps: List[str] = []
+    if alive <= 0:
+        steps.append("「抓取节点」再「验证全部」，先拿到可用节点")
+    if not proxy_running:
+        steps.append("点「启动本地代理」")
+    if alive > 0 and speed_kbps < 10:
+        steps.append("右键该节点解除锁定，让自动切换选快代理")
+    addr = proxy_addr or "本地监听地址"
+    steps.append(f"浏览器代理设为 {addr}（HTTP 和 HTTPS 都要）")
+    steps.append("如仍不通，重新抓取验证（公开节点易失效）")
+    return steps
+
+
 def _basic(token: str) -> str:
     import base64
     return base64.b64encode(f"relay:{token}".encode()).decode()

@@ -916,6 +916,10 @@ async function loadExtensions() {
 }
 
 async function loadMeta() {
+  // 侧栏的本地代理入口按「你正在访问的这个地址」显示：改过端口、或从别的机器
+  // 打开控制台时，写死 127.0.0.1:8888 会直接教错用户。
+  const ep = $('#endpoint');
+  if (ep) ep.textContent = location.host || '127.0.0.1:8888';
   try {
     const m = await api('/ui/api/v1/meta');
     if (m && m.demo) $('#demoChip').hidden = false;

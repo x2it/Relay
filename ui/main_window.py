@@ -1612,13 +1612,16 @@ class MainWindow:
         write("")
         write("-" * 56, "dim")
         write("快速修复建议（按优先级）：", "h")
-        if alive_cnt == 0:
-            write("  1. 「抓取节点」再「验证全部」，先拿到可用节点", "warn")
-        write("  2. 点「启动本地代理」", "warn")
-        if alive_cnt > 0 and cur and cur.get("speed_kbps", 0) < 10:
-            write("  3. 右键节点解除锁定，让自动切换选快代理", "warn")
-        write("  4. 浏览器代理设为 127.0.0.1:8888（HTTP 和 HTTPS 都要）", "warn")
-        write("  5. 如仍不通，重新抓取验证（公开节点易失效）", "warn")
+        from core import egress as egress_mod
+        _running = bool(self.server and self.server._running)
+        _steps = egress_mod.advice_for(
+            alive_cnt,
+            float((cur or {}).get("speed_kbps", 0) or 0),
+            proxy_running=_running,
+            proxy_addr=f"{host}:{port}",
+        )
+        for _i, _step in enumerate(_steps, 1):
+            write(f"  {_i}. {_step}", "warn")
 
         write("")
         write("【结论】", "h")
