@@ -5,7 +5,7 @@
 注册自己的 HTTP 路由；卸载时 effect 会把路由一并移除。
 """
 from console.plugins import (insight, probe, importer, subscription, qr, web, agent,
-                             capabilities, engine, feeds, settings, egress)
+                             capabilities, engine, feeds, settings, egress, quickscan)
 
 BUILTIN_PLUGINS = [
     insight.PLUGIN,
@@ -20,6 +20,7 @@ BUILTIN_PLUGINS = [
     feeds.PLUGIN,
     settings.PLUGIN,
     egress.PLUGIN,
+    quickscan.PLUGIN,
 ]
 
 __all__ = ["BUILTIN_PLUGINS"]

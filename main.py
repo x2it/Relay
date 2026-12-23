@@ -208,6 +208,35 @@ def main():
             print(line)
         sys.exit(0 if alive else 1)
 
+    # 无界面快筛：几十秒判断免费池今天有没有戏（与界面/网页同一份 core.quickscan）
+    if "--quickscan" in sys.argv:
+        import json as _json
+        argv = [a for a in sys.argv[1:] if a != "--quickscan"]
+        out_path = ""
+        limit, budget = 160, 60.0
+        for i, a in enumerate(argv):
+            if a == "--json" and i + 1 < len(argv):
+                out_path = argv[i + 1]
+            if a == "--limit" and i + 1 < len(argv):
+                try:
+                    limit = max(1, int(argv[i + 1]))
+                except Exception:
+                    limit = 160
+            if a == "--budget" and i + 1 < len(argv):
+                try:
+                    budget = max(5.0, float(argv[i + 1]))
+                except Exception:
+                    budget = 60.0
+        from core import quickscan, store
+        rep = quickscan.scan(store.load_proxies(), budget_s=budget, limit=limit)
+        if out_path:
+            with open(out_path, "w", encoding="utf-8") as f:
+                _json.dump(rep, f, ensure_ascii=False, indent=2)
+        if sys.stdout is not None:
+            print("[quick] " + quickscan.summary_text(rep))
+            print("[quick] " + rep["advice"])
+        sys.exit(0 if rep["verdict"] == quickscan.VERDICT_OK else 1)
+
     # 单实例：已有实例在运行时提示并退出
     if not _claim_single_instance():
         if not _activate_existing_instance():

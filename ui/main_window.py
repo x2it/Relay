@@ -1047,6 +1047,7 @@ class MainWindow:
             self.prog_bar["value"] = 0
             self.prog_lbl.configure(text=f"新增 {added} · 共 {len(self.proxies)}")
             self.stat_lbl.configure(text="")
+            self._quick_scan_async()          # 抓完先给结论：这批到底有没有戏
         except Exception as e:
             messagebox.showerror("处理出错", str(e))
         finally:
@@ -1287,8 +1288,56 @@ class MainWindow:
             messagebox.showerror("处理出错", str(e))
 
     def _oneshot_after_fetch(self):
-        self._oneshot_phase = "check"
-        self._check_with_callback(self._oneshot_after_check)
+        """抓完先快筛：60 秒内定性，没戏就直说，不让用户白等 40 分钟全量验证。"""
+        self._oneshot_phase = "quick"
+        self._quick_scan_async(self._oneshot_quick_done, label="快筛中：抽样开 CONNECT 隧道…")
+
+    def _quick_scan_async(self, on_done=None, label="快筛中…"):
+        """后台跑一次快筛；结果回主线程。on_done 为空时只更新状态栏。"""
+        from core import quickscan
+        pool = list(self.proxies)
+        self.prog_lbl.configure(text=label)
+        self.stat_lbl.configure(text="")
+
+        def work():
+            try:
+                rep = quickscan.scan(pool)
+            except Exception as exc:          # 快筛自己出错不该拖垮主流程
+                rep = {"verdict": quickscan.VERDICT_EMPTY, "label": "快筛失败",
+                       "sampled": 0, "probed": 0, "alive": 0, "https_ok": 0,
+                       "elapsed_s": 0.0, "partial": False,
+                       "advice": f"快筛失败：{exc}"}
+            try:
+                self.root.after(0, lambda r=rep: (on_done or self._quick_scan_report)(r))
+            except Exception:
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _quick_scan_report(self, rep):
+        from core import quickscan
+        self.prog_lbl.configure(text=quickscan.summary_text(rep))
+        self.stat_lbl.configure(text=rep.get("advice", ""))
+
+    def _oneshot_quick_done(self, rep):
+        """快筛结论决定要不要继续全量验证。"""
+        from core import quickscan
+        self._quick_scan_report(rep)
+        if rep.get("verdict") in (quickscan.VERDICT_OK, quickscan.VERDICT_HTTP_ONLY):
+            self._oneshot_phase = "check"
+            self._check_with_callback(self._oneshot_after_check)
+            return
+        self._set_busy(False)
+        if sum(1 for p in self.proxies if store.usable(p)):
+            # 池子里本来就有可用节点（之前的订阅/存量），不用重验也能直接用
+            self._oneshot_after_check()
+            return
+        messagebox.showwarning(
+            "免费池当前不可用",
+            rep.get("advice", "") +
+            "\n\n下一步（二选一）：\n"
+            "· 首页「订阅导入」粘贴自己的订阅地址，之后一键流程会优先用它\n"
+            "· 换一批加密源（ss/vmess/vless/trojan），再用「验证全部」")
 
     def _check_with_callback(self, cb):
         targets = self.proxies[:]

@@ -567,16 +567,32 @@ function bind() {
       await api('/ui/api/fetch', { method: 'POST', body: {} });
       toast('已开始抓取 44 个源', 'ok');
       pollTasks();
+      // 抓完先快筛：几十秒定性，没戏就不让用户等几十分钟的全量验证
       setTimeout(async () => {
         try {
-          await api('/ui/api/nodes/check', { method: 'POST', body: { scope: 'untested' } });
-          toast('抓取完成，开始验证未测节点', 'ok');
-        } catch (e) { toast('验证未启动：' + e.message, 'bad'); }
+          const qs = await api('/ui/api/v1/quickscan');
+          toast(qs.label + '：' + qs.advice, qs.verdict === 'ok' ? 'ok' : 'bad');
+          if (qs.verdict === 'ok' || qs.verdict === 'http_only') {
+            await api('/ui/api/nodes/check', { method: 'POST', body: { scope: 'untested' } });
+            toast('快筛有戏，开始验证未测节点', 'ok');
+            pollTasks();
+          }
+        } catch (e) { toast('快筛未执行：' + e.message, 'bad'); }
         loadState();
       }, 1200);
     } catch (e) {
       toast(e.status === 409 ? '独立调试模式不支持抓取，请在 Relay 主程序里打开控制台' : '启动失败：' + e.message, 'bad');
     }
+  };
+  const bq = $('#btnQuick');
+  if (bq) bq.onclick = async () => {
+    bq.disabled = true;
+    toast('快筛中：抽样开隧道，最多 60 秒', 'ok');
+    try {
+      const qs = await api('/ui/api/v1/quickscan');
+      toast(qs.label + '：' + qs.advice, qs.verdict === 'ok' ? 'ok' : 'bad');
+    } catch (e) { toast('快筛失败：' + e.message, 'bad'); }
+    finally { bq.disabled = false; loadState(); }
   };
   $('#btnCheck').onclick = async () => {
     try {
