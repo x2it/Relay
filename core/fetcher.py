@@ -157,7 +157,12 @@ def fetch_source(source: Dict) -> List[Dict]:
     url = source["url"]
     parser = source.get("parser", "plain")
     protocol = source.get("protocol", "http")
-    timeout = int(source.get("timeout", FETCH_TIMEOUT) or FETCH_TIMEOUT) / 1000.0
+    # 源级 timeout 以毫秒存储（UI 也是毫秒）；config.FETCH_TIMEOUT 是秒。
+    # 历史 bug：缺省时 `or FETCH_TIMEOUT` 把 60 秒当成 60 毫秒 → 0.06s 必然超时，
+    # 于是没写 timeout 的源「永远抓不到」，看起来像源死了。统一在这里换算。
+    raw = source.get("timeout")
+    timeout_ms = int(raw) if raw else int(FETCH_TIMEOUT * 1000)
+    timeout = max(1.0, timeout_ms / 1000.0)
     # 主 URL + 镜像依次尝试
     urls = [url] + list(source.get("mirrors") or [])
     last_err = None
