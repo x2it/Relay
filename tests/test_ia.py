@@ -29,7 +29,9 @@ def test_config_rows_are_domains_with_effect_note():
     src = _read("main_window.py")
     block = src[src.index("items = ["):src.index("for i, (title, desc, cmd) in enumerate(items)")]
     titles = re.findall(r'\("([^"]+)",\s*"', block)
-    assert titles[:3] == ["本地监听", "验证与选路", "界面外观"], titles
+    # 一级行的顺序即产品叙事顺序：先监听、再选路、再订阅与来源，外观放最后
+    assert titles[:3] == ["本地监听", "验证与选路", "订阅源"], titles
+    assert titles == ["本地监听", "验证与选路", "订阅源", "界面外观", "抓取源", "分流规则"], titles
     assert "分流规则" in titles and "抓取源" in titles
     for desc in re.findall(r'"[^"]*?·\s*[^"]*?"', block):
         assert ("生效" in desc) or ("重启" in desc), desc
@@ -111,3 +113,15 @@ def test_conf_rows_are_domains_not_actions():
         assert f'"{action}"' not in items, f"配置页一级行不应出现动作「{action}」"
     # 动作的唯一入口留在首页工具栏
     assert '"{Icon.SUBSCRIBE} 订阅导入"' in src
+
+
+def test_conf_page_provides_subscription_domain():
+    """配置页必须有「订阅源」这个配置域，且主界面的「配置 · X」引用都指向真实一级行。"""
+    src = _read("main_window.py")
+    conf = src.split("def _build_view_conf", 1)[1].split("def ", 1)[0]
+    items = conf.split("items = [", 1)[1].split("]", 1)[0]
+    titles = re.findall(r'\("([^"]+)",', items)
+    assert "订阅源" in titles, titles
+    # 文案里出现的「配置 · X」必须是一级行，否则就是指向不存在页面的假文案
+    for ref in re.findall(r"「配置 · ([^」]+)」", src):
+        assert ref in titles, f"文案引用了不存在的配置域「{ref}」"

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
-"""设置对话框 & 源管理对话框。"""
+"""设置对话框 & 源与订阅管理对话框。"""
 import re
+import threading
 import tkinter as tk
 from tkinter import ttk, messagebox
 
@@ -633,6 +634,183 @@ class RulesDialog(tk.Toplevel):
         self.result = {"direct_domains": self.direct,
                        "proxy_domains": self.proxy}
         self.destroy()
+
+    def _cancel(self):
+        self.destroy()
+
+
+class SubscriptionsDialog(tk.Toplevel):
+    """订阅源：已登记的自备订阅清单（配置域，不是导入动作）。
+
+    与首页「订阅导入」的分工是固定的：
+
+        首页工具栏 · 订阅导入   动作：粘贴地址或内容，导一次
+        配置 · 订阅源           配置：已登记订阅的刷新 / 停用 / 移除
+
+    订阅地址里带 token，属凭据：列表只显示脱敏地址，真实地址只在刷新时用。
+    """
+
+    COLS = ("enabled", "name", "url", "count", "format", "updated", "status")
+
+    def __init__(self, master, pull=None, on_applied=None):
+        """pull(ids) 在线程里抓取并返回 (结果列表, 合并后的节点池)；
+        on_applied(结果, 节点池) 在主线程被调用，用来刷新主界面。"""
+        super().__init__(master)
+        self.title("订阅源")
+        self.configure(bg=theme.COLOR_BG)
+        self.action = None
+        self._pull = pull
+        self._on_applied = on_applied
+        self._busy = False
+        self.resizable(True, True)
+        self.transient(master)
+        self.grab_set()
+
+        body = tk.Frame(self, bg=theme.COLOR_BG, padx=20, pady=20)
+        body.pack(fill="both", expand=True)
+
+        DialogTitle(body, "· 订阅源",
+                    "每一行是一条自备订阅 · 停用后不参与刷新与选路 · 地址脱敏显示").pack(
+            anchor="w", pady=(0, 12))
+
+        tree_wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER,
+                             highlightthickness=1)
+        tree_wrap.pack(fill="both", expand=True)
+        tree = ttk.Treeview(tree_wrap, columns=self.COLS, show="headings", height=12)
+        for c, h, w, a in [
+            ("enabled", "开关", 54, "center"),
+            ("name", "名称", 150, "w"),
+            ("url", "订阅地址", 320, "w"),
+            ("count", "节点", 64, "e"),
+            ("format", "格式", 96, "w"),
+            ("updated", "上次刷新", 130, "w"),
+            ("status", "状态", 210, "w"),
+        ]:
+            tree.heading(c, text=h)
+            tree.column(c, width=w, anchor=a, stretch=(c in ("url", "status")))
+        tree.pack(side="left", fill="both", expand=True)
+        vsb = ttk.Scrollbar(tree_wrap, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y")
+        self.tree = tree
+
+        btns = tk.Frame(body, bg=theme.COLOR_BG)
+        btns.pack(fill="x", pady=(14, 0))
+        RoundedButton(btns, "刷新选中", command=lambda: self._refresh(only_selected=True),
+                      kind="soft").pack(side="left", padx=(0, 6))
+        RoundedButton(btns, "刷新全部", command=lambda: self._refresh(only_selected=False),
+                      kind="soft").pack(side="left", padx=6)
+        RoundedButton(btns, "启用或停用", command=self._toggle, kind="ghost").pack(side="left", padx=6)
+        RoundedButton(btns, "移除选中", command=self._remove, kind="danger").pack(side="left", padx=6)
+        RoundedButton(btns, "添加订阅…", command=self._add, kind="ghost").pack(side="right", padx=(8, 0))
+
+        self.hint = tk.Label(body, text="", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+                             font=(FONT_FAMILY, FONT_SIZE - 1), anchor="w", justify="left")
+        self.hint.pack(fill="x", pady=(12, 0))
+
+        self._render()
+        self.geometry("900x520")
+        self.update_idletasks()
+        self.geometry(f"+{master.winfo_rootx()+60}+{master.winfo_rooty()+50}")
+
+    # ---- 数据 ----
+    def _feeds(self):
+        from core import feeds as core_feeds
+        return core_feeds.load()
+
+    def _render(self):
+        from core import feeds as core_feeds
+        self.tree.delete(*self.tree.get_children())
+        feeds = self._feeds()
+        for f in feeds:
+            err = f.get("error") or ""
+            status = ("失败：" + err) if err else ("正常" if f.get("count") else "尚未刷新")
+            if len(status) > 34:
+                status = status[:33] + "…"
+            self.tree.insert("", "end", iid=f.get("id"), values=(
+                "●" if f.get("enabled", True) else "○",
+                f.get("name") or "",
+                core_feeds.mask_url(str(f.get("url") or "")),
+                int(f.get("count") or 0),
+                f.get("format") or "-",
+                f.get("updated_at") or "-",
+                status,
+            ))
+        if not feeds:
+            self.hint.configure(
+                text="还没有订阅。用「添加订阅…」登记一条，它的地址会一直留在这台机器上，随时可刷新。")
+        else:
+            self.hint.configure(text=f"共 {len(feeds)} 条订阅 · 订阅地址只存在本机，列表中已脱敏")
+
+    def _selected(self):
+        return list(self.tree.selection())
+
+    # ---- 操作 ----
+    def _add(self):
+        self.action = "add"
+        self.destroy()
+
+    def _toggle(self):
+        from core import feeds as core_feeds
+        ids = self._selected()
+        if not ids:
+            self.hint.configure(text="先选中一行，再启用或停用")
+            return
+        for fid in ids:
+            cur = [f for f in self._feeds() if f.get("id") == fid]
+            if cur:
+                core_feeds.set_enabled(fid, not cur[0].get("enabled", True))
+        self._render()
+
+    def _remove(self):
+        from core import feeds as core_feeds
+        ids = self._selected()
+        if not ids:
+            self.hint.configure(text="先选中一行，再移除")
+            return
+        if not messagebox.askyesno("移除订阅", "移除后这条订阅不再刷新，已导入的节点保留。\n继续？",
+                                   parent=self):
+            return
+        for fid in ids:
+            core_feeds.remove(fid)
+        self._render()
+
+    def _refresh(self, only_selected=True):
+        if self._busy:
+            return
+        if self._pull is None:
+            self.hint.configure(text="当前环境没有可用的订阅刷新通道")
+            return
+        ids = self._selected() if only_selected else []
+        if only_selected and not ids:
+            self.hint.configure(text="先选中要刷新的订阅，或用「刷新全部」")
+            return
+        self._busy = True
+        self.hint.configure(text="刷新中，失败会如实记录在状态列…")
+
+        def work():
+            try:
+                results, merged = self._pull(ids or None)
+            except Exception as exc:                       # 不假装成功
+                results, merged = [(None, f"{type(exc).__name__}: {exc}")], None
+            try:
+                self.after(0, lambda: self._after_pull(results, merged))
+            except Exception:
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _after_pull(self, results, merged):
+        self._busy = False
+        if self._on_applied is not None and merged is not None:
+            self._on_applied(results, merged)
+        ok = [r for r in results if not r.get("error")]
+        bad = [r for r in results if r.get("error")]
+        lines = [f"刷新 {len(results)} 条：成功 {len(ok)} · 失败 {len(bad)}"]
+        for r in bad[:2]:
+            lines.append(f"{r.get('name') or '未命名'}：{(r.get('error') or '')[:60]}")
+        self._render()
+        self.hint.configure(text="   ".join(lines))
 
     def _cancel(self):
         self.destroy()

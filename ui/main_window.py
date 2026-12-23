@@ -13,7 +13,7 @@ from ui.style import (apply_style, RoundedButton, StatusBar, Card, Icon, NavItem
                       TermLine, RelayEntry, BrandMark, SectionTitle)
 from ui import theme_service
 from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog,
-                        SourcesDialog, SubscriptionDialog, HelpDialog)
+                        SourcesDialog, SubscriptionsDialog, SubscriptionDialog, HelpDialog)
 from core import store, fetcher, checker
 from core.local_proxy import LocalProxyServer, ProxyRotator, SystemProxyManager
 from core.protocols import ALL_PROTOCOLS, PROTOCOL_LABELS, ENCRYPTED_PROTOCOLS
@@ -718,6 +718,8 @@ class MainWindow:
              lambda: self._open_prefs(ListenDialog, restart_listener=True)),
             ("验证与选路", "延迟上限 / 速度下限 / 上游失效自动切换 · 下次选路即生效",
              lambda: self._open_prefs(RoutingDialog)),
+            ("订阅源", "订阅地址 / 上次刷新结果 · 刷新后立即合并并生效",
+             self._open_subscriptions),
             ("界面外观", "暗色 / 浅色 · 切换即时生效并记住",
              lambda: self._open_prefs(AppearanceDialog)),
             ("抓取源", "公开节点来源的增删、优先级与抓取状态",
@@ -1751,6 +1753,50 @@ class MainWindow:
             self._stop_server()
             self._start_server()
         self._update_status_bar()
+
+    def _open_subscriptions(self):
+        """配置 · 订阅源：已登记订阅的清单、刷新、停用、移除。
+
+        与首页工具栏的「订阅导入」分工：那边是动作（粘贴一次、导一次），
+        这边是配置域（订阅登记之后的长期状态），两者不重复。
+        """
+        dlg = SubscriptionsDialog(self.root, pull=self._pull_feeds,
+                                  on_applied=self._apply_feeds)
+        self.root.wait_window(dlg)
+        if dlg.action == "add":
+            self._on_import_subscription()
+
+    def _pull_feeds(self, fids=None):
+        """抓取订阅（全部或指定 id），返回 (结果列表, 合并后的节点池)。
+
+        在后台线程里跑：合并只作用于本地副本，回到主线程才写回 self.proxies，
+        避免抓取过程中界面读到半合并的列表。失败原因由 feeds 如实写进结果。
+        """
+        from core import feeds as core_feeds
+        box = {"pool": list(self.proxies)}
+
+        class _Pool:
+            def add(self, nodes):
+                merged, added = store.merge_proxies(box["pool"], nodes)
+                box["pool"] = merged
+                return added, max(0, len(nodes) - added)
+
+        pool = _Pool()
+        if fids:
+            feeds = [f for f in core_feeds.load() if f.get("id") in fids]
+            results = [core_feeds.refresh_one(f, pool) for f in feeds]
+        else:
+            results = core_feeds.refresh_all(pool)
+        return results, box["pool"]
+
+    def _apply_feeds(self, results, merged):
+        """主线程：把刷新结果落盘并刷新节点表。"""
+        if merged is not None:
+            self.proxies = merged
+            self._force_save()
+            self._refresh_table()
+        ok = len([r for r in results if not r.get("error")])
+        self.prog_lbl.configure(text=f"订阅刷新 · 成功 {ok}/{len(results)}")
 
     def _open_sources(self):
         dlg = SourcesDialog(self.root, self.sources)
