@@ -280,3 +280,11 @@ def test_result_marks_share_one_vocabulary_across_surfaces():
     assert "? '✓' : '○'" in web or "?'✓':'○'" in web
     for stray in ("✕", "✗", "ℹ"):
         assert stray not in web, stray
+
+
+def test_selftest_exit_code_matches_ok():
+    """命令行退出码必须和「出口可用」同一判据：Google 通、Facebook 被拒也算成功。"""
+    from core import selftest
+    assert selftest.exit_code({"ok": True, "passed": "3/4"}) == 0
+    assert selftest.exit_code({"ok": False, "passed": "0/4"}) == 1
+    assert selftest.exit_code({}) == 1

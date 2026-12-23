@@ -185,6 +185,16 @@ def _as_result(item: Dict[str, Any]) -> "egress.SiteResult":
         blocked=bool(item.get("blocked")))
 
 
+def exit_code(rep: Dict) -> int:
+    """退出码只看「出口到底能不能用」，与界面/Web/安卓同一把尺子。
+
+    以前要求 4/4 全通过才返回 0：Facebook 这种按 IP 拒绝（400）的目标站即使
+    链路完全正常也永远进不了 4/4，于是「出口可用」的命令行却返回 1，
+    脚本和 CI 会当成故障。判定改为复用 Report.ok。
+    """
+    return 0 if rep.get("ok") else 1
+
+
 def main(argv: List[str]) -> int:
     import argparse
     ap = argparse.ArgumentParser(prog="Relay --selftest", description="链路自检")
@@ -223,8 +233,7 @@ def main(argv: List[str]) -> int:
         except Exception:
             pass
 
-    ok = rep.get("passed", "0/0")
-    return 0 if ok.split("/")[0] == ok.split("/")[-1] and ok.split("/")[0] != "0" else 1
+    return exit_code(rep)
 
 
 if __name__ == "__main__":
