@@ -95,3 +95,19 @@ def test_version_single_source():
     """Web API 与窗口共用 config.APP_VERSION。"""
     api = io.open(os.path.join(ROOT, "console", "api.py"), encoding="utf-8").read()
     assert "from config import APP_VERSION as VERSION" in api
+
+
+def test_conf_rows_are_domains_not_actions():
+    """配置页一级行只放配置域：动作型入口（与首页工具栏同名的命令）只能出现在一处。
+
+    v3.3.3 前「订阅导入」同时出现在首页工具栏与配置页第一级，两处都调
+    _on_import_subscription，点进去是同一个对话框 —— 同一动作两个一级入口，
+    违反「配置页每行是一个配置域」的契约。
+    """
+    src = _read("main_window.py")
+    conf = src.split("def _build_view_conf", 1)[1].split("def ", 1)[0]
+    items = conf.split("items = [", 1)[1].split("]", 1)[0]
+    for action in ("订阅导入", "抓取节点", "验证全部", "一键流程", "启动本地代理", "导入", "导出"):
+        assert f'"{action}"' not in items, f"配置页一级行不应出现动作「{action}」"
+    # 动作的唯一入口留在首页工具栏
+    assert '"{Icon.SUBSCRIBE} 订阅导入"' in src

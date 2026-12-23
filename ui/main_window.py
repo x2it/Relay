@@ -710,8 +710,9 @@ class MainWindow:
 
         SectionTitle(ci, "配置", "每一行是一个配置域，标题即二级页面名").pack(anchor="w", pady=(0, 12))
 
-        # 一级行 = 功能域（不出现"设置"这类集合名）；标题与二级对话框同名，
+        # 一级行 = 配置域（不出现"设置"这类集合名，也不放动作）；标题与二级对话框同名，
         # 描述写清「改什么 + 什么时候生效」，需要重启的项必须在描述里写明。
+        # 「订阅导入」是动作而非配置域，只在首页工具栏保留唯一入口，避免同名入口两处。
         items = [
             ("本地监听", "监听地址 / 端口 / 访问 Token · 保存后立即重启监听",
              lambda: self._open_prefs(ListenDialog, restart_listener=True)),
@@ -719,8 +720,6 @@ class MainWindow:
              lambda: self._open_prefs(RoutingDialog)),
             ("界面外观", "暗色 / 浅色 · 切换即时生效并记住",
              lambda: self._open_prefs(AppearanceDialog)),
-            ("订阅导入", "导入自备订阅，Clash / Surge / Shadowrocket 等格式自动识别",
-             self._on_import_subscription),
             ("抓取源", "公开节点来源的增删、优先级与抓取状态",
              self._open_sources),
             ("分流规则", "哪些域名直连、哪些必须走代理",
