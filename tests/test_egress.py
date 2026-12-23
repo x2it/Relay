@@ -239,3 +239,13 @@ def test_proxy_verdict_reads_status_line(monkeypatch):
 
     monkeypatch.setattr(eg.socket, "create_connection", lambda *a, **k: FakeSock())
     assert eg._proxy_verdict("http://127.0.0.1:8888", "www.google.com", 443, 3) == 502
+
+
+def test_diagnostic_sections_numbered_1_to_6():
+    """诊断弹窗节号必须连续 1..6，且不许出现 "/ 5" 的旧编号。"""
+    import re
+    from pathlib import Path
+    src = Path("ui/main_window.py").read_text(encoding="utf-8")
+    nums = re.findall(r"【(\d) / 6】", src)
+    assert nums == ["1", "2", "3", "4", "5", "6"], nums
+    assert "/ 5】" not in src

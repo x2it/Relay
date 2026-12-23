@@ -1472,7 +1472,7 @@ class MainWindow:
 
         # === 5 项检查 ===
         write("")
-        write("【1 / 5】本地监听端口检查", "h")
+        write("【2 / 6】本地监听端口检查", "h")
         host = self.settings["local_host"]
         port = self.settings["local_port"]
         if self.server and self.server._running:
@@ -1488,7 +1488,7 @@ class MainWindow:
                 bad(f"端口 {host}:{port} 未被占用，需先点「启动本地代理」")
 
         write("")
-        write("【2 / 6】可用节点检查", "h")
+        write("【3 / 6】可用节点检查", "h")
         alive_cnt = sum(1 for p in self.proxies if store.usable(p))
         if alive_cnt > 0:
             ok(f"HTTPS 可用节点：{alive_cnt} / {len(self.proxies)}")
@@ -1506,7 +1506,7 @@ class MainWindow:
             w("必须先点「抓取节点」再「验证全部」，拿到可用节点后才能用")
 
         write("")
-        write("【3 / 6】本机能直连外网吗？（判断是否需用代理）", "h")
+        write("【4 / 6】本机能直连外网吗？（判断是否需用代理）", "h")
         try:
             s = socket.create_connection(("8.8.8.8", 53), timeout=5)
             s.close()
@@ -1515,7 +1515,7 @@ class MainWindow:
             w(f"无法直接连 8.8.8.8:53（{e}）· 本机外网可能受限，必须靠代理")
 
         write("")
-        write("【4 / 6】用当前上游节点尝试访问 Google", "h")
+        write("【5 / 6】用当前上游节点尝试访问 Google", "h")
         cur = self.rotator.pick() if self.rotator.current() is None else self.rotator.current()
         if not cur:
             bad("无上游节点可测")
@@ -1577,7 +1577,7 @@ class MainWindow:
                 bad(f"异常：{e}")
 
         write("")
-        write("【5 / 6】本机能否连到本地代理端口（模拟浏览器）", "h")
+        write("【6 / 6】本机能否连到本地代理端口（模拟浏览器）", "h")
         if not self.server:
             w("本地代理未运行，跳过。建议先启动后再诊断一次")
         else:
@@ -1621,7 +1621,7 @@ class MainWindow:
         write("  5. 如仍不通，重新抓取验证（公开节点易失效）", "warn")
 
         write("")
-        write("【6 / 6】结论", "h")
+        write("【结论】", "h")
         rep = getattr(self, "_last_egress", None)
         if rep is not None:
             (ok if rep.ok else bad)(f"出口：{rep.conclusion()}")
