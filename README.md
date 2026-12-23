@@ -8,7 +8,6 @@
 
 **Relay** is a free proxy toolbox with a Windows desktop edition (Python + tkinter) and an Android edition (Kotlin + Compose). It fetches public proxies from 44 open sources, validates them in layers, and forwards traffic through a local HTTP proxy or a VPN tunnel.
 
-<img src="https://raw.githubusercontent.com/x2it/Relay/main/banner.png" alt="Relay · 免费代理工具箱" width="100%">
 
 ## 安全与合规
 
@@ -174,7 +173,6 @@ CI 中由 GitHub Actions 自动执行上述两步。
 │   ├── local_proxy.py    # 本地代理服务器 + 系统代理管理
 │   └── store.py          # 代理池持久化存储
 ├── data/                 # 内置数据源
-│   └── sources.json      # 44 个开源数据源（A/B/C/D/E 五类，含加密节点订阅）
 ├── tests/                # 桌面版单元测试（pytest）
 ├── ui/                   # 桌面版极简极客风格 UI
 ├── console/              # Web 控制台（api/ 服务层 · plugins/ 能力插件 · web/ 前端）
@@ -190,7 +188,7 @@ CI 中由 GitHub Actions 自动执行上述两步。
 
 ## 外接内核（协议栈交给专业实现）
 
-自研 Python 协议栈与真实服务端**不互通**（实测见 [docs/07](docs/07-真实验证报告.md)），所以加密协议交给内核：
+自研 Python 协议栈与真实服务端**不互通**（多协议手写实现无法覆盖各家服务端的细节差异），所以加密协议交给内核：
 
 ```bash
 # bin/sing-box 存在即自动可用（也可用 RELAY_SINGBOX 指定路径）
