@@ -166,6 +166,40 @@ def export_txt(proxies: List[Dict], path: str) -> None:
         f.write("\n".join(lines))
 
 
+def usable(p: Dict) -> bool:
+    """浏览器可用 = 能建 HTTPS 隧道。
+
+    公开源的 HTTP 代理里有一大类「TCP 通、http:// 也通、但 CONNECT 被拒」的节点
+    （实测一批 3000 条里 261 条 alive、0 条 https_ok）。它们只能代理明文 http，
+    浏览器打开 Google 必然失败。所以「可用」只认 https_ok，alive 只作为内部
+    中间态，不能拿来对用户宣称可用（docs/18 §5 判定标准）。
+    """
+    return bool(p.get("https_ok"))
+
+
+def http_only(p: Dict) -> bool:
+    """能连上、能代理 http，但建不了 HTTPS 隧道 —— 浏览器用不了，单独计数。"""
+    return bool(p.get("alive")) and not p.get("https_ok")
+
+
+def tally(proxies: List[Dict]) -> Dict[str, int]:
+    """节点池计数：可用（HTTPS）/ 仅 HTTP / 不可用 / 未检测。
+
+    三端统计口径统一在这里定义，界面只做展示，禁止各写一份 sum(alive)。
+    """
+    total = len(proxies)
+    ok = sum(1 for p in proxies if usable(p))
+    mid = sum(1 for p in proxies if http_only(p))
+    dead = sum(1 for p in proxies if p.get("alive") is False and p.get("last_check"))
+    return {
+        "total": total,
+        "usable": ok,
+        "http_only": mid,
+        "dead": dead,
+        "unknown": max(0, total - ok - mid - dead),
+    }
+
+
 def alive_proxies(proxies: List[Dict]) -> List[Dict]:
     """仅存活的代理（用于导出可用集）。"""
     return [p for p in proxies if p.get("alive")]

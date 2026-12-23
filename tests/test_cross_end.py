@@ -249,3 +249,35 @@ def test_subscription_fetch_has_single_implementation():
     assert "SubscriptionFetcher.fetch(" in dialog
     assert "X509TrustManager" not in dialog, "对话框不得再自带一份拉取实现"
     assert "markSubscriptionImported(" in dialog, "地址型导入必须登记订阅源"
+
+
+def test_usable_means_https_tunnel_not_merely_alive():
+    """「可用」= 能建 HTTPS 隧道（docs/18 §5 判定标准）。
+
+    公开源里大量节点 TCP 通、http:// 通，但 CONNECT 被拒——浏览器打开 Google 必然失败。
+    2026-12-23 实测：3000 条抽样里 alive 261、https_ok 0。把 alive 当「可用」对用户
+    宣称，就是假承诺。三端统计口径统一由 core.store.usable / tally 定义。
+    """
+    from core import store
+
+    only_http = {"alive": True, "https_ok": False, "last_check": "2026-12-23 10:00:00"}
+    tun = {"alive": True, "https_ok": True, "last_check": "2026-12-23 10:00:00"}
+    dead = {"alive": False, "https_ok": False, "last_check": "2026-12-23 10:00:00"}
+    new = {}
+
+    assert not store.usable(only_http), "只通 HTTP 不能算可用"
+    assert store.http_only(only_http)
+    assert store.usable(tun)
+    assert not store.http_only(tun)
+    c = store.tally([only_http, tun, dead, new])
+    assert (c["total"], c["usable"], c["http_only"], c["dead"], c["unknown"]) == (4, 1, 1, 1, 1)
+
+    # 桌面端：状态列三态 + 卡片区分 HTTPS 可用 / 仅 HTTP
+    ui = _read(ROOT, "ui", "main_window.py")
+    assert '"仅 HTTP"' in ui
+    assert "HTTPS 可用" in ui
+    assert "store.usable(p)" in ui
+
+    # Web 端已有同口径的两个卡片，不再合并成一个「可用节点」
+    html = _read(WEB, "index.html")
+    assert "HTTPS 可用" in html

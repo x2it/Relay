@@ -38,9 +38,18 @@ COL_STRETCH = {"source"}
 
 
 def _status_text(p):
+    """状态列三态：可用（HTTPS 隧道通）/ 仅 HTTP（浏览器用不了）/ 不可用。
+
+    「能连上」不等于「能上 Google」：公开源大量节点 TCP 通、http:// 通，
+    但 CONNECT 被拒。把它标成「可用」再让用户去点开浏览器，就是假承诺。
+    """
     if not p.get("last_check"):
         return "未检测"
-    return "可用" if p.get("alive") else "不可用"
+    if store.usable(p):
+        return "可用"
+    if store.http_only(p):
+        return "仅 HTTP"
+    return "不可用"
 
 
 def _latency_text(p):
@@ -143,8 +152,8 @@ class MainWindow:
         self._update_status_bar()
         # 启动时显示已加载代理数
         if self.proxies:
-            alive = sum(1 for p in self.proxies if p.get("alive"))
-            self.prog_lbl.configure(text=f"已加载 {len(self.proxies)} 个节点 · {alive} 个可用")
+            n = store.tally(self.proxies)
+            self.prog_lbl.configure(text=f"已加载 {n['total']} 个节点 · {n['usable']} 个可用")
         # 启动即拉起本地代理监听，省去手动点「启动本地代理」
         self._auto_start_proxy()
 
@@ -551,22 +560,24 @@ class MainWindow:
         if not hasattr(self, "pool_counts_lbl"):
             return
         total = len(self.proxies)
-        ok = sum(1 for p in self.proxies if p.get("alive"))
-        bad = sum(1 for p in self.proxies if p.get("alive") is False and p.get("last_check"))
-        unknown = max(total - ok - bad, 0)
+        c = store.tally(self.proxies)
+        ok, mid, bad = c["usable"], c["http_only"], c["dead"]
+        unknown = c["unknown"]
         self.pool_counts_lbl.configure(
-            text=f"共 {total} 个 · 可用 {ok} · 不可用 {bad} · 未检测 {unknown}")
+            text=(f"共 {total} 个 · HTTPS 可用 {ok} · 仅 HTTP {mid}"
+                  f" · 不可用 {bad} · 未检测 {unknown}"))
 
-        def width_of(n):
-            return int(600 * n / total) if total else 0
+        def width_of(count):
+            return int(600 * count / total) if total else 0
 
-        for piece, n in ((self.pool_bar_ok, ok), (self.pool_bar_bad, bad),
-                         (self.pool_bar_un, unknown)):
-            piece.configure(width=width_of(n))
+        for piece, count in ((self.pool_bar_ok, ok + mid),
+                             (self.pool_bar_bad, bad),
+                             (self.pool_bar_un, unknown)):
+            piece.configure(width=width_of(count))
         if total == 0:
             note = "节点池为空：用「订阅导入」导入自己的订阅，或在控制台「节点」页抓取公开源"
         elif ok == 0:
-            note = "还没有可用节点：先「验证全部」筛一遍，公开节点失效很快"
+            note = "还没有 HTTPS 可用节点：先「验证全部」筛一遍，公开节点失效很快"
         else:
             own = sum(1 for p in self.proxies
                       if str(p.get("tier") or "").lower() == "own")
@@ -910,10 +921,10 @@ class MainWindow:
     def _update_count(self, shown=None):
         if shown is None:
             shown = len(self._filter())
-        alive = sum(1 for p in self.proxies if p.get("alive"))
+        alive = sum(1 for p in self.proxies if store.usable(p))
         self.count_lbl.configure(
-            text=f"筛选 {shown} / 共 {len(self.proxies)}  ·  可用 {alive}  ·  每页 {_PAGE_SIZE} 行")
-        self.status.set("count", f"节点 {len(self.proxies)} · 可用 {alive}")
+            text=f"筛选 {shown} / 共 {len(self.proxies)}  ·  HTTPS 可用 {alive}  ·  每页 {_PAGE_SIZE} 行")
+        self.status.set("count", f"节点 {len(self.proxies)} · HTTPS 可用 {alive}")
 
     def _turn_page(self, delta):
         self._page = max(0, getattr(self, "_page", 0) + delta)
@@ -1067,7 +1078,7 @@ class MainWindow:
         self._set_busy(True, for_check=True)
         self.prog_bar["maximum"] = len(targets)
         self.prog_bar["value"] = 0
-        alive0 = sum(1 for p in self.proxies if p.get("alive"))
+        alive0 = sum(1 for p in self.proxies if store.usable(p))
         total = len(targets)
 
         def work():
@@ -1097,7 +1108,7 @@ class MainWindow:
 
     def _check_one_done(self, done, total):
         self.prog_bar["value"] = done
-        alive = sum(1 for p in self.proxies if p.get("alive"))
+        alive = sum(1 for p in self.proxies if store.usable(p))
         if not self._check_cancel.is_set():
             now = time.time()
             t0 = getattr(self, "_check_t0", None)
@@ -1107,12 +1118,12 @@ class MainWindow:
             rate = done / span
             left = (total - done) / rate if rate > 0 else 0
             eta = f"{left / 60:.0f} 分" if left >= 60 else f"{left:.0f} 秒"
-            alive_now = sum(1 for p in self.proxies if p.get("alive"))
+            alive_now = sum(1 for p in self.proxies if store.usable(p))
             tail = " · 已有可用，可先开始使用" if alive_now else ""
             self.prog_lbl.configure(
                 text=f"验证 {done}/{total} · 可用 {alive_now} · {rate:.1f} 个/秒"
                      + (f" · 剩余约 {eta}" if done < total else "") + tail)
-        self.stat_lbl.configure(text=f"已发现可用 {alive}")
+        self.stat_lbl.configure(text=f"已发现 HTTPS 可用 {alive}")
         if alive and getattr(self, "_busy", False):
             # 有可用节点就把主流程放开：不等全量验证跑完
             for btn in (getattr(self, "btn_quick", None),):
@@ -1129,16 +1140,16 @@ class MainWindow:
         try:
             self._force_save()
             self._refresh_table()
-            alive = sum(1 for p in self.proxies if p.get("alive"))
+            alive = sum(1 for p in self.proxies if store.usable(p))
             self.prog_bar["value"] = 0
             if cancelled:
                 self.prog_lbl.configure(
-                    text=f"已取消 · 已验证 {done}/{total} · 可用 {alive}" + (f" · {source_label}" if source_label else ""))
+                    text=f"已取消 · 已验证 {done}/{total} · HTTPS 可用 {alive}" + (f" · {source_label}" if source_label else ""))
                 self.stat_lbl.configure(text=f"剩余 {max(0, total - done)} 未验证（标为未检测）")
             else:
                 self.prog_lbl.configure(
-                    text=f"完成 · 可用 {alive}" + (f" · {source_label}" if source_label else ""))
-                self.stat_lbl.configure(text=f"本次新增可用 {max(0, alive - alive0)}")
+                    text=f"完成 · HTTPS 可用 {alive}" + (f" · {source_label}" if source_label else ""))
+                self.stat_lbl.configure(text=f"本次新增 HTTPS 可用 {max(0, alive - alive0)}")
         except Exception as e:
             messagebox.showerror("处理出错", str(e))
         finally:
@@ -1183,7 +1194,7 @@ class MainWindow:
             self._on_oneshot()
             return
         if not self.sys_proxy_mgr.is_applied:
-            alive = sum(1 for p in self.proxies if p.get("alive"))
+            alive = sum(1 for p in self.proxies if store.usable(p))
             if alive == 0:
                 messagebox.showwarning("没有可用节点", "先「一键连通」验证出可用节点，再打开站点。")
                 return
@@ -1270,7 +1281,7 @@ class MainWindow:
             return
         self.prog_bar["maximum"] = len(targets)
         self.prog_bar["value"] = 0
-        alive0 = sum(1 for p in self.proxies if p.get("alive"))
+        alive0 = sum(1 for p in self.proxies if store.usable(p))
 
         def work():
             try:
@@ -1296,19 +1307,19 @@ class MainWindow:
         try:
             self._force_save()
             self._refresh_table()
-            alive = sum(1 for p in self.proxies if p.get("alive"))
-            self.prog_lbl.configure(text=f"验证完成 · 可用 {alive}")
+            alive = sum(1 for p in self.proxies if store.usable(p))
+            self.prog_lbl.configure(text=f"验证完成 · HTTPS 可用 {alive}")
             cb()
         except Exception as e:
             self._set_busy(False)
             messagebox.showerror("处理出错", str(e))
 
     def _oneshot_after_check(self):
-        alive = sum(1 for p in self.proxies if p.get("alive"))
+        alive = sum(1 for p in self.proxies if store.usable(p))
         self._set_busy(False)
         if not self.server and alive > 0:
             self._start_server()
-        msg = f"一键流程完成\n\n可用节点：{alive} 个\n本地代理："
+        msg = f"一键流程完成\n\nHTTPS 可用节点：{alive} 个\n本地代理："
         if self.server:
             msg += f"{self.settings['local_host']}:{self.settings['local_port']} 运行中\n浏览器代理设为该地址即可使用"
         else:
@@ -1404,9 +1415,9 @@ class MainWindow:
 
         write("")
         write("【2 / 5】可用节点检查", "h")
-        alive_cnt = sum(1 for p in self.proxies if p.get("alive"))
+        alive_cnt = sum(1 for p in self.proxies if store.usable(p))
         if alive_cnt > 0:
-            ok(f"可用节点：{alive_cnt} / {len(self.proxies)}")
+            ok(f"HTTPS 可用节点：{alive_cnt} / {len(self.proxies)}")
             cur = self.rotator.current()
             if cur:
                 ok(f"当前上游：{cur['ip']}:{cur['port']} ({cur['protocol']}, {cur.get('latency_ms',0)}ms)"
@@ -1692,7 +1703,7 @@ class MainWindow:
             if not self.server or not self.server._running:
                 messagebox.showwarning("无法开启", "请先启动本地代理（点「启动本地代理」）")
                 return
-            alive = sum(1 for p in self.proxies if p.get("alive"))
+            alive = sum(1 for p in self.proxies if store.usable(p))
             if alive == 0:
                 messagebox.showwarning("无法开启", "没有可用代理，请先「抓取节点」再「验证全部」")
                 return
@@ -2009,8 +2020,10 @@ class MainWindow:
         self._refresh_table()
 
     def _on_clear_dead(self):
+        """清理：只留 HTTPS 可用与未检测的，仅 HTTP 的也一并清掉（浏览器用不了）。"""
         before = len(self.proxies)
-        self.proxies = [p for p in self.proxies if p.get("alive") or not p.get("last_check")]
+        self.proxies = [p for p in self.proxies
+                        if store.usable(p) or not p.get("last_check")]
         self._force_save()
         self._refresh_table()
         messagebox.showinfo("清理完成", f"删除不可用 {before - len(self.proxies)} 个")
@@ -2098,14 +2111,14 @@ class MainWindow:
             rows["当前上游"][0].configure(text="○", fg=theme.COLOR_TEXT_FAINT)
             rows["当前上游"][1].configure(text="尚未选中（先抓取并验证节点）",
                                           fg=theme.COLOR_TEXT_FAINT)
-        alive = sum(1 for p in self.proxies if p.get("alive"))
+        alive = sum(1 for p in self.proxies if store.usable(p))
         if self.server:
             st = self.server.stats
             text = (f"请求 {st['requests']} · 经代理 {st.get('proxy', 0)} · "
-                    f"直连 {st.get('direct', 0)} · 失败 {st['fail']} · 可用节点 {alive}")
+                    f"直连 {st.get('direct', 0)} · 失败 {st['fail']} · HTTPS 可用 {alive}")
             rows["流量统计"][0].configure(text="●", fg=theme.COLOR_TEXT_MUTED)
         else:
-            text = f"节点 {len(self.proxies)} · 可用 {alive} · 本地代理未运行"
+            text = f"节点 {len(self.proxies)} · HTTPS 可用 {alive} · 本地代理未运行"
             rows["流量统计"][0].configure(text="○", fg=theme.COLOR_TEXT_FAINT)
         rows["流量统计"][1].configure(text=text, fg=theme.COLOR_TEXT_MUTED)
 
@@ -2116,7 +2129,7 @@ class MainWindow:
                             f"请求 {st['requests']} · 经代理 {st.get('proxy', 0)} · "
                             f"直连 {st.get('direct', 0)} · 失败 {st['fail']}")
             cur = self.rotator.current()
-            alive = sum(1 for p in self.proxies if p.get("alive"))
+            alive = sum(1 for p in self.proxies if store.usable(p))
             if cur:
                 lock_tag = " · 已锁定" if self.rotator.is_locked() else ""
                 self.status.set("upstream",
