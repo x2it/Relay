@@ -163,16 +163,16 @@ private data class HeaderUi(
 private fun StatusHeader(status: VpnStatus, storedCount: Int) {
     // 三层信息分工：tag=状态色彩胶囊，title=完整状态词，subtitle=仅节点数
     val ui = when (status) {
-        VpnStatus.CONNECTED -> HeaderUi(Good, "TUNNEL UP",
-            "nodes: $storedCount", Good, "online")
-        VpnStatus.CONNECTING -> HeaderUi(Warn, "LINKING",
-            "nodes: $storedCount", Warn, "linking")
-        VpnStatus.DISCONNECTING -> HeaderUi(Warn, "CLOSING",
-            "nodes: $storedCount", Warn, "closing")
-        VpnStatus.ERROR -> HeaderUi(Bad, "TUNNEL ERR",
-            "查看下方日志", Bad, "error")
-        VpnStatus.IDLE -> HeaderUi(OnSurfaceDim, "TUNNEL DOWN",
-            "nodes: $storedCount", OnSurfaceDim, "idle")
+        VpnStatus.CONNECTED -> HeaderUi(Good, "隧道已连接",
+            "节点 $storedCount", Good, "在线")
+        VpnStatus.CONNECTING -> HeaderUi(Warn, "正在连接",
+            "节点 $storedCount", Warn, "连接中")
+        VpnStatus.DISCONNECTING -> HeaderUi(Warn, "正在断开",
+            "节点 $storedCount", Warn, "断开中")
+        VpnStatus.ERROR -> HeaderUi(Bad, "连接异常",
+            "查看下方日志", Bad, "异常")
+        VpnStatus.IDLE -> HeaderUi(OnSurfaceDim, "隧道未连接",
+            "节点 $storedCount", OnSurfaceDim, "未连接")
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         // 状态栏 TAG：显式标出"隧道在线/未连接"等，用户一眼看见
@@ -268,28 +268,24 @@ private fun ConnectButton(status: VpnStatus, onClick: () -> Unit) {
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            if (s == VpnStatus.CONNECTING) "linking..." else "closing...",
+                            if (s == VpnStatus.CONNECTING) "连接中…" else "断开中…",
                             color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                            fontFamily = FontFamily.Monospace,
                         )
                     }
                     VpnStatus.CONNECTED -> {
                         IconRes(id = R.drawable.ic_link, tint = Color.White, size = 38.dp)
                         Spacer(Modifier.height(8.dp))
-                        Text("[ 断开 ]", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                            fontFamily = FontFamily.Monospace)
+                        Text("断开", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                     VpnStatus.ERROR -> {
                         IconRes(id = R.drawable.ic_power, tint = Color.White, size = 38.dp)
                         Spacer(Modifier.height(8.dp))
-                        Text("[ 重试 ]", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                            fontFamily = FontFamily.Monospace)
+                        Text("重试", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                     VpnStatus.IDLE -> {
                         IconRes(id = R.drawable.ic_power, tint = Color.White, size = 38.dp)
                         Spacer(Modifier.height(8.dp))
-                        Text("[ 连接 ]", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                            fontFamily = FontFamily.Monospace)
+                        Text("连接", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -429,7 +425,7 @@ private fun StatsRow(sessionStart: Long?, bytesIn: Long, bytesOut: Long, rateIn:
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
-        StatCell(label = "uptime", value = duration)
+        StatCell(label = "连接时长", value = duration)
         StatDivider()
         StatCell(label = "↓ " + humanBytes(bytesIn), value = humanBytes(rateIn) + "/s", color = Seed)
         StatDivider()
@@ -506,7 +502,7 @@ private fun LogEntry(
             Box(Modifier.size(5.dp).clip(CircleShape).background(Good))
             Spacer(Modifier.width(8.dp))
             Text(
-                "> proc log",
+                "> 运行日志",
                 color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace,
             )

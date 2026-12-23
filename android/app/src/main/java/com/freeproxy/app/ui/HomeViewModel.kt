@@ -11,6 +11,10 @@ import com.freeproxy.app.data.ProxyRepository
 import com.freeproxy.app.data.model.ProxyInfo
 import com.freeproxy.app.data.model.VpnStatus
 import com.freeproxy.app.net.OkHttpFactory
+import com.freeproxy.app.net.ReadyBar
+import com.freeproxy.app.net.ReadyFinder
+import com.freeproxy.app.net.ReadyWatchdog
+import com.freeproxy.app.net.TargetSite
 import com.freeproxy.app.net.ValLevel
 import com.freeproxy.app.net.ValidationTester
 import com.freeproxy.app.proxy.LocalHttpProxyServer
@@ -120,10 +124,14 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** 保证首次进入首页时，DB 中选中项会同步到 state */
     fun refreshSelected() {
         viewModelScope.launch {
-            val all = repo.observeAll().first()
-            if (all.none { it.selected }) {
-                val firstUsable = all.firstOrNull { it.isUsable() }
-                if (firstUsable != null) repo.setSelected(firstUsable.id)
+            runCatching {
+                val all = repo.observeAll().first()
+                if (all.none { it.selected }) {
+                    val firstUsable = all.firstOrNull { it.isUsable() }
+                    if (firstUsable != null) repo.setSelected(firstUsable.id)
+                }
+            }.onFailure { t ->
+                com.freeproxy.app.CrashLog.write(appCtx, "首页同步选中节点", t)
             }
         }
         // 同步 autoPickBeforeConnect 初始值
@@ -192,9 +200,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             log("用户取消了 VPN 授权", LogLine.Level.WARN)
             return
         }
-        val p = VpnPrepareBridge.pending
-            ?: state.value.selectedProxy
-            ?: return.also { log("没有可用的代理配置", LogLine.Level.ERR) }
+        val p = VpnPrepareBridge.pending ?: state.value.selectedProxy
+        if (p == null) {
+            log("没有可用的代理配置", LogLine.Level.ERR)
+            return
+        }
         VpnPrepareBridge.pending = null
         startVpn(p)
     }
@@ -460,6 +470,50 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 让首页观察 VPN 状态变化时追加日志 */
     private var lastStatus: VpnStatus? = null
+
+    // ===== 维持：连接后周期复测，失效自动换节点 =====
+    private val readyFinder = ReadyFinder(repo, validationTester)
+    private val watchdog = ReadyWatchdog(repo, readyFinder)
+
+    private fun startWatchdogIfNeeded() {
+        viewModelScope.launch {
+            if (!appCtx.userPrefs.keepReady.first()) return@launch
+            if (watchdog.isRunning()) return@launch
+            val site = TargetSite.from(appCtx.userPrefs.targetSite.first())
+            val bar = ReadyBar(
+                site = site,
+                url = if (site == TargetSite.CUSTOM) appCtx.userPrefs.customTargetUrl.first() else site.defaultUrl,
+                maxLatencyMs = appCtx.userPrefs.readyMaxLatencyMs.first().toLong(),
+                minKbps = appCtx.userPrefs.readyMinKbps.first().toLong(),
+                needCount = appCtx.userPrefs.readyNeedCount.first(),
+            )
+            val interval = appCtx.userPrefs.keepReadyIntervalSec.first()
+            watchdog.start(
+                scope = viewModelScope,
+                barIn = bar,
+                intervalSec = interval,
+                current = { state.value.selectedProxy },
+                onSwitch = { next ->
+                    log("维持：切换到 ${next.display()}", LogLine.Level.WARN)
+                    stopVpn()
+                    viewModelScope.launch {
+                        delay(800)
+                        startVpn(next)
+                    }
+                },
+                onMessage = { msg -> log(msg, LogLine.Level.INFO) },
+            )
+            log("维持已开启：每 ${interval}s 复测，不达标自动换节点", LogLine.Level.INFO)
+        }
+    }
+
+    private fun stopWatchdog() {
+        if (watchdog.isRunning()) {
+            watchdog.stop()
+            log("维持已停止", LogLine.Level.INFO)
+        }
+    }
+
     fun startStatusLogger() {
         viewModelScope.launch {
             VpnStateManager.state.collect { s ->
@@ -473,16 +527,18 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                             s.activeProxy?.let { p ->
                                 log("已连接 ${p.display()}（${p.type.value}）", LogLine.Level.OK)
                             } ?: log("隧道已连接", LogLine.Level.OK)
+                            startWatchdogIfNeeded()
                         }
                         VpnStatus.DISCONNECTING -> log("隧道关闭中…", LogLine.Level.INFO)
                         VpnStatus.IDLE -> {
                             if (lastStatus == VpnStatus.CONNECTED || lastStatus == VpnStatus.CONNECTING)
                                 log("隧道已关闭", LogLine.Level.INFO)
+                            stopWatchdog()
                         }
-                        VpnStatus.ERROR -> log(
-                            "连接错误：${s.lastError ?: "未知"}",
-                            LogLine.Level.ERR
-                        )
+                        VpnStatus.ERROR -> {
+                            log("连接错误：${s.lastError ?: "未知"}", LogLine.Level.ERR)
+                            stopWatchdog()
+                        }
                     }
                     lastStatus = st
                 }
@@ -491,6 +547,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        watchdog.stop()
         stopLocalProxy()
         super.onCleared()
     }

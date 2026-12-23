@@ -134,8 +134,8 @@ object SingBoxManager {
                 tempPath = temp.absolutePath
                 logMaxLines = 3000L
                 crashReportSource = "Relay"
-                appVersion = "2.0.0"
-                appMarketingVersion = "2.0.0"
+                appVersion = com.freeproxy.app.BuildConfig.VERSION_NAME
+                appMarketingVersion = com.freeproxy.app.BuildConfig.VERSION_NAME
                 fixAndroidStack = false
                 debug = false
                 oomKillerEnabled = false
@@ -261,6 +261,10 @@ object SingBoxManager {
         val flow = c?.optString("flow")?.takeIf { it.isNotBlank() && network == "tcp" }
         val fp = c?.optString("fp")
         val allowInsecure = c?.optBoolean("allowInsecure", false) ?: false
+        // Reality：订阅里 vless 节点常带 reality-opts，缺了这段配置节点必然连不上
+        val reality = c?.optBoolean("reality", false) ?: false
+        val publicKey = c?.optString("publicKey")?.takeIf { it.isNotBlank() }
+        val shortId = c?.optString("shortId")?.takeIf { it.isNotBlank() }
 
         val o = JSONObject()
             .put("type", "vless")
@@ -269,7 +273,10 @@ object SingBoxManager {
             .put("server_port", proxy.port)
             .put("uuid", uuid)
         if (flow != null) o.put("flow", flow)
-        val tlsObj = buildTls(tls == "tls", sni, allowInsecure, null, fp)
+        val tlsObj = buildTls(
+            tls == "tls" || reality, sni, allowInsecure, null, fp,
+            reality = reality, publicKey = publicKey, shortId = shortId,
+        )
         if (tlsObj != null) o.put("tls", tlsObj)
         buildTransport(o, network, host, path)
         return o
@@ -290,6 +297,7 @@ object SingBoxManager {
     private fun buildTls(
         enabled: Boolean, sni: String, insecure: Boolean,
         alpn: String?, fp: String?,
+        reality: Boolean = false, publicKey: String? = null, shortId: String? = null,
     ): JSONObject? {
         if (!enabled) return null
         val t = JSONObject()
@@ -299,7 +307,17 @@ object SingBoxManager {
         if (!alpn.isNullOrBlank()) {
             t.put("alpn", JSONArray().put(alpn))
         }
-        if (!fp.isNullOrBlank()) {
+        // Reality 必须配合 utls 指纹使用；没有指纹时给一个默认值，避免握手失败
+        if (reality && publicKey != null) {
+            val utlsFp = if (!fp.isNullOrBlank()) fp else "chrome"
+            t.put("utls", JSONObject().put("enabled", true).put("fingerprint", utlsFp))
+            t.put(
+                "reality", JSONObject()
+                    .put("enabled", true)
+                    .put("public_key", publicKey)
+                    .put("short_id", shortId ?: "")
+            )
+        } else if (!fp.isNullOrBlank()) {
             t.put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
         }
         return t

@@ -36,15 +36,17 @@ class VLessStream(TunnelStream):
         self._sock.sendall(data)
 
     def recv(self, n):
-        while len(self._dec_buf) < n and not self._eof:
+        # 读一次就返回，不为凑满 n 字节阻塞（与 Trojan / SS 同一语义）。
+        if not self._dec_buf and not self._eof:
             try:
-                chunk = self._sock.recv(8192)
+                chunk = self._sock.recv(65536)
             except socket.timeout:
-                break
-            if not chunk:
-                self._eof = True
-                break
-            self._dec_buf += chunk
+                pass
+            else:
+                if not chunk:
+                    self._eof = True
+                else:
+                    self._dec_buf += chunk
         if self._dec_buf:
             out, self._dec_buf = self._dec_buf[:n], self._dec_buf[n:]
             return out

@@ -16,7 +16,7 @@ from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog,
                         SourcesDialog, SubscriptionDialog, HelpDialog)
 from core import store, fetcher, checker
 from core.local_proxy import LocalProxyServer, ProxyRotator, SystemProxyManager
-from core.protocols import ALL_PROTOCOLS, PROTOCOL_LABELS, ENCRYPTED_PROTOCOLS, parse_subscription
+from core.protocols import ALL_PROTOCOLS, PROTOCOL_LABELS, ENCRYPTED_PROTOCOLS
 
 
 COLUMNS = ("idx", "status_dot", "ip", "port", "protocol", "https", "country", "anonymity",

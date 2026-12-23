@@ -38,7 +38,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,9 +64,11 @@ import com.freeproxy.app.data.model.ProxyInfo
 import com.freeproxy.app.data.model.VpnStatus
 import com.freeproxy.app.ui.screens.HomeScreen
 import com.freeproxy.app.ui.screens.ProxyListScreen
+import com.freeproxy.app.ui.screens.SelfTestDialog
 import com.freeproxy.app.ui.SourceViewModel
 import com.freeproxy.app.ui.screens.SettingsScreen
 import com.freeproxy.app.ui.screens.SourceManageScreen
+import com.freeproxy.app.ui.screens.SubscriptionImportDialog
 import com.freeproxy.app.ui.theme.FreeProxyTheme
 import com.freeproxy.app.ui.theme.OnSurfaceDim
 import com.freeproxy.app.ui.theme.Outline
@@ -181,6 +185,26 @@ class MainActivity : ComponentActivity() {
             }
         }
         val selectedProxy by selectedFlow.collectAsStateWithLifecycle(initialValue = null)
+        var showSelfTest by remember { mutableStateOf(false) }
+        if (showSelfTest) {
+            SelfTestDialog(onDismiss = { showSelfTest = false })
+        }
+        var showSubscriptionImport by remember { mutableStateOf(false) }
+        if (showSubscriptionImport) {
+            SubscriptionImportDialog(
+                ctx = applicationContext,
+                repo = repo,
+                onDismiss = { showSubscriptionImport = false },
+                onImported = { count, format ->
+                    scope.launch {
+                        snack.showSnackbar(
+                            "订阅导入：识别为 $format，新增 $count 个节点",
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                },
+            )
+        }
 
         Scaffold(
             snackbarHost = { SnackbarHost(hostState = snack) },
@@ -258,12 +282,12 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onDelete = { p -> listVm.delete(p) },
-                                onClearBad = { listVm.clearBad() },
                                 onClearAll = { listVm.clearAll() },
                                 onImport = launch@{
                                     pendingImport = { uri -> settingsVm.doImport(uri) }
                                     runCatching { importLauncher.launch(arrayOf("*/*")) }
                                 },
+                                onImportSubscription = { showSubscriptionImport = true },
                                 onExportJson = {
                                     pendingExportJson = { uri -> settingsVm.doExport(uri, json = true) }
                                     exportJsonLauncher.launch("relay-${dateStamp()}.json")
@@ -283,13 +307,15 @@ class MainActivity : ComponentActivity() {
                                 onSetCountries = { codes -> listVm.setCountriesFrom(codes) },
                                 onResetFilters = { listVm.resetFilters() },
                                 onSmartScan = { listVm.smartScan() },
+                                onFindReady = { listVm.findReady() },
+                                onCancelScan = { listVm.cancelScan() },
+                                onLoadMore = { listVm.loadMore() },
+                                onSelfTest = { showSelfTest = true },
                                 onTestCurrent = { listVm.testCurrentFiltered() },
                                 onClearBad8 = { listVm.clearBadByThreshold(8) },
                                 onDeleteDupes = { listVm.deleteDupes() },
-                                onOpenAdd = { /* Screen 内部控制 FAB */ },
                                 onAddProxy = { info -> listVm.addProxyAndTestL1(info) },
                                 onAddBack = { p -> listVm.addBack(p) },
-                                onTestL1 = { p -> listVm.testL1(p) },
                             )
                         }
                         composable("settings") {
@@ -370,9 +396,9 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun BottomNav(nav: androidx.navigation.NavController) {
         val items = listOf(
-            BottomItem("home", "[HOME]"),
-            BottomItem("proxies", "[LIST]"),
-            BottomItem("settings", "[CONF]"),
+            BottomItem("home", "首页"),
+            BottomItem("proxies", "节点"),
+            BottomItem("settings", "设置"),
         )
         val backStackEntry by nav.currentBackStackEntryAsState()
         val curRoute = backStackEntry?.destination?.route
@@ -392,9 +418,7 @@ class MainActivity : ComponentActivity() {
                 items.forEach { item ->
                     val selected = curRoute == item.route ||
                         backStackEntry?.destination?.hierarchy?.any { it.route == item.route } == true
-                    val label = item.terminalLabel
-                    // terminal 风格：未选中=空格包围 HOME，选中=[HOME]
-                    val plain = " " + label.substring(1, label.length - 1) + " "
+                    val label = item.label
                     Box(
                         Modifier
                             .weight(1f)
@@ -409,8 +433,7 @@ class MainActivity : ComponentActivity() {
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            if (selected) label else plain,
-                            fontFamily = FontFamily.Monospace,
+                            label,
                             fontSize = 13.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = if (selected) Seed else OnSurfaceDim,
@@ -423,7 +446,7 @@ class MainActivity : ComponentActivity() {
 
     private data class BottomItem(
         val route: String,
-        val terminalLabel: String,
+        val label: String,
     )
 
     private fun dateStamp(): String =

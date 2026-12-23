@@ -49,17 +49,30 @@ class SourceViewModel(app: Application) : AndroidViewModel(app) {
         _toast.value = null
     }
 
-    fun addSource(entity: ProxySourceEntity) = viewModelScope.launch {
+    /**
+     * 统一执行数据库写操作：失败时如实提示，绝不让异常冒泡导致闪退。
+     *
+     * 源表有 URL 唯一索引，重复添加等操作会抛 SQLiteConstraintException；
+     * 没有这层防护，用户点一下按钮就会直接退出 App。
+     */
+    private fun guarded(action: String, block: suspend () -> Unit) = viewModelScope.launch {
+        runCatching { block() }.onFailure { t ->
+            com.freeproxy.app.CrashLog.write(appCtx, "源管理·$action", t)
+            _toast.value = "$action 失败：${t.javaClass.simpleName}"
+        }
+    }
+
+    fun addSource(entity: ProxySourceEntity) = guarded("添加源") {
         repo.addSourceEntity(entity)
         _toast.value = "src added: ${entity.name}"
     }
 
-    fun updateSource(entity: ProxySourceEntity) = viewModelScope.launch {
+    fun updateSource(entity: ProxySourceEntity) = guarded("保存源") {
         repo.updateSourceEntity(entity)
         _toast.value = "src saved: ${entity.name}"
     }
 
-    fun deleteSource(entity: ProxySourceEntity) = viewModelScope.launch {
+    fun deleteSource(entity: ProxySourceEntity) = guarded("删除源") {
         repo.deleteSourceEntity(entity)
         _toast.value = "src deleted: ${entity.name}"
     }
@@ -67,7 +80,7 @@ class SourceViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 启停：入库源直接改；未入库内置源先落库再改（持久化用户对内置源的开关）
      */
-    fun toggle(item: SourceItem, enabled: Boolean) = viewModelScope.launch {
+    fun toggle(item: SourceItem, enabled: Boolean) = guarded("启停源") {
         val e = item.entity
         if (e != null) {
             repo.setSourceEnabled(e.id, enabled)
@@ -79,7 +92,7 @@ class SourceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 补齐缺失的内置源（保留用户已改/已停用的现状，仅恢复缺失项） */
-    fun restoreBuiltin() = viewModelScope.launch {
+    fun restoreBuiltin() = guarded("恢复内置源") {
         val added = repo.restoreBuiltinSources()
         _toast.value = if (added > 0) "builtin restored: $added" else "builtin complete"
     }

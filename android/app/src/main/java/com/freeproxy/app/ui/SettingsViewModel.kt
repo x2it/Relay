@@ -21,7 +21,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class SettingsState(
-    val testUrl: String = "",
     val testTimeoutMs: Int = 8000,
     val connectTimeoutMs: Int = 10000,
     val autoReconnect: Boolean = true,
@@ -37,7 +36,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs: UserPreferences = appCtx.userPrefs
     private val io: ProxyIo = ProxyIo(appCtx, appCtx.repository)
 
-    val testUrl: Flow<String> = prefs.testUrl
+    val customTargetUrl: Flow<String> = prefs.customTargetUrl
     val testTimeout: Flow<Int> = prefs.testTimeoutMs
     val connectTimeout: Flow<Int> = prefs.connectTimeoutMs
     val autoReconnect: Flow<Boolean> = prefs.autoReconnect
@@ -45,6 +44,12 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     val routeMode: Flow<RouteMode> = prefs.routeMode
     val excludedApps: Flow<Set<String>> = prefs.excludedApps
     val suggestedExcludedChecked: Flow<Boolean> = prefs.suggestedExcludedChecked
+    val targetSite: Flow<String> = prefs.targetSite
+    val readyMaxLatencyMs: Flow<Int> = prefs.readyMaxLatencyMs
+    val readyMinKbps: Flow<Int> = prefs.readyMinKbps
+    val readyNeedCount: Flow<Int> = prefs.readyNeedCount
+    val keepReady: Flow<Boolean> = prefs.keepReady
+    val keepReadyIntervalSec: Flow<Int> = prefs.keepReadyIntervalSec
 
     private val _toast = MutableStateFlow<String?>(null)
     val toast: StateFlow<String?> = _toast.asStateFlow()
@@ -60,12 +65,18 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun consumeToast() { _toast.value = null }
 
-    fun setTestUrl(v: String) = viewModelScope.launch { prefs.setTestUrl(v) }
+    fun setCustomTargetUrl(v: String) = viewModelScope.launch { prefs.setCustomTargetUrl(v) }
     fun setTestTimeout(v: Int) = viewModelScope.launch { prefs.setTestTimeout(v) }
     fun setConnectTimeout(v: Int) = viewModelScope.launch { prefs.setConnectTimeout(v) }
     fun setAutoReconnect(v: Boolean) = viewModelScope.launch { prefs.setAutoReconnect(v) }
     fun setMaxFail(v: Int) = viewModelScope.launch { prefs.setMaxFail(v) }
     fun setRouteMode(m: RouteMode) = viewModelScope.launch { prefs.setRouteMode(m) }
+    fun setTargetSite(v: String) = viewModelScope.launch { prefs.setTargetSite(v) }
+    fun setReadyMaxLatencyMs(v: Int) = viewModelScope.launch { prefs.setReadyMaxLatencyMs(v) }
+    fun setReadyMinKbps(v: Int) = viewModelScope.launch { prefs.setReadyMinKbps(v) }
+    fun setReadyNeedCount(v: Int) = viewModelScope.launch { prefs.setReadyNeedCount(v) }
+    fun setKeepReady(v: Boolean) = viewModelScope.launch { prefs.setKeepReady(v) }
+    fun setKeepReadyIntervalSec(v: Int) = viewModelScope.launch { prefs.setKeepReadyIntervalSec(v) }
     fun setExcludedApps(apps: Set<String>) = viewModelScope.launch { prefs.setExcludedApps(apps) }
 
     /**
@@ -95,6 +106,10 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             _appListLoading.value = true
             try {
                 _appList.value = listApps()
+            } catch (t: Throwable) {
+                // 枚举应用可能因系统限制抛异常，不能让它冒泡成闪退
+                com.freeproxy.app.CrashLog.write(appCtx, "加载应用列表", t)
+                _appList.value = emptyList()
             } finally {
                 _appListLoading.value = false
             }
@@ -122,20 +137,34 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun doImport(uri: Uri) {
         viewModelScope.launch {
             _busy.value = true
-            val n = io.importFromUri(uri)
-            _busy.value = false
-            _toast.value = appCtx.getString(com.freeproxy.app.R.string.msg_import_done, n)
+            try {
+                val n = io.importFromUri(uri)
+                _toast.value = appCtx.getString(com.freeproxy.app.R.string.msg_import_done, n)
+            } catch (t: Throwable) {
+                // 之前没有 try/finally：读文件失败（如权限撤销、URI 失效）会让
+                // _busy 永远停在 true（界面永久转圈）并把异常抛给主线程造成闪退。
+                com.freeproxy.app.CrashLog.write(appCtx, "导入节点", t)
+                _toast.value = "导入失败：${t.javaClass.simpleName}"
+            } finally {
+                _busy.value = false
+            }
         }
     }
 
     fun doExport(uri: Uri, json: Boolean) {
         viewModelScope.launch {
             _busy.value = true
-            val n = io.exportToUri(uri, if (json) ProxyIo.Format.JSON else ProxyIo.Format.TEXT,
-                onlyUsable = true)
-            _busy.value = false
-            _toast.value = appCtx.getString(com.freeproxy.app.R.string.msg_export_done) +
-                " ($n 个)"
+            try {
+                val n = io.exportToUri(uri, if (json) ProxyIo.Format.JSON else ProxyIo.Format.TEXT,
+                    onlyUsable = true)
+                _toast.value = appCtx.getString(com.freeproxy.app.R.string.msg_export_done) +
+                    " ($n 个)"
+            } catch (t: Throwable) {
+                com.freeproxy.app.CrashLog.write(appCtx, "导出节点", t)
+                _toast.value = "导出失败：${t.javaClass.simpleName}"
+            } finally {
+                _busy.value = false
+            }
         }
     }
 }

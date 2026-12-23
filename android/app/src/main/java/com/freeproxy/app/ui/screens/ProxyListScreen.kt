@@ -70,6 +70,7 @@ import com.freeproxy.app.data.model.ProxyType
 import com.freeproxy.app.data.model.SpeedLevel
 import com.freeproxy.app.ui.ProxyListState
 import com.freeproxy.app.ui.QuickChip
+import com.freeproxy.app.ui.RelayRadio
 import com.freeproxy.app.ui.SortKey
 import com.freeproxy.app.ui.theme.Bad
 import com.freeproxy.app.ui.theme.Good
@@ -89,7 +90,7 @@ private val CHIP_LABELS = mapOf(
     QuickChip.ALL to "全部",
     QuickChip.USABLE_L2 to "仅可用",
     QuickChip.GOOGLE to "Google",
-    QuickChip.YOUTUBE to "YouTube",
+    QuickChip.GITHUB to "GitHub",
     QuickChip.FACEBOOK to "Facebook",
     QuickChip.ELITE to "高匿",
     QuickChip.HTTPS_TUNNEL to "HTTPS隧道",
@@ -126,9 +127,9 @@ fun ProxyListScreen(
     onTestOne: (ProxyInfo) -> Unit,
     onSelect: (ProxyInfo) -> Unit,
     onDelete: (ProxyInfo) -> Unit,
-    onClearBad: () -> Unit,
     onClearAll: () -> Unit,
     onImport: () -> Unit,
+    onImportSubscription: () -> Unit,
     onExportJson: () -> Unit,
     onExportTxt: () -> Unit,
     onQueryChange: (String) -> Unit,
@@ -141,13 +142,15 @@ fun ProxyListScreen(
     onSetCountries: (List<String>) -> Unit,
     onResetFilters: () -> Unit,
     onSmartScan: () -> Unit,
+    onFindReady: () -> Unit,
+    onCancelScan: () -> Unit,
+    onLoadMore: () -> Unit,
+    onSelfTest: () -> Unit,
     onTestCurrent: () -> Unit,
     onClearBad8: () -> Unit,
     onDeleteDupes: () -> Unit,
-    onOpenAdd: () -> Unit,
     onAddProxy: (ProxyInfo) -> Unit,
     onAddBack: (ProxyInfo) -> Unit,
-    onTestL1: (ProxyInfo) -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -159,6 +162,7 @@ fun ProxyListScreen(
     var actionTarget by remember { mutableStateOf<ProxyInfo?>(null) }
     var showScanner by remember { mutableStateOf(false) }
     var scannedText by remember { mutableStateOf<String?>(null) }
+    var showClearConfirm by remember { mutableStateOf(false) }
 
     val activeFilterCount = remember(
         state.activeChips, state.type, state.anon, state.speed, state.countries
@@ -206,14 +210,17 @@ fun ProxyListScreen(
                 title = {
                     Column {
                         Text(
-                            "> proxy list",
+                            "节点",
                             style = MaterialTheme.typography.titleLarge,
                             color = OnSurface,
-                            fontFamily = FontFamily.Monospace,
                         )
-                        val usable = state.items.count { it.workCount >= 1 }
                         Text(
-                            "${state.items.size} 条 · 可用 $usable",
+                            buildString {
+                                append("${state.dbCount} 条 · 可用 ${state.usable}")
+                                if (state.dbCount > com.freeproxy.app.data.ProxyRepository.UI_LIST_LIMIT) {
+                                    append(" · 显示前 ${com.freeproxy.app.data.ProxyRepository.UI_LIST_LIMIT} 条")
+                                }
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = OnSurfaceDim,
                             fontSize = 11.sp,
@@ -222,12 +229,23 @@ fun ProxyListScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 actions = {
-                    // terminal 扫码入口：一键打开扫码器，扫到自动填入添加框
+                    // 主操作：一键按「够用标准」找到可用节点，达标即停
                     Text(
-                        "[SCAN]",
-                        fontFamily = FontFamily.Monospace,
+                        "找可用",
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Seed)
+                            .clickable(enabled = !state.busy) { onFindReady() }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                    // 扫码入口：扫到分享链接后自动填入添加框
+                    Text(
+                        "扫码",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = Seed,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
@@ -246,24 +264,27 @@ fun ProxyListScreen(
                         expanded = menuOpen,
                         onDismiss = { menuOpen = false },
                         groups = listOf(
-                            TerminalGroup("ops", listOf(
-                                TAction("fetch", "发现代理") { menuOpen = false; onDiscover() },
-                                TAction("test all", "测速全部") { menuOpen = false; onTestAll() },
-                                TAction("smart scan", "智能筛选") { menuOpen = false; onSmartScan() },
-                                TAction("verify", "验证当前") { menuOpen = false; onTestCurrent() },
+                            TerminalGroup("抓取与验证", listOf(
+                                TAction("一键找可用", "") { menuOpen = false; onFindReady() },
+                                TAction("抓取公开节点", "") { menuOpen = false; onDiscover() },
+                                TAction("分批探测", "") { menuOpen = false; onSmartScan() },
+                                TAction("验证当前列表", "") { menuOpen = false; onTestCurrent() },
+                                TAction("批量测速", "") { menuOpen = false; onTestAll() },
+                                TAction("链路自检", "") { menuOpen = false; onSelfTest() },
                             )),
-                            TerminalGroup("clean", listOf(
-                                TAction("rm bad", "清理失效") { menuOpen = false; onClearBad8() },
-                                TAction("merge dup", "合并重复") { menuOpen = false; onDeleteDupes() },
-                                TAction("rm failed", "清理失败") { menuOpen = false; onClearBad() },
+                            TerminalGroup("清理", listOf(
+                                TAction("清理失效", "") { menuOpen = false; onClearBad8() },
+                                TAction("合并重复", "") { menuOpen = false; onDeleteDupes() },
                             )),
-                            TerminalGroup("io", listOf(
-                                TAction("import", "导入") { menuOpen = false; onImport() },
-                                TAction("exp json", "导出 JSON") { menuOpen = false; onExportJson() },
-                                TAction("exp txt", "导出 TXT") { menuOpen = false; onExportTxt() },
+                            TerminalGroup("导入导出", listOf(
+                                // 订阅导入放在最前：这是自备节点最常用的入口
+                                TAction("订阅导入", "") { menuOpen = false; onImportSubscription() },
+                                TAction("从文件导入", "") { menuOpen = false; onImport() },
+                                TAction("导出 JSON", "") { menuOpen = false; onExportJson() },
+                                TAction("导出 TXT", "") { menuOpen = false; onExportTxt() },
                             )),
-                            TerminalGroup("danger", listOf(
-                                TAction("wipe", "清空全部") { menuOpen = false; onClearAll() },
+                            TerminalGroup("危险操作", listOf(
+                                TAction("清空全部", "") { menuOpen = false; showClearConfirm = true },
                             )),
                         ),
                     )
@@ -285,18 +306,39 @@ fun ProxyListScreen(
                         modifier = Modifier.fillMaxWidth().height(2.dp),
                         color = Seed, trackColor = Seed.copy(alpha = 0.15f),
                     )
-                    state.progressText?.let {
-                        Text(
-                            it,
-                            Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = OnSurfaceDim,
-                        )
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        state.progressText?.let {
+                            Text(
+                                it,
+                                Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OnSurfaceDim,
+                            )
+                        }
+                        if (state.canCancel) {
+                            TextButton(onClick = onCancelScan) {
+                                Text("停止", fontSize = 12.sp, color = Seed)
+                            }
+                        }
                     }
                 }
             }
+            state.notice?.let {
+                Text(
+                    it,
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                    color = Good,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
 
-            if (state.items.isEmpty() && state.query.isBlank() && state.activeChips.isEmpty()) {
+            if (state.total == 0 && state.query.isBlank() && state.activeChips.isEmpty()) {
                 EmptyHint(onDiscover)
             } else {
                 LazyColumn(
@@ -330,7 +372,6 @@ fun ProxyListScreen(
                             FilterPanel(
                                 state = state,
                                 onChip = onChip,
-                                onSort = onSort,
                                 onOpenCountries = { showCountryDialog = true },
                                 onType = onType,
                                 onAnon = onAnon,
@@ -356,17 +397,29 @@ fun ProxyListScreen(
                         )
                     }
 
-                    // 底部统计 + FAB 间距
+                    // 底部统计 + 分页加载 + FAB 间距
                     item {
-                        Column {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
                             Spacer(Modifier.height(8.dp))
-                            val usable = state.items.count { it.workCount >= 1 }
-                            Text(
-                                "共 ${state.items.size} 个代理 · $usable 个可用",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = OnSurfaceDim,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                            )
+                            if (state.hasMoreItems) {
+                                TextButton(onClick = onLoadMore) {
+                                    Text(
+                                        "加载更多 · 已显示 ${state.shown} / ${state.total}",
+                                        color = Seed,
+                                        fontSize = 13.sp,
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    "共 ${state.total} 个代理 · ${state.usable} 个可用",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = OnSurfaceDim,
+                                    modifier = Modifier.padding(vertical = 4.dp),
+                                )
+                            }
                             Spacer(Modifier.height(96.dp))
                         }
                     }
@@ -427,6 +480,31 @@ fun ProxyListScreen(
                             }
                         }
                     }) { Text("删除", color = Bad) }
+                }
+            },
+        )
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("清空全部节点？", color = OnSurface, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    "将删除本地全部 ${state.total} 条节点记录，不可撤销。删除后可重新抓取。",
+                    color = OnSurfaceDim,
+                    fontSize = 13.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClearConfirm = false
+                    onClearAll()
+                }) { Text("确认清空", color = Bad) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("取消", color = OnSurfaceDim)
                 }
             },
         )
@@ -599,7 +677,6 @@ private fun FilterToggleChip(active: Boolean, count: Int, onClick: () -> Unit) {
 private fun FilterPanel(
     state: ProxyListState,
     onChip: (QuickChip, Boolean) -> Unit,
-    onSort: (SortKey) -> Unit,
     onOpenCountries: () -> Unit,
     onType: (ProxyType?) -> Unit,
     onAnon: (AnonymityLevel?) -> Unit,
@@ -826,15 +903,10 @@ private fun ProxyRow(
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // 左：terminal 选择标记 [ ] → [○]
-            Text(
-                if (selected) "[○]" else "[ ]",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 15.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                color = if (selected) Seed else OnSurfaceMute,
-                modifier = Modifier.width(36.dp),
-            )
+            // 左：矢量单选指示器（docs/16 字形政策）
+            Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
+                RelayRadio(selected = selected, activeColor = Seed, inactiveColor = OnSurfaceMute)
+            }
             Spacer(Modifier.width(8.dp))
 
             // 中：主信息（双行）
@@ -865,12 +937,15 @@ private fun ProxyRow(
                 Spacer(Modifier.height(4.dp))
                 // 行 2：延迟 + 速度等级（精简到两个）
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val region = p.countryCode?.uppercase()
+                        ?: p.country?.takeIf { c ->
+                            c.length == 2 && c.all { ch -> ch in 'A'..'Z' || ch in 'a'..'z' }
+                        }?.uppercase()
                     Text(
-                        (p.countryCode ?: p.country?.take(2) ?: "??").uppercase(),
+                        region ?: "地区未知",
                         color = OnSurfaceDim,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
@@ -958,14 +1033,14 @@ private fun EmptyHint(onDiscover: () -> Unit) {
         }
         Spacer(Modifier.height(20.dp))
         Text(
-            "暂无代理",
+            "还没有节点",
             style = MaterialTheme.typography.titleLarge,
             color = OnSurface,
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "点击下方按钮，从公开代理源抓取可用节点",
+            "先抓取公开节点；抓完会自动按「够用标准」探测，达标即停",
             style = MaterialTheme.typography.bodyMedium,
             color = OnSurfaceDim,
         )
@@ -1029,10 +1104,9 @@ private fun TerminalMenu(
             groups.forEachIndexed { gi, g ->
                 if (gi > 0) TDivider()
                 Text(
-                    "-- ${g.title} --",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
+                    g.title,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
                     color = OnSurfaceMute,
                     modifier = Modifier.padding(start = 14.dp, top = 8.dp, bottom = 2.dp),
                 )
@@ -1045,19 +1119,19 @@ private fun TerminalMenu(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            "> ${a.cmd}",
-                            fontFamily = FontFamily.Monospace,
+                            a.cmd,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             color = OnSurface,
                         )
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            a.desc,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            color = OnSurfaceDim,
-                        )
+                        if (a.desc.isNotBlank()) {
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                a.desc,
+                                fontSize = 10.sp,
+                                color = OnSurfaceDim,
+                            )
+                        }
                     }
                 }
             }

@@ -105,7 +105,7 @@ function setView(name, push = true) {
 
 /* ---------------- 总览 ---------------- */
 async function loadState() {
-  const s = await api('/api/state');
+  const s = await api('/ui/api/state');
   state.counts = s.counts || {};
   const c = state.counts;
   $('#sTotal').textContent = c.total ?? '—';
@@ -162,7 +162,7 @@ function formatUptime(s) {
 
 function renderTasks(active, _x) {
   const box = $('#taskList');
-  api('/api/tasks').then(d => {
+  api('/ui/api/tasks').then(d => {
     const items = (d.items || []).slice(0, 6);
     $('#taskHint').textContent = d.active.length ? `${d.active.length} 个进行中` : '最近执行';
     box.innerHTML = items.length ? items.map(t => `
@@ -190,7 +190,7 @@ function renderTasks(active, _x) {
 
 async function pollTasks() {
   try {
-    const d = await api('/api/tasks');
+    const d = await api('/ui/api/tasks');
     if (!d.active.length) {
       renderTasks([], true);
       loadState();
@@ -208,7 +208,7 @@ function nodeQuery(extra = {}) {
   const f = state.filters;
   Object.entries({ ...f, limit: state.nodes.limit, offset: state.nodes.offset, ...extra })
     .forEach(([k, v]) => { if (v !== '' && v != null) p.set(k, v); });
-  return '/api/nodes?' + p.toString();
+  return '/ui/api/nodes?' + p.toString();
 }
 
 async function loadNodes(reset = false) {
@@ -273,7 +273,7 @@ function updateBulk() {
 /* ---------------- 分发 ---------------- */
 async function initDistribute() {
   try {
-    const d = await api('/api/sub/formats');
+    const d = await api('/ui/api/sub/formats');
     state.formats = d.items || [];
     renderFormats();
     if (!state.target && state.formats.length) state.target = state.formats[0].id;
@@ -315,7 +315,7 @@ async function selectFormat(id) {
 const refreshPreview = debounce(async () => {
   const params = subParams();
   try {
-    const d = await api('/api/sub/preview', { method: 'POST', body: params });
+    const d = await api('/ui/api/sub/preview', { method: 'POST', body: params });
     state.preview = d;
     $('#previewTitle').textContent = (state.formats.find(f => f.id === params.target) || {}).name || params.target;
     $('#previewMeta').textContent = `${d.content.split('\n').length} 行 · ${(new Blob([d.content]).size / 1024).toFixed(1)} KB`;
@@ -336,7 +336,7 @@ function loadQr() {
   const box = $('#qrBox');
   box.innerHTML = '<span class="empty">生成中…</span>';
   const img = new Image();
-  fetch('/api/sub/qr?' + qs).then(r => {
+  fetch('/ui/api/sub/qr?' + qs).then(r => {
     if (!r.ok) throw new Error('二维码不可用');
     return r.text();
   }).then(svg => { box.innerHTML = svg; }).catch(err => {
@@ -356,7 +356,7 @@ async function detectImport() {
     return;
   }
   try {
-    const f = await api('/api/import/detect', { method: 'POST', body: text, raw: true });
+    const f = await api('/ui/api/import/detect', { method: 'POST', body: text, raw: true });
     $('#detectBadge').textContent = '识别为 ' + labelFormat(f.format);
     $('#detectBadge').className = 'badge ' + (f.format === 'unknown' || f.format === 'empty' ? 'warn' : 'ok');
   } catch (e) { /* ignore */ }
@@ -367,7 +367,7 @@ const previewImport = debounce(async () => {
   const text = $('#importText').value;
   if (!text.trim()) return;
   try {
-    const d = await api('/api/import', { method: 'POST', body: { text, apply: false } });
+    const d = await api('/ui/api/import', { method: 'POST', body: { text, apply: false } });
     const box = $('#importResult');
     $('#btnImport').disabled = d.count === 0;
     $('#importHint').textContent = `${d.count} 个可导入 · 新增 ${d.added} · 重复 ${d.dup}`;
@@ -402,7 +402,7 @@ function labelFormat(f) {
 /* ---------------- 插件 ---------------- */
 async function loadPlugins() {
   try {
-    const d = await api('/api/plugins');
+    const d = await api('/ui/api/plugins');
     state.plugins = d.items;
     $('#pluginList').innerHTML = d.items.map(p => `
       <div class="plugin-card ${p.enabled ? '' : 'off'}">
@@ -427,7 +427,7 @@ async function loadPlugins() {
 
 async function togglePlugin(pid, on) {
   try {
-    const d = await api(`/api/plugins/${pid}/toggle`, { method: 'POST', body: {} });
+    const d = await api(`/ui/api/plugins/${pid}/toggle`, { method: 'POST', body: {} });
     toast(`${on ? '已启用' : '已卸载'} ${pid}（state=${d.state || (d.enabled ? 'loaded' : 'unmounted')}）`, 'ok');
     await loadPlugins();
     if (state.view === 'distribute') initDistribute();
@@ -460,19 +460,19 @@ async function openDrawer(id) {
     </div>`;
   $('#drawer').hidden = false;
   $('#drawerLock').onclick = async () => {
-    await api('/api/nodes/lock', { method: 'POST', body: { id: state.nodes.locked === p.id ? null : p.id } });
+    await api('/ui/api/nodes/lock', { method: 'POST', body: { id: state.nodes.locked === p.id ? null : p.id } });
     toast(state.nodes.locked === p.id ? '已解锁' : '已锁定该节点', 'ok');
     $('#drawer').hidden = true;
     loadNodes(true);
   };
   $('#drawerCheck').onclick = async () => {
-    await api('/api/nodes/check', { method: 'POST', body: { scope: 'ids', ids: [p.id] } });
+    await api('/ui/api/nodes/check', { method: 'POST', body: { scope: 'ids', ids: [p.id] } });
     toast('已提交验证', 'ok');
     renderTasks([{ name: '验证节点', progress: 0, total: 1 }], true);
   };
   $('#drawerDel').onclick = async () => {
     if (!confirm('删除这个节点？')) return;
-    await api('/api/nodes/delete', { method: 'POST', body: { ids: [p.id] } });
+    await api('/ui/api/nodes/delete', { method: 'POST', body: { ids: [p.id] } });
     $('#drawer').hidden = true;
     toast('已删除', 'ok');
     loadNodes(true);
@@ -502,12 +502,12 @@ function bind() {
   // 一键流程
   $('#btnFlow').onclick = async () => {
     try {
-      await api('/api/fetch', { method: 'POST', body: {} });
+      await api('/ui/api/fetch', { method: 'POST', body: {} });
       toast('已开始抓取 44 个源', 'ok');
       pollTasks();
       setTimeout(async () => {
         try {
-          await api('/api/nodes/check', { method: 'POST', body: { scope: 'untested' } });
+          await api('/ui/api/nodes/check', { method: 'POST', body: { scope: 'untested' } });
           toast('抓取完成，开始验证未测节点', 'ok');
         } catch (e) { toast('验证未启动：' + e.message, 'bad'); }
         loadState();
@@ -518,7 +518,7 @@ function bind() {
   };
   $('#btnCheck').onclick = async () => {
     try {
-      await api('/api/nodes/check', { method: 'POST', body: { scope: 'untested' } });
+      await api('/ui/api/nodes/check', { method: 'POST', body: { scope: 'untested' } });
       toast('已提交验证', 'ok');
       pollTasks();
     } catch (e) { toast(e.message, 'bad'); }
@@ -561,7 +561,7 @@ function bind() {
     if (btn) {
       const id = btn.dataset.id;
       const lock = state.nodes.locked !== id;
-      await api('/api/nodes/lock', { method: 'POST', body: { id: lock ? id : null } });
+      await api('/ui/api/nodes/lock', { method: 'POST', body: { id: lock ? id : null } });
       toast(lock ? '已锁定' : '已解锁', 'ok');
       loadNodes(true);
       return;
@@ -573,13 +573,13 @@ function bind() {
   $('#bulkClear').onclick = () => { state.selected.clear(); renderNodes(); };
   $('#bulkDelete').onclick = async () => {
     if (!confirm(`删除选中的 ${state.selected.size} 个节点？`)) return;
-    const d = await api('/api/nodes/delete', { method: 'POST', body: { ids: [...state.selected] } });
+    const d = await api('/ui/api/nodes/delete', { method: 'POST', body: { ids: [...state.selected] } });
     toast(`已删除 ${d.removed} 个`, 'ok');
     state.selected.clear();
     loadNodes(true); loadState();
   };
   $('#bulkCheck').onclick = async () => {
-    await api('/api/nodes/check', { method: 'POST', body: { scope: 'ids', ids: [...state.selected] } });
+    await api('/ui/api/nodes/check', { method: 'POST', body: { scope: 'ids', ids: [...state.selected] } });
     toast('已提交验证', 'ok'); pollTasks();
   };
   $('#bulkExport').onclick = () => {
@@ -600,7 +600,7 @@ function bind() {
   $('#btnCopyContent').onclick = () => state.preview ? copy(state.preview.content) : toast('还没有内容', 'bad');
   $('#btnDownload').onclick = () => {
     const params = new URLSearchParams(subParams()).toString();
-    location.href = '/api/export?' + params;
+    location.href = '/ui/api/export?' + params;
   };
 
   // 导入
@@ -626,10 +626,10 @@ function bind() {
     goInput.addEventListener('keydown', e => { if (e.key === 'Enter') openGo(false); });
     $('#btnGo').onclick = () => openGo(false);
     $('#btnGoRaw').onclick = () => openGo(true);
-    $('#btnCopyPac').onclick = () => copy(state.pac || (location.origin + '/pac'));
+    $('#btnCopyPac').onclick = () => copy(state.pac || (location.origin + '/ui/pac'));
   }
   if ($('#btnCopyMcp')) $('#btnCopyMcp').onclick = () => copy(state.mcpConfig || '');
-  if ($('#btnSkill')) $('#btnSkill').onclick = () => window.open('/api/skill', '_blank', 'noopener');
+  if ($('#btnSkill')) $('#btnSkill').onclick = () => window.open('/ui/api/skill', '_blank', 'noopener');
   if ($('#btnBundle')) $('#btnBundle').onclick = exportBundle;
   if ($('#btnReloadCaps')) $('#btnReloadCaps').onclick = loadExtensions;
   if ($('#peerFile')) $('#peerFile').onchange = e => {
@@ -643,7 +643,7 @@ function bind() {
     if (!text) return;
     $('#btnImport').disabled = true;
     try {
-      const d = await api('/api/import', { method: 'POST', body: { text, apply: true } });
+      const d = await api('/ui/api/import', { method: 'POST', body: { text, apply: true } });
       toast(`导入完成：新增 ${d.added} 个，重复 ${d.dup} 个`, 'ok');
       importText.value = '';
       detectImport();
@@ -696,7 +696,7 @@ function renderHistory() {
   const box = $('#goHistory');
   if (!box) return;
   box.innerHTML = list.length ? list.map(u => `
-    <a class="go-row" href="/go?url=${encodeURIComponent(u)}" target="_blank" rel="noreferrer">
+    <a class="go-row" href="/ui/go?url=${encodeURIComponent(u)}" target="_blank" rel="noreferrer">
       <span class="go-host">${esc(u.replace(/^https?:\/\//, '').split('/')[0])}</span>
       <span class="go-url">${esc(u)}</span>
     </a>`).join('') : '<div class="empty">还没有记录</div>';
@@ -711,13 +711,13 @@ function openGo(raw) {
   const url = normalizeUrl($('#goInput').value);
   if (!url) { toast('先填一个网址', 'bad'); return; }
   pushHistory(url);
-  const base = raw ? '/go/raw?url=' : '/go?url=';
+  const base = raw ? '/ui/go/raw?url=' : '/ui/go?url=';
   window.open(base + encodeURIComponent(url), '_blank', 'noopener');
 }
 async function loadWeb() {
   renderHistory();
   try {
-    const d = await api('/api/webproxy/presets');
+    const d = await api('/ui/api/webproxy/presets');
     const box = $('#presetChips');
     if (box) {
       box.innerHTML = (d.items || []).map(it =>
@@ -742,7 +742,7 @@ const MCP_TOOL_DESC = {
 };
 async function loadAgent() {
   try {
-    const d = await api('/api/mcp/config');
+    const d = await api('/ui/api/mcp/config');
     const text = JSON.stringify(d.config, null, 2);
     $('#mcpConfig').textContent = text;
     state.mcpConfig = text;
@@ -753,7 +753,7 @@ async function loadAgent() {
       </div>`).join('');
   } catch (e) { $('#mcpConfig').textContent = '读取失败：' + e.message; }
   try {
-    const m = await api('/api/v1/meta');
+    const m = await api('/ui/api/v1/meta');
     state.meta = m;
     $('#identBox').innerHTML = `
       <div class="kv"><span>发布者</span><b>${esc(m.publisher)}</b></div>
@@ -763,7 +763,7 @@ async function loadAgent() {
       <div class="kv"><span>节点</span><b>${esc((m.counts || {}).total ?? '—')} 个</b></div>`;
   } catch (e) { /* 忽略 */ }
   try {
-    const spec = await api('/api/v1/openapi.json');
+    const spec = await api('/ui/api/v1/openapi.json');
     const rows = Object.entries(spec.paths || {}).slice(0, 10).map(([p, ops]) => {
       const methods = Object.keys(ops).map(m => m.toUpperCase());
       const summary = (Object.values(ops)[0] || {}).summary || '';
@@ -778,7 +778,7 @@ async function loadAgent() {
 }
 async function exportBundle() {
   try {
-    const d = await api('/api/v1/federation/bundle?limit=500');
+    const d = await api('/ui/api/v1/federation/bundle?limit=500');
     const blob = new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -792,7 +792,7 @@ async function importBundle(file) {
   try {
     const text = await file.text();
     const bundle = JSON.parse(text);
-    const res = await api('/api/v1/federation/exchange', { method: 'POST', body: { bundle } });
+    const res = await api('/ui/api/v1/federation/exchange', { method: 'POST', body: { bundle } });
     $('#peerOut').innerHTML = `
       <div class="kv"><span>验签</span><b class="ok">通过</b></div>
       <div class="kv"><span>发布者</span><b>${esc(res.publisher)} <span class="mono dim">${esc(res.fingerprint)}</span></b></div>
@@ -850,8 +850,8 @@ function renderBlock(b, data) {
 async function loadExtensions() {
   try {
     const [caps, manifest] = await Promise.all([
-      api('/api/v1/capabilities'),
-      api('/api/v1/ui/manifest'),
+      api('/ui/api/v1/capabilities'),
+      api('/ui/api/v1/ui/manifest'),
     ]);
     $('#capList').innerHTML = (caps.items || []).map(c => `
       <div class="cap-row">
@@ -863,7 +863,7 @@ async function loadExtensions() {
       </div>`).join('');
     const panels = manifest.panels || [];
     const results = await Promise.all(panels.map(p =>
-      api(`/api/v1/call/${encodeURIComponent(p.capability)}`).catch(() => null)));
+      api(`/ui/api/v1/call/${encodeURIComponent(p.capability)}`).catch(() => null)));
     $('#capPanels').innerHTML = panels.map((p, i) => `
       <div class="card">
         <div class="card-head"><h3>${esc(p.title)}</h3><span class="hint">${esc(p.desc || '')}</span>
@@ -877,7 +877,7 @@ async function loadExtensions() {
 
 async function loadMeta() {
   try {
-    const m = await api('/api/v1/meta');
+    const m = await api('/ui/api/v1/meta');
     if (m && m.demo) $('#demoChip').hidden = false;
     if (m && m.version && $('#verChip')) $('#verChip').textContent = m.version;
     return m;

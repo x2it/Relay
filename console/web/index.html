@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <title>Relay · 控制台</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/ui/style.css">
 </head>
 <body>
 <div class="app">
@@ -201,7 +201,7 @@
             <span class="hint" id="goGateway">—</span>
             <div class="grow"></div>
             <button class="btn soft sm" id="btnCopyPac">复制 PAC 地址</button>
-            <a class="btn ghost sm" id="pacLink" href="/pac" target="_blank" rel="noreferrer">查看 PAC</a>
+            <a class="btn ghost sm" id="pacLink" href="/ui/pac" target="_blank" rel="noreferrer">查看 PAC</a>
           </div>
         </div>
 
@@ -331,8 +331,8 @@
             <h3>接口契约</h3>
             <span class="hint">机读优先：这一页就是 <span class="mono">/api/v1/openapi.json</span> 的摘要</span>
             <div class="grow"></div>
-            <a class="btn ghost sm" href="/api/v1/openapi.json" target="_blank" rel="noreferrer">OpenAPI</a>
-            <a class="btn ghost sm" href="/api/v1/health" target="_blank" rel="noreferrer">Health</a>
+            <a class="btn ghost sm" href="/ui/api/v1/openapi.json" target="_blank" rel="noreferrer">OpenAPI</a>
+            <a class="btn ghost sm" href="/ui/api/v1/health" target="_blank" rel="noreferrer">Health</a>
           </div>
           <div class="endpoint-list" id="endpointList"></div>
         </div>
@@ -362,7 +362,7 @@
             <span class="hint">这一页没有任何专属代码：面板由 <span class="mono">/api/v1/ui/manifest</span> 描述，注册一个能力就多一块</span>
             <div class="grow"></div>
             <button class="btn ghost sm" id="btnReloadCaps">刷新</button>
-            <a class="btn ghost sm" href="/api/v1/capabilities" target="_blank" rel="noreferrer">JSON</a>
+            <a class="btn ghost sm" href="/ui/api/v1/capabilities" target="_blank" rel="noreferrer">JSON</a>
           </div>
           <div class="cap-list" id="capList"><div class="empty">加载中</div></div>
         </div>
@@ -379,11 +379,11 @@
           <div id="pluginList" class="plugins"><div class="skel"></div></div>
         </div>
         <div class="card">
-          <div class="card-head"><h3>内核行为</h3><span class="hint">Cordis 式可回滚副作用</span></div>
+          <div class="card-head"><h3>插件行为</h3><span class="hint">关闭即卸载，不留残留</span></div>
           <div class="kernel-notes">
-            <p><code>ctx.effect(acquire, release)</code> 把注册与撤销成对入栈，卸载时 LIFO 逆序执行 —— 不会漏清理。</p>
-            <p>插件声明 <code>inject: ["router","pool"]</code>：依赖缺失时不加载；依赖消失时自动回滚；依赖恢复时自动重新加载。</p>
-            <p>所以「关闭订阅导出」不是置灰，而是把 <code>/api/sub/*</code> 真正摘掉。</p>
+            <p>关闭插件会撤销它注册的全部页面与接口，并逆序恢复它改动过的配置。</p>
+            <p>插件依赖的服务不可用时自动下线，服务恢复后自动重新加载。</p>
+            <p>例如关闭「订阅导出」后，相关接口立即返回 404，而不是仅把按钮置灰。</p>
           </div>
         </div>
       </section>
@@ -401,6 +401,6 @@
   <div class="drawer-body" id="drawerBody"></div>
 </aside>
 
-<script src="/app.js"></script>
+<script src="/ui/app.js"></script>
 </body>
 </html>

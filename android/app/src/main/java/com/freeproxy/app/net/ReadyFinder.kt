@@ -1,0 +1,176 @@
+package com.freeproxy.app.net
+
+import com.freeproxy.app.data.ProxyRepository
+import com.freeproxy.app.data.model.ProxyInfo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+
+/**
+ * 「够用即停」查找器。
+ *
+ * 回答用户的真实问题：**我要访问 X，帮我找一个能用的**，而不是「把几万个代理全测一遍」。
+ *
+ * 三段式，代价从低到高：
+ *  1. **复用**：库里已有达标节点 → 直接返回，零探测（TTL 内不重测）；
+ *  2. **探测**：按优先级分批并发探测，**达标数量一满立即停止**，不跑完整轮次；
+ *  3. **维持**：连接后由 [ReadyWatchdog] 周期复测，失效时秒切到下一个已达标节点。
+ */
+class ReadyFinder(
+    private val repo: ProxyRepository,
+    private val tester: ValidationTester,
+) {
+    companion object {
+        /** 单条探测硬超时，防止卡死拖垮整轮 */
+        const val HARD_TIMEOUT_MS = 20_000L
+        /** 单轮最多探测多少条候选（够用即停，通常远用不到） */
+        const val MAX_PROBE = 480
+    }
+
+    /** 统一探测层级：L3 按目标网址真实访问（支持预设与自定义网址），不再硬编码站点集合。 */
+    private val levels: Set<ValLevel> = setOf(
+        ValLevel.L1_TCP, ValLevel.L2_HTTP, ValLevel.L3_HTTPS_GOOGLE,
+    )
+
+    /** 库里已经达标的节点（不产生任何网络开销）。 */
+    suspend fun readyFromPool(bar: ReadyBar, excludeId: Long = 0L): List<ProxyInfo> =
+        withContext(Dispatchers.IO) {
+            repo.getAll()
+                .asSequence()
+                .filter { it.id != excludeId && it.meetsBar(bar) }
+                .sortedByDescending { it.readyScore() }
+                .toList()
+        }
+
+    /**
+     * 一键找可用：先复用，够数就返回；不够再探测，达标数一满立即停止。
+     *
+     * @param onProgress 进度回调（文案, 百分比, 已达标数）
+     */
+    suspend fun findReady(
+        barIn: ReadyBar,
+        concurrency: Int = 8,
+        timeoutMs: Int = 5000,
+        retestIntervalMs: Long = 30 * 60_000L,
+        scope: CoroutineScope,
+        onProgress: (String, Int, Int) -> Unit = { _, _, _ -> },
+    ): ReadyOutcome {
+        val bar = barIn.normalized()
+        val need = bar.needCount
+
+        // 1) 复用：已有达标节点直接用，不花一次网络请求
+        val reused = readyFromPool(bar)
+        if (reused.size >= need) {
+            val picked = reused.take(need)
+            onProgress("已复用 ${picked.size} 个达标节点，无需重新探测", 100, picked.size)
+            return ReadyOutcome(
+                ready = picked, probed = 0, reused = picked.size, stoppedEarly = true,
+                message = "库中已有 ${picked.size} 个可访问 ${bar.site.label} 的节点（${bar.describe()}），直接复用",
+            )
+        }
+
+        // 2) 探测：只测还没验证或已过期的，按「更可能可用」排序
+        val candidates = withContext(Dispatchers.IO) {
+            repo.getPendingValidation(retestIntervalMs)
+                .asSequence()
+                .filter { !it.meetsBar(bar) }
+                .sortedWith(
+                    compareByDescending<ProxyInfo> { it.type.isEncryptedNode }
+                        .thenByDescending { it.reaches(bar) }
+                        .thenByDescending { it.workCount > 0 }
+                        .thenBy { it.latencyMs ?: Long.MAX_VALUE }
+                        .thenByDescending { it.createdAt }
+                )
+                .take(MAX_PROBE)
+                .toList()
+        }
+
+        if (candidates.isEmpty()) {
+            val all = reused
+            return ReadyOutcome(
+                ready = all, probed = 0, reused = all.size, stoppedEarly = false,
+                message = if (all.isEmpty()) {
+                    "没有可探测的候选节点，请先抓取或导入节点"
+                } else {
+                    "已复用 ${all.size} 个达标节点（不足 $need 个），暂无更多候选可探测"
+                },
+            )
+        }
+
+        val ready = reused.toMutableList()
+        var probed = 0
+        val total = candidates.size
+
+        for (chunk in candidates.chunked(concurrency.coerceIn(1, 32))) {
+            scope.ensureActive()
+            val defs = chunk.map { p ->
+                scope.async(Dispatchers.IO) {
+                    runCatching {
+                        withTimeout(HARD_TIMEOUT_MS) {
+                            val r = tester.validate(
+                                p, levels, timeoutMs,
+                                targetUrl = bar.targetUrl, targetKey = bar.targetKey,
+                            )
+                            repo.updateValidation(p.id, r)
+                        }
+                    }.getOrNull()
+                }
+            }
+            for (d in defs) {
+                d.await()
+                probed++
+            }
+            // 一批结束后统一刷新这批节点并判定
+            val refreshed = withContext(Dispatchers.IO) {
+                chunk.mapNotNull { repo.getById(it.id) }
+            }
+            for (p in refreshed) {
+                if (p.meetsBar(bar) && ready.none { it.id == p.id }) ready.add(p)
+            }
+            val pct = (probed * 100 / total).coerceAtMost(99)
+            onProgress(
+                "探测中 $probed/$total · 达标 ${ready.size}/$need（${bar.site.label}）",
+                pct, ready.size,
+            )
+            if (ready.size >= need) {
+                val picked = ready.sortedByDescending { it.readyScore() }.take(need)
+                return ReadyOutcome(
+                    ready = picked, probed = probed, reused = reused.size, stoppedEarly = true,
+                    message = "已找到 ${picked.size} 个可访问 ${bar.site.label} 的节点（探测 $probed 条即达标，停止搜寻）",
+                )
+            }
+        }
+
+        val picked = ready.sortedByDescending { it.readyScore() }
+        return ReadyOutcome(
+            ready = picked, probed = probed, reused = reused.size, stoppedEarly = false,
+            message = if (picked.isEmpty()) {
+                "探测 $probed 条后仍无节点满足「${bar.describe()}」，可放宽延迟/速度门槛或更换目标站点"
+            } else {
+                "找到 ${picked.size} 个达标节点（不足 $need 个），已全部保留"
+            },
+        )
+    }
+
+    /** 用真实隧道复测单个节点是否仍达标（维持用）。 */
+    suspend fun verifyStillReady(
+        p: ProxyInfo,
+        barIn: ReadyBar,
+        timeoutMs: Int = 5000,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val bar = barIn.normalized()
+        runCatching {
+            withTimeout(HARD_TIMEOUT_MS) {
+                val r = tester.validate(
+                    p, levels, timeoutMs,
+                    targetUrl = bar.targetUrl, targetKey = bar.targetKey,
+                )
+                repo.updateValidation(p.id, r)
+                r.ok
+            }
+        }.getOrDefault(false)
+    }
+}

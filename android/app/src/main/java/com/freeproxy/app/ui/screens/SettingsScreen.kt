@@ -1,6 +1,7 @@
 package com.freeproxy.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.freeproxy.app.ui.AppEntry
+import com.freeproxy.app.ui.RelayRadio
 import com.freeproxy.app.ui.SettingsViewModel
 import com.freeproxy.app.ui.theme.Bad
 import com.freeproxy.app.ui.theme.Good
@@ -57,18 +59,8 @@ import com.freeproxy.app.ui.theme.Warn
 import com.freeproxy.app.vpn.RouteMode
 import com.freeproxy.app.vpn.SUGGESTED_EXCLUDED_PACKAGES
 
-private const val VERSION = "v2.0.0"
-
 /**
- * CONF 设置页（terminal 极简风格）
- * 功能全保留，界面统一为等宽 terminal 列表：
- *   -- io --  import / export / sources
- *   -- route --  smart/direct/proxy 单行 chips · suggest exclude · app exclude
- *   -- net --  test url · test timeout · conn timeout · fail max · auto reconnect
- *   -- adv --  auto pick · local proxy
- *   -- about -- 版本
- * 分隔全部用线条；开关 [●]/[○]；数值 [-]/[+] 步进
- * 标记规范：开关 [●]/[○] · 选择 [○]/[ ]（全 app 统一，不用 x/×）
+ * 设置页：按功能域分层（docs/16），版本号取自 BuildConfig.VERSION_NAME 单一来源。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,14 +80,22 @@ fun SettingsScreen(
     // 对话框所需状态提升到函数顶层（两个 AlertDialog 渲染在 Column 之外）
     val excluded by vm.excludedApps.collectAsState(initial = emptySet())
     var showAppPicker by remember { mutableStateOf(false) }
-    val testUrl by vm.testUrl.collectAsState(initial = "https://www.google.com")
+    val customTargetUrl by vm.customTargetUrl.collectAsState(initial = "")
+    val targetSite by vm.targetSite.collectAsState(initial = "google")
     var showUrlEdit by remember { mutableStateOf(false) }
+    var showCrashLog by remember { mutableStateOf(false) }
+    val shownUrl = when (targetSite) {
+        "github" -> "https://github.com/"
+        "facebook" -> "https://www.facebook.com/"
+        "custom" -> customTargetUrl.ifBlank { "https://" }
+        else -> "https://www.google.com/"
+    }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = {
                 Text(
-                    "> conf",
+                    "> 设置",
                     style = MaterialTheme.typography.titleLarge,
                     color = OnSurface,
                     fontFamily = FontFamily.Monospace,
@@ -109,15 +109,15 @@ fun SettingsScreen(
                 .padding(horizontal = 18.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
-            // ==================== io ====================
-            GroupHeader("io")
-            TNav("import", "json / txt", onImport)
-            TNav("export json", "全量备份", onExportJson)
-            TNav("export txt", "通用 url", onExportTxt)
-            TNav("sources", "管理数据源", onOpenSources)
+            // ==================== 导入导出 ====================
+            GroupHeader("导入导出")
+            TNav("导入", "JSON / TXT", onImport)
+            TNav("导出备份", "全量 JSON", onExportJson)
+            TNav("导出通用链接", "TXT", onExportTxt)
+            TNav("数据源", "管理抓取源", onOpenSources)
 
-            // ==================== route ====================
-            GroupHeader("route")
+            // ==================== 路由 ====================
+            GroupHeader("路由")
             val routeMode by vm.routeMode.collectAsState(initial = RouteMode.SMART)
             Row(
                 Modifier.fillMaxWidth(),
@@ -126,24 +126,29 @@ fun SettingsScreen(
             ) {
                 RouteMode.entries.forEach { m ->
                     val sel = routeMode == m
-                    val short = if (m == RouteMode.SMART) "smart" else "global"
+                    val short = if (m == RouteMode.SMART) "智能" else "全局"
                     Text(
-                        if (sel) "[$short]" else " $short ",
+                        short,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,
                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
                         color = if (sel) Seed else OnSurfaceDim,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (sel) Seed.copy(alpha = 0.10f) else Color.Transparent)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (sel) Seed.copy(alpha = 0.12f) else Color.Transparent)
+                            .border(
+                                width = if (sel) 1.dp else 0.5.dp,
+                                color = if (sel) Seed else Outline.copy(alpha = 0.4f),
+                                shape = RoundedCornerShape(8.dp),
+                            )
                             .clickable { vm.setRouteMode(m) }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
             }
-            val routeHint = if (routeMode == RouteMode.SMART) "smart: cn direct" else "global: all proxied"
+            val routeHint = if (routeMode == RouteMode.SMART) "智能：国内直连" else "全局：全部代理"
             Text(
-                "> $routeHint · restart vpn",
+                "> $routeHint · 需重启 VPN 生效",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
                 color = OnSurfaceMute,
@@ -152,33 +157,28 @@ fun SettingsScreen(
 
             val suggestChecked by vm.suggestedExcludedChecked.collectAsState(initial = true)
             TSwitch(
-                label = "suggest exclude",
-                sub = "${SUGGESTED_EXCLUDED_PACKAGES.size} apps 直连",
+                label = "建议直连应用",
+                sub = "${SUGGESTED_EXCLUDED_PACKAGES.size} 个应用直连",
                 checked = suggestChecked,
                 color = Good,
                 onChange = vm::toggleSuggestedExcluded,
             )
 
             TNav(
-                "app exclude",
-                if (excluded.isEmpty()) "none" else "${excluded.size} apps",
+                "应用直连",
+                if (excluded.isEmpty()) "未设置" else "${excluded.size} 个应用",
                 onClick = { showAppPicker = true },
             )
 
-            // ==================== net ====================
-            GroupHeader("net")
+            // ==================== 网络 ====================
+            GroupHeader("网络")
             val testTimeout by vm.testTimeout.collectAsState(initial = 8000)
             val connTimeout by vm.connectTimeout.collectAsState(initial = 10000)
             val autoReconnect by vm.autoReconnect.collectAsState(initial = true)
             val maxFail by vm.maxFail.collectAsState(initial = 5)
 
-            TNav(
-                "test url",
-                if (testUrl.length > 26) testUrl.take(26) + "…" else testUrl,
-                onClick = { showUrlEdit = true },
-            )
             TStepper(
-                label = "test timeout",
+                label = "检测超时",
                 value = testTimeout,
                 unit = "ms",
                 range = 2000..30000,
@@ -187,7 +187,7 @@ fun SettingsScreen(
                 onChange = vm::setTestTimeout,
             )
             TStepper(
-                label = "conn timeout",
+                label = "连接超时",
                 value = connTimeout,
                 unit = "ms",
                 range = 3000..60000,
@@ -196,7 +196,7 @@ fun SettingsScreen(
                 onChange = vm::setConnectTimeout,
             )
             TStepper(
-                label = "fail max",
+                label = "最大失败次数",
                 value = maxFail,
                 unit = "次",
                 range = 2..20,
@@ -205,40 +205,132 @@ fun SettingsScreen(
                 onChange = vm::setMaxFail,
             )
             TSwitch(
-                label = "auto reconnect",
-                sub = "断开自动重连",
+                label = "断线自动重连",
+                sub = "断开后自动恢复隧道",
                 checked = autoReconnect,
                 color = Good,
                 onChange = vm::setAutoReconnect,
             )
 
-            // ==================== adv ====================
-            GroupHeader("adv")
+            // ==================== 够用标准 ====================
+            GroupHeader("够用标准 · 达标即停")
+            val readyMaxLatency by vm.readyMaxLatencyMs.collectAsState(initial = 1500)
+            val readyMinKbps by vm.readyMinKbps.collectAsState(initial = 200)
+            val readyNeed by vm.readyNeedCount.collectAsState(initial = 2)
+            val keepReady by vm.keepReady.collectAsState(initial = true)
+            val keepInterval by vm.keepReadyIntervalSec.collectAsState(initial = 120)
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf(
+                    "google" to "Google",
+                    "github" to "GitHub",
+                    "facebook" to "Facebook",
+                    "custom" to "自定义",
+                ).forEach { (id, label) ->
+                    val sel = targetSite == id
+                    Text(
+                        label,
+                        fontSize = 12.sp,
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                        color = if (sel) Seed else OnSurfaceDim,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (sel) Seed.copy(alpha = 0.12f) else Color.Transparent)
+                            .border(
+                                width = if (sel) 1.dp else 0.5.dp,
+                                color = if (sel) Seed else Outline.copy(alpha = 0.4f),
+                                shape = RoundedCornerShape(8.dp),
+                            )
+                            .clickable { vm.setTargetSite(id) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+            TNav(
+                "检测网址",
+                if (shownUrl.length > 26) shownUrl.take(26) + "…" else shownUrl,
+                onClick = { showUrlEdit = true },
+            )
+            Text(
+                "目标网址决定「能否使用」与测速口径；检测网址与它是同一项，不再重复设置",
+                fontSize = 11.sp,
+                color = OnSurfaceMute,
+                modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
+            )
+            TStepper(
+                label = "延迟上限",
+                value = readyMaxLatency,
+                unit = "ms",
+                range = 200..10000,
+                step = 200,
+                color = Good,
+                onChange = vm::setReadyMaxLatencyMs,
+            )
+            TStepper(
+                label = "速度下限",
+                value = readyMinKbps,
+                unit = " KB/s",
+                range = 0..5000,
+                step = 100,
+                color = Good,
+                onChange = vm::setReadyMinKbps,
+            )
+            TStepper(
+                label = "需要几个",
+                value = readyNeed,
+                unit = " 个",
+                range = 1..10,
+                step = 1,
+                color = Seed,
+                onChange = vm::setReadyNeedCount,
+            )
             TSwitch(
-                label = "auto pick fastest",
-                sub = "连接前测速挑最快",
+                label = "连接后维持",
+                sub = "周期复测当前节点，不达标自动换下一个",
+                checked = keepReady,
+                color = Good,
+                onChange = vm::setKeepReady,
+            )
+            if (keepReady) {
+                TStepper(
+                    label = "复测间隔",
+                    value = keepInterval,
+                    unit = "s",
+                    range = 30..1800,
+                    step = 30,
+                    color = Warn,
+                    onChange = vm::setKeepReadyIntervalSec,
+                )
+            }
+
+            // ==================== 高级 ====================
+            GroupHeader("高级")
+            TSwitch(
+                label = "连接前自动挑最快",
+                sub = "连接前测速挑选最快节点",
                 checked = autoPick,
                 color = Seed,
                 onChange = onAutoPickToggle,
             )
             TSwitch(
-                label = "local proxy",
-                sub = if (localProxyRunning) "127.0.0.1:${localProxyPort ?: 8080}" else "off",
+                label = "本地代理",
+                sub = if (localProxyRunning) "127.0.0.1:${localProxyPort ?: 8080}" else "未开启",
                 checked = localProxyRunning,
                 color = Good,
                 onChange = { if (it) onStartLocalProxy() else onStopLocalProxy() },
             )
 
             // ==================== help ====================
-            GroupHeader("help · 新手引导 & 自检清单")
+            GroupHeader("使用引导")
             val helpLines = listOf(
-                "■ 1. HOME → 一键流程  =  抓取源 → 解析订阅 → 验证测速 → 启动 VPN",
-                "■ 2. 节点数量少 → 去 [抓取源] 切到 B 类 (GitHub) 或 C 类 (HTML)，再抓一次",
-                "■ 3. 开了 VPN 仍打不开 Google → 看 LIST 页面的「存活」栏，要 > 0 个节点",
-                "■ 4. 单个节点很快但卡顿 → 开 smart 模式，国内直连不走代理",
-                "■ 5. 某 App 无法联网 → 在 adv - app exclude 把它加到分流排除名单",
-                "■ 6. 自检项（都绿了 = 配置正确）：",
-                "     [●] 节点 ≥ 10 且存活 ≥ 1    [●] 验证速度 > 20 KB/s    [●] 已启动 VPN",
+                "1. 在「节点」页点「抓取公开节点」获取节点，再点「分批探测」验证",
+                "2. 探测到可用节点后，返回「首页」点「连接」建立 VPN 隧道",
+                "3. 不确定配置是否正确：在「节点」页菜单点「链路自检」",
+                "4. 公开节点存活率较低，可导入自备订阅提高可用性",
             )
             Column(Modifier.padding(start = 4.dp, top = 2.dp, bottom = 12.dp)) {
                 helpLines.forEach { ln ->
@@ -252,10 +344,11 @@ fun SettingsScreen(
                 }
             }
 
-            // ==================== about ====================
-            GroupHeader("about")
+            // ==================== 关于 ====================
+            GroupHeader("关于")
+            TNav("崩溃日志", "查看崩溃记录", { showCrashLog = true })
             Text(
-                "Relay $VERSION · local-only proxy client",
+                "Relay v${com.freeproxy.app.BuildConfig.VERSION_NAME} · 本机代理客户端",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 color = OnSurfaceDim,
@@ -264,37 +357,71 @@ fun SettingsScreen(
         }
     }
 
-    // ==================== test url 编辑 ====================
+    if (showCrashLog) {
+        CrashLogDialog(onDismiss = { showCrashLog = false })
+    }
+
+    // ==================== 检测网址 / 目标站点编辑 ====================
     if (showUrlEdit) {
-        var draft by remember { mutableStateOf(testUrl) }
+        var draft by remember { mutableStateOf(shownUrl) }
+        val valid = draft.trim().let {
+            (it.startsWith("http://") || it.startsWith("https://")) &&
+                runCatching { java.net.URI(it).host }.getOrNull().isNullOrBlank().not()
+        }
         AlertDialog(
             containerColor = Surface2,
             shape = RoundedCornerShape(14.dp),
             onDismissRequest = { showUrlEdit = false },
             title = {
-                Text("> test url", color = OnSurface, fontFamily = FontFamily.Monospace)
+                Text("> 检测网址", color = OnSurface, fontFamily = FontFamily.Monospace)
             },
             text = {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    Modifier.fillMaxWidth(),
-                    placeholder = { Text("https://www.google.com", color = OnSurfaceDim) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Seed, unfocusedBorderColor = Outline,
-                    ),
-                )
+                Column {
+                    Text(
+                        "可填任意 http/https 网址；保存后即为「够用标准」的目标，探测与测速统一使用它",
+                        color = OnSurfaceDim, fontSize = 11.sp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        Modifier.fillMaxWidth(),
+                        placeholder = { Text("https://example.com", color = OnSurfaceDim) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Seed, unfocusedBorderColor = Outline,
+                        ),
+                    )
+                    if (draft.isNotBlank() && !valid) {
+                        Text(
+                            "请输入完整的 http:// 或 https:// 网址",
+                            color = Bad, fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                }
             },
             confirmButton = {
-                TextButton(onClick = { vm.setTestUrl(draft.trim()); showUrlEdit = false }) {
-                    Text("[SAVE]", color = Seed, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                TextButton(onClick = {
+                    val u = draft.trim().trimEnd('/')
+                    if (!valid) return@TextButton
+                    vm.setCustomTargetUrl(u)
+                    val preset = when (u) {
+                        "https://www.google.com" -> "google"
+                        "https://github.com" -> "github"
+                        "https://www.facebook.com" -> "facebook"
+                        else -> "custom"
+                    }
+                    vm.setTargetSite(preset)
+                    showUrlEdit = false
+                }, enabled = valid) {
+                    Text("保存", color = Seed, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showUrlEdit = false }) {
-                    Text("[ESC]", color = OnSurfaceDim, fontFamily = FontFamily.Monospace)
+                    Text("取消", color = OnSurfaceDim)
                 }
             },
         )
@@ -321,7 +448,7 @@ fun SettingsScreen(
             shape = RoundedCornerShape(14.dp),
             onDismissRequest = { showAppPicker = false },
             title = {
-                Text("> exclude apps", color = OnSurface, fontFamily = FontFamily.Monospace)
+                Text("> 应用直连", color = OnSurface, fontFamily = FontFamily.Monospace)
             },
             text = {
                 Column {
@@ -341,7 +468,7 @@ fun SettingsScreen(
                                 .padding(14.dp)
                         ) {
                             Column {
-                                Text("> need app-list permission",
+                                Text("> 需要应用列表权限",
                                     color = Warn, fontWeight = FontWeight.Bold, fontSize = 12.sp,
                                     fontFamily = FontFamily.Monospace)
                                 Spacer(Modifier.height(6.dp))
@@ -367,7 +494,7 @@ fun SettingsScreen(
                                         .padding(vertical = 10.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("> grant", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                                    Text("> 去授权", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
                                         fontFamily = FontFamily.Monospace)
                                 }
                             }
@@ -376,7 +503,7 @@ fun SettingsScreen(
                         OutlinedTextField(
                             value = query,
                             onValueChange = { query = it },
-                            placeholder = { Text("search app…", color = OnSurfaceDim, fontFamily = FontFamily.Monospace) },
+                            placeholder = { Text("搜索应用…", color = OnSurfaceDim) },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp),
@@ -386,19 +513,20 @@ fun SettingsScreen(
                         )
                         Spacer(Modifier.height(8.dp))
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                if (showSystem) "[●]" else "[○]",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (showSystem) Seed else OnSurfaceMute,
-                                modifier = Modifier
+                            Box(
+                                Modifier
                                     .clip(RoundedCornerShape(6.dp))
                                     .clickable { showSystem = !showSystem }
                                     .padding(horizontal = 2.dp),
-                            )
+                            ) {
+                                RelayRadio(
+                                    selected = showSystem,
+                                    activeColor = Seed,
+                                    inactiveColor = OnSurfaceMute,
+                                )
+                            }
                             Spacer(Modifier.width(8.dp))
-                            Text("system", color = OnSurface, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                            Text("系统应用", color = OnSurface, fontSize = 11.sp)
                             Spacer(Modifier.weight(1f))
                             Text("${draft.size}/${filtered.size}", color = OnSurfaceDim, fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace)
@@ -408,7 +536,7 @@ fun SettingsScreen(
                             .background(Surface3)) {
                             Column(Modifier.verticalScroll(rememberScrollState())) {
                                 if (filtered.isEmpty()) {
-                                    Text("> no match", Modifier.padding(16.dp), color = OnSurfaceDim,
+                                    Text("> 无匹配应用", Modifier.padding(16.dp), color = OnSurfaceDim,
                                         fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                                 } else {
                                     filtered.forEach { app: AppEntry ->
@@ -423,14 +551,16 @@ fun SettingsScreen(
                                                 .padding(horizontal = 6.dp, vertical = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            Text(
-                                                if (checked) "[○]" else "[ ]",
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 14.sp,
-                                                fontWeight = if (checked) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (checked) Seed else OnSurfaceMute,
-                                                modifier = Modifier.width(36.dp),
-                                            )
+                                            Box(
+                                                Modifier.width(36.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                RelayRadio(
+                                                    selected = checked,
+                                                    activeColor = Seed,
+                                                    inactiveColor = OnSurfaceMute,
+                                                )
+                                            }
                                             Column(Modifier.weight(1f)) {
                                                 Text(app.label, color = OnSurface, fontSize = 13.sp)
                                                 Text(app.pkg, color = OnSurfaceDim, fontSize = 10.5.sp,
@@ -449,12 +579,12 @@ fun SettingsScreen(
                     TextButton(onClick = {
                         vm.setExcludedApps(draft.toSet())
                         showAppPicker = false
-                    }) { Text("[SAVE]", color = Seed, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) }
+                    }) { Text("保存", color = Seed, fontWeight = FontWeight.Bold) }
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showAppPicker = false }) {
-                    Text("[ESC]", color = OnSurfaceDim, fontFamily = FontFamily.Monospace)
+                    Text("取消", color = OnSurfaceDim)
                 }
             }
         )
@@ -509,7 +639,7 @@ private fun TNav(label: String, value: String, onClick: () -> Unit) {
     }
 }
 
-/** 开关行：`[●]/[○] label` + sub */
+/** 开关行：矢量指示器 + 标题 + 副标题 */
 @Composable
 private fun TSwitch(
     label: String,
@@ -525,14 +655,9 @@ private fun TSwitch(
             .padding(horizontal = 4.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            if (checked) "[●]" else "[○]",
-            fontFamily = FontFamily.Monospace,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (checked) color else OnSurfaceMute,
-            modifier = Modifier.width(32.dp),
-        )
+        Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) {
+            RelayRadio(selected = checked, activeColor = color, inactiveColor = OnSurfaceMute)
+        }
         Column(Modifier.weight(1f)) {
             Text(
                 label,
@@ -569,15 +694,15 @@ private fun TStepper(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "[-]",
-            fontFamily = FontFamily.Monospace,
-            fontSize = 13.sp,
+            "−",
+            fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
-            color = OnSurfaceDim,
+            color = if (value - step >= range.first) OnSurface else OnSurfaceMute,
             modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(8.dp))
+                .border(0.5.dp, Outline.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
                 .clickable(enabled = value - step >= range.first) { onChange(value - step) }
-                .padding(horizontal = 6.dp, vertical = 4.dp),
+                .padding(horizontal = 10.dp, vertical = 2.dp),
         )
         Spacer(Modifier.width(4.dp))
         Text(
@@ -597,15 +722,15 @@ private fun TStepper(
         )
         Spacer(Modifier.width(4.dp))
         Text(
-            "[+]",
-            fontFamily = FontFamily.Monospace,
-            fontSize = 13.sp,
+            "+",
+            fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
-            color = OnSurfaceDim,
+            color = if (value + step <= range.last) OnSurface else OnSurfaceMute,
             modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(8.dp))
+                .border(0.5.dp, Outline.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
                 .clickable(enabled = value + step <= range.last) { onChange(value + step) }
-                .padding(horizontal = 6.dp, vertical = 4.dp),
+                .padding(horizontal = 10.dp, vertical = 2.dp),
         )
     }
 }

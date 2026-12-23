@@ -26,12 +26,19 @@ android {
         applicationId = "com.freeproxy.app"
         minSdk = 24
         targetSdk = 33
-        versionCode = 19
-        versionName = "2.0.0"
+        versionCode = 20
+        versionName = "3.3.2"
         vectorDrawables { useSupportLibrary = true }
 
         // sing-box 原生库只保留 arm64（现代安卓手机），APK 体积大幅下降
         ndk { abiFilters += listOf("arm64-v8a") }
+    }
+
+    testOptions {
+        unitTests {
+            // 使用 testImplementation 引入的真实 org.json，而不是 Android 的空壳实现
+            isReturnDefaultValues = false
+        }
     }
 
     signingConfigs {
@@ -69,6 +76,7 @@ android {
     buildFeatures {
         compose = true
         viewBinding = true
+        buildConfig = true
     }
 
     composeOptions { kotlinCompilerExtensionVersion = "1.5.8" }
@@ -133,6 +141,9 @@ dependencies {
     implementation("com.google.mlkit:barcode-scanning:17.2.0")
 
     testImplementation("junit:junit:4.13.2")
+    // Android 的 org.json 在 JVM 单元测试里是空壳（所有方法抛 "not mocked"），
+    // 解析器大量使用 JSONObject，必须提供真实实现才能测。
+    testImplementation("org.json:json:20231013")
     androidTestImplementation("androidx.test.ext:junit:1.1.5")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.1")
     debugImplementation("androidx.compose.ui:ui-tooling")

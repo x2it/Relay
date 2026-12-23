@@ -269,7 +269,11 @@ object OkHttpFactory {
         if (n < 2 || h[0].toInt() != 0x05) throw IllegalStateException("SOCKS5: bad greeting reply")
         if (h[1].toInt() == 0x02) {
             // RFC 1929 Username/Password auth
-            val u = user!!.toByteArray(); val p = pass!!.toByteArray()
+            // 不能用 !!：authNeeded 只保证 user 非空，pass 仍可能为 null，
+            // 服务端要求认证时直接 NPE 崩溃。这里显式校验并按协议拒绝。
+            val u = user?.toByteArray()
+                ?: throw IllegalStateException("SOCKS5: 服务端要求认证但未配置用户名")
+            val p = pass?.toByteArray() ?: ByteArray(0)
             if (u.size > 255 || p.size > 255) throw IllegalStateException("SOCKS5: user/pass too long")
             out.write(byteArrayOf(0x01, u.size.toByte()) + u + byteArrayOf(p.size.toByte()) + p)
             out.flush()

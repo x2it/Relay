@@ -20,7 +20,7 @@ private val Context.dataStore by preferencesDataStore(name = "user_prefs")
 class UserPreferences(private val ctx: Context) {
 
     companion object {
-        private val KEY_TEST_URL = stringPreferencesKey("test_url")
+        private val KEY_CUSTOM_TARGET_URL = stringPreferencesKey("custom_target_url")
         private val KEY_TEST_TIMEOUT = intPreferencesKey("test_timeout")
         private val KEY_CONNECT_TIMEOUT = intPreferencesKey("connect_timeout")
         private val KEY_AUTO_RECONNECT = stringPreferencesKey("auto_reconnect")
@@ -34,11 +34,12 @@ class UserPreferences(private val ctx: Context) {
         private val KEY_AUTO_PICK_TOP_N = intPreferencesKey("auto_pick_top_n")
         private val KEY_RETEST_INTERVAL_MIN = intPreferencesKey("retest_interval_min")
         private val KEY_VALIDATION_CONCURRENCY = intPreferencesKey("validation_concurrency")
-        private val KEY_TEST_URL_DEFAULT = "https://www.google.com"
-    }
-
-    val testUrl: Flow<String> = ctx.dataStore.data.map {
-        it[KEY_TEST_URL] ?: KEY_TEST_URL_DEFAULT
+        private val KEY_TARGET_SITE = stringPreferencesKey("target_site")
+        private val KEY_READY_MAX_LATENCY = intPreferencesKey("ready_max_latency_ms")
+        private val KEY_READY_MIN_KBPS = intPreferencesKey("ready_min_kbps")
+        private val KEY_READY_NEED = intPreferencesKey("ready_need_count")
+        private val KEY_KEEP_READY = booleanPreferencesKey("keep_ready")
+        private val KEY_KEEP_READY_INTERVAL = intPreferencesKey("keep_ready_interval_sec")
     }
 
     val testTimeoutMs: Flow<Int> = ctx.dataStore.data.map {
@@ -75,7 +76,12 @@ class UserPreferences(private val ctx: Context) {
         it[KEY_AUTO_PICK_BEFORE_CONNECT] ?: false
     }
 
-    suspend fun setTestUrl(url: String) = ctx.dataStore.edit { it[KEY_TEST_URL] = url }
+    /** 自定义目标网址（仅当目标站点选「自定义」时生效），默认留空 */
+    val customTargetUrl: Flow<String> = ctx.dataStore.data.map {
+        it[KEY_CUSTOM_TARGET_URL] ?: ""
+    }
+    suspend fun setCustomTargetUrl(url: String) =
+        ctx.dataStore.edit { it[KEY_CUSTOM_TARGET_URL] = url.trim() }
     suspend fun setTestTimeout(ms: Int) = ctx.dataStore.edit { it[KEY_TEST_TIMEOUT] = ms }
     suspend fun setConnectTimeout(ms: Int) = ctx.dataStore.edit { it[KEY_CONNECT_TIMEOUT] = ms }
     suspend fun setAutoReconnect(v: Boolean) = ctx.dataStore.edit { it[KEY_AUTO_RECONNECT] = v.toString() }
@@ -121,6 +127,52 @@ class UserPreferences(private val ctx: Context) {
     }
     suspend fun setAutoPickTopN(v: Int) =
         ctx.dataStore.edit { it[KEY_AUTO_PICK_TOP_N] = v.coerceIn(3, 20) }
+
+    // ========================================================================
+    // 够用标准（satisficing）：目标站点 + 达标线 + 维持
+    // ========================================================================
+
+    /** 目标站点：google / youtube / facebook */
+    val targetSite: Flow<String> = ctx.dataStore.data.map {
+        it[KEY_TARGET_SITE] ?: "google"
+    }
+    suspend fun setTargetSite(v: String) =
+        ctx.dataStore.edit { it[KEY_TARGET_SITE] = v }
+
+    /** 达标延迟上限（ms），默认 1500 */
+    val readyMaxLatencyMs: Flow<Int> = ctx.dataStore.data.map {
+        (it[KEY_READY_MAX_LATENCY] ?: 1500).coerceIn(100, 30_000)
+    }
+    suspend fun setReadyMaxLatencyMs(v: Int) =
+        ctx.dataStore.edit { it[KEY_READY_MAX_LATENCY] = v.coerceIn(100, 30_000) }
+
+    /** 达标速度下限（KB/s），默认 200：连通但极慢等于不可用，不能留空或默认 0 */
+    val readyMinKbps: Flow<Int> = ctx.dataStore.data.map {
+        (it[KEY_READY_MIN_KBPS] ?: 200).coerceIn(0, 100_000)
+    }
+    suspend fun setReadyMinKbps(v: Int) =
+        ctx.dataStore.edit { it[KEY_READY_MIN_KBPS] = v.coerceIn(0, 100_000) }
+
+    /** 需要几个达标节点（默认 2：留一个冗余便于失效秒切） */
+    val readyNeedCount: Flow<Int> = ctx.dataStore.data.map {
+        (it[KEY_READY_NEED] ?: 2).coerceIn(1, 20)
+    }
+    suspend fun setReadyNeedCount(v: Int) =
+        ctx.dataStore.edit { it[KEY_READY_NEED] = v.coerceIn(1, 20) }
+
+    /** 连接后是否自动维持（失效自动换节点） */
+    val keepReady: Flow<Boolean> = ctx.dataStore.data.map {
+        it[KEY_KEEP_READY] ?: true
+    }
+    suspend fun setKeepReady(v: Boolean) =
+        ctx.dataStore.edit { it[KEY_KEEP_READY] = v }
+
+    /** 维持复测间隔（秒），默认 120 */
+    val keepReadyIntervalSec: Flow<Int> = ctx.dataStore.data.map {
+        (it[KEY_KEEP_READY_INTERVAL] ?: 120).coerceIn(20, 3600)
+    }
+    suspend fun setKeepReadyIntervalSec(v: Int) =
+        ctx.dataStore.edit { it[KEY_KEEP_READY_INTERVAL] = v.coerceIn(20, 3600) }
 
     /**
      * 代理URL快捷格式：scheme://user:pass@host:port

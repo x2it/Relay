@@ -121,6 +121,8 @@ def select_nodes(proxies: Iterable[Dict], target: str = "clash",
     allowed = CAPABILITY.get(target, set())
     notes: List[str] = []
     skipped_proto: Dict[str, int] = {}
+    skipped_slow = 0
+    skipped_no_speed = 0
     kept: List[Dict] = []
 
     for p in proxies:
@@ -135,14 +137,27 @@ def select_nodes(proxies: Iterable[Dict], target: str = "clash",
         if max_latency_ms and (p.get("latency_ms") or 99999) > max_latency_ms:
             continue
         spd = p.get("speed_kbps") or 0.0
-        if min_speed_kbps > 0 and spd > 0 and spd < min_speed_kbps:
-            continue
+        if min_speed_kbps > 0:
+            # 速度是硬门槛：没测过速度（0 / None）的节点一律不导出。
+            # 旧逻辑的 `spd > 0` 条件会把「从未测速」的节点当成合格放行，
+            # 第三方客户端拿到后大概率连不上，白白浪费用户的信任。
+            if spd < min_speed_kbps:
+                if spd <= 0:
+                    skipped_no_speed += 1
+                else:
+                    skipped_slow += 1
+                continue
         kept.append(p)
 
     kept.sort(key=score)
     if skipped_proto:
         detail = "、".join(f"{k.upper()}×{v}" for k, v in sorted(skipped_proto.items()))
         notes.append(f"{TARGETS.get(target, (target,))[0]} 不支持以下协议，已跳过：{detail}")
+    if skipped_no_speed:
+        notes.append(f"{skipped_no_speed} 个节点尚未测速，已跳过"
+                     f"（先在 Relay 里测速，达标后才导出）")
+    if skipped_slow:
+        notes.append(f"{skipped_slow} 个节点速度低于 {min_speed_kbps:g} KB/s，已跳过")
     if top and len(kept) > top:
         notes.append(f"共 {len(kept)} 个可用节点，按 Relay 评分只导出前 {top} 个")
         kept = kept[:top]
@@ -671,11 +686,24 @@ def build_singbox(proxies: List[Dict], mixed_port: int = 2080, smart: bool = Tru
 
 # ---------------------------------------------------------------- 统一入口
 
+# 导出给第三方客户端时的默认质量门槛。
+# 必须与选路口径（core/ready.py）一致：能连通但网速不达标的节点对用户没有价值，
+# 导出去只会让 Clash Verge / Shadowrocket 里一堆「测速 0」的节点，
+# 用户会以为是导出功能坏了。默认不留空。
+DEFAULT_EXPORT_MAX_LATENCY_MS = 1500
+DEFAULT_EXPORT_MIN_KBPS = 200.0
+
+
 def build(target: str, proxies: List[Dict], *, only_alive: bool = True,
-          require_https: bool = False, max_latency_ms: int = 0,
-          min_speed_kbps: float = 0.0, top: int = 0,
+          require_https: bool = False,
+          max_latency_ms: int = DEFAULT_EXPORT_MAX_LATENCY_MS,
+          min_speed_kbps: float = DEFAULT_EXPORT_MIN_KBPS, top: int = 0,
           smart: bool = True, mixed_port: int = 7890) -> Tuple[str, str, List[str]]:
     """生成订阅内容。
+
+    默认门槛与「够用标准」同口径：延迟 ≤ 1500ms、速度 ≥ 200 KB/s，
+    保证第三方客户端继承到的就是 Relay 判定为「够用」的线路。
+    调用方显式传 0 表示「不设限」，用于排查或特殊需求。
 
     返回 (正文, Content-Type, 说明列表)。target 非法时抛 ValueError。
     """

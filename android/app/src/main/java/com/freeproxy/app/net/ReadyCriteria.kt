@@ -1,0 +1,125 @@
+package com.freeproxy.app.net
+
+import com.freeproxy.app.data.model.AnonymityLevel
+import com.freeproxy.app.data.model.ProxyInfo
+import kotlin.math.log2
+import kotlin.math.max
+
+/**
+ * 目标站点：用户真正想访问的网站。
+ *
+ * 「能不能用」以目标站点为准，而不是以「代理通不通」为准：
+ * 代理只是手段，达标即停，不必为了找代理而找代理。
+ * 每个预设自带真实检测网址；选「自定义」时可填写任意网址，
+ * 不再需要单独维护一个重复的 test url 设置。
+ */
+enum class TargetSite(val id: String, val label: String, val defaultUrl: String) {
+    GOOGLE("google", "Google", "https://www.google.com/"),
+    GITHUB("github", "GitHub", "https://github.com/"),
+    FACEBOOK("facebook", "Facebook", "https://www.facebook.com/"),
+    CUSTOM("custom", "自定义", "");
+
+    companion object {
+        fun from(id: String?): TargetSite = values().firstOrNull { it.id == id } ?: GOOGLE
+    }
+}
+
+/**
+ * 够用标准（satisficing bar）：达到即视为可用，不再继续搜寻。
+ *
+ * 默认值必须为「能正常访问 Google」预设好，用户不需要填任何参数：
+ * - 目标站点默认 Google；
+ * - 延迟上限 1500ms —— 网页首屏可接受，超过即视为不够用；
+ * - 速度下限 200 KB/s —— 打开搜索结果与图片的最低流畅线，不能为 0；
+ * - 需要 2 个 —— 留一个冗余，失效时可直接切换不必重新搜寻。
+ */
+data class ReadyBar(
+    val site: TargetSite = TargetSite.GOOGLE,
+    val url: String = site.defaultUrl,
+    val maxLatencyMs: Long = DEFAULT_MAX_LATENCY_MS,
+    val minKbps: Long = DEFAULT_MIN_KBPS,
+    val needCount: Int = DEFAULT_NEED,
+) {
+    /** 实际检测网址：自定义站取用户输入，预设站取内置网址 */
+    val targetUrl: String get() = if (site == TargetSite.CUSTOM) url.trim() else site.defaultUrl
+
+    /** 写入 lastSitesOk 的站点标记，用于复用已达标的探测结果 */
+    val targetKey: String
+        get() = if (site == TargetSite.CUSTOM) "custom:${hostOf(targetUrl)}" else site.id
+
+    fun normalized(): ReadyBar = copy(
+        url = targetUrl,
+        maxLatencyMs = maxLatencyMs.coerceIn(100L, 30_000L),
+        // 速度下限不允许被「归一化」成 0：0 会被误当成「不限」而放行慢节点
+        minKbps = minKbps.coerceIn(1L, 100_000L),
+        needCount = needCount.coerceIn(1, 20),
+    )
+
+    fun describe(): String = buildString {
+        append("目标 ${if (site == TargetSite.CUSTOM) targetUrl else site.label}")
+        append(" · 延迟 ≤ ${maxLatencyMs}ms")
+        append(" · 速度 ≥ ${minKbps} KB/s")
+        append(" · 需要 $needCount 个")
+    }
+
+    companion object {
+        const val DEFAULT_MAX_LATENCY_MS = 1500L
+        const val DEFAULT_MIN_KBPS = 200L
+        const val DEFAULT_NEED = 2
+
+        fun hostOf(url: String): String = runCatching {
+            java.net.URI(url).host
+        }.getOrNull()?.lowercase().orEmpty()
+    }
+}
+
+/** 节点是否真实可达目标站点（读库中已有的验证结果，不重复探测）。 */
+fun ProxyInfo.reaches(bar: ReadyBar): Boolean {
+    val keys = lastSitesOk.split(',').map { it.trim() }.toSet()
+    return when (bar.site) {
+        TargetSite.GOOGLE -> validGoogle || "google" in keys
+        TargetSite.GITHUB -> validYoutube || "github" in keys
+        TargetSite.FACEBOOK -> validFacebook || "facebook" in keys
+        TargetSite.CUSTOM -> bar.targetKey.isNotBlank() && bar.targetKey in keys
+    }
+}
+
+/** 节点是否达到「够用标准」。 */
+fun ProxyInfo.meetsBar(bar: ReadyBar): Boolean {
+    if (!reaches(bar)) return false
+    val lat = latencyMs ?: return false
+    if (lat > bar.maxLatencyMs) return false
+    // 速度是硬门槛：没测过速度（null / 0）一律视为不达标。
+    val kbps = downloadKbps ?: return false
+    if (kbps < bar.minKbps) return false
+    return true
+}
+
+/**
+ * 就绪评分：把「更有价值的参数」合成一个可比较的分数（0~1）。
+ */
+fun ProxyInfo.readyScore(): Double {
+    val siteBonus = (if (validGoogle) 0.34 else 0.0) +
+        (if (validYoutube) 0.33 else 0.0) +
+        (if (validFacebook) 0.33 else 0.0)
+    val total = workCount + failCount
+    val rate = if (total == 0) 0.0 else workCount.toDouble() / total
+    val confidence = (total.coerceAtMost(10) / 10.0)
+    val stability = rate * confidence + 0.5 * (1 - confidence)
+    val lat = latencyMs?.let { ((2000.0 - it) / 2000.0).coerceIn(0.0, 1.0) } ?: 0.0
+    val sp = (log2(max(downloadKbps ?: 0L, 1L).toDouble()) / 12.0).coerceIn(0.0, 1.0)
+    val privacy = (if (anonymity == AnonymityLevel.ELITE) 0.6 else 0.0) +
+        (if (type.isEncryptedNode) 0.4 else 0.0)
+    return siteBonus * 0.35 + stability * 0.30 + lat * 0.20 + sp * 0.10 + privacy * 0.05
+}
+
+/** 一键找可用的结果。 */
+data class ReadyOutcome(
+    val ready: List<ProxyInfo>,
+    val probed: Int,
+    val reused: Int,
+    val stoppedEarly: Boolean,
+    val message: String,
+) {
+    val best: ProxyInfo? get() = ready.firstOrNull()
+}

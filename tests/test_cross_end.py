@@ -1,0 +1,201 @@
+# -*- coding: utf-8 -*-
+"""跨端一致性与「无假链接 / 无假描述」守卫（docs/18）。
+
+不需要 Tk 或 Android SDK，只做源码结构断言，可在 CI 直接跑。
+"""
+import io
+import os
+import re
+
+import config
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ANDROID = os.path.join(ROOT, "android", "app", "src", "main")
+WEB = os.path.join(ROOT, "console", "web")
+DOCS = os.path.join(ROOT, "docs")
+
+
+def _read(*parts):
+    with io.open(os.path.join(*parts), encoding="utf-8") as f:
+        return f.read()
+
+
+def _android_sources():
+    out = []
+    for base, _, files in os.walk(os.path.join(ANDROID, "java")):
+        for name in files:
+            if name.endswith(".kt"):
+                out.append(os.path.join(base, name))
+    return out
+
+
+def test_version_single_source():
+    """桌面 / Web / CLI / MCP / Android 版本号必须一致，且 Android 无硬编码旧版本。"""
+    ver = config.APP_VERSION
+    gradle = _read(ROOT, "android", "app", "build.gradle.kts")
+    assert f'versionName = "{ver}"' in gradle
+    readme = _read(ROOT, "README.md")
+    assert readme.count(f"v{ver}") >= 2
+    for path in _android_sources():
+        src = io.open(path, encoding="utf-8").read()
+        assert 'appVersion = "2.0.0"' not in src, path
+        assert 'VERSION = "v2.0.0"' not in src, path
+
+
+def test_android_no_ascii_pseudo_glyphs_or_question_marks():
+    """docs/16 字形政策：禁止 ASCII 伪图标与 ?? 地区占位。"""
+    banned = ("[ ]", "[○]", "[●]", "[HOME]", "[LIST]", "[CONF]",
+              "> proxy list", "[SCAN]", '"??"')
+    for path in _android_sources():
+        src = io.open(path, encoding="utf-8").read()
+        for token in banned:
+            assert token not in src, f"{path} 含禁用占位 {token}"
+
+
+def test_docs_index_complete_and_unique():
+    """docs/README.md 必须覆盖全部文档，且编号不重复。"""
+    index = _read(DOCS, "README.md")
+    files = sorted(f for f in os.listdir(DOCS) if f.endswith(".md") and f != "README.md")
+    for f in files:
+        assert f"({f})" in index, f"文档索引缺失 {f}"
+    nums = [f[:2] for f in files]
+    assert len(nums) == len(set(nums)), "文档编号重复"
+
+
+def test_web_uses_ui_prefix_for_all_assets_and_apis():
+    """Web 前端一律使用 /ui 前缀，避免子路径挂载时样式与脚本加载失败。"""
+    html = _read(WEB, "index.html")
+    js = _read(WEB, "app.js")
+    for token in ('href="/style.css"', 'src="/app.js"', 'href="/pac"',
+                  'href="/api/', "('/api/", '"/api/', '`/api/', "'/go", '"/go'):
+        assert token not in html, f"index.html 仍含根路径 {token}"
+        assert token not in js, f"app.js 仍含根路径 {token}"
+    assert 'href="/ui/style.css"' in html
+    assert 'src="/ui/app.js"' in html
+
+
+def test_web_no_implementation_jargon_in_ui():
+    """界面不暴露内部实现术语（docs/18）。"""
+    html = _read(WEB, "index.html")
+    assert "Cordis 式可回滚副作用" not in html
+    assert "ctx.effect(acquire, release)" not in html
+
+
+def test_web_calls_match_backend_routes():
+    """前端调用的每个接口都在后端注册，杜绝假链接。"""
+    routes = set()
+    files = [os.path.join(ROOT, "console", "api.py")]
+    plugins = os.path.join(ROOT, "console", "plugins")
+    for name in os.listdir(plugins):
+        if name.endswith(".py"):
+            files.append(os.path.join(plugins, name))
+    for path in files:
+        src = io.open(path, encoding="utf-8").read()
+        for m, p in re.findall(r'router\.add\(\s*["\'](GET|POST|PUT|DELETE)["\']\s*,\s*["\']([^"\']+)["\']', src):
+            routes.add((m, p))
+
+    js = _read(WEB, "app.js")
+    paths = {m.group(1) for m in re.finditer(r"['\"`](/ui/api/[^'\"`?$]+)['\"`]", js)
+             if "${" not in m.group(1)}
+    calls = set()
+    for p in paths:
+        m = "GET"
+        hit = re.search(re.escape(p) + r"['\"`]\s*,\s*\{\s*method:\s*['\"](GET|POST)['\"]", js)
+        if hit:
+            m = hit.group(1)
+        calls.add((m, p[3:]))
+
+    def _match(call_p, route_p):
+        a, b = call_p.split("/"), route_p.split("/")
+        return len(a) == len(b) and all(y.startswith(":") or x == y for x, y in zip(a, b))
+
+    for m, p in calls:
+        assert any(rm == m and _match(p, rp) for rm, rp in routes), f"前端调用未注册：{m} {p}"
+
+
+def test_android_long_tasks_are_cancellable_and_never_stick():
+    """docs/18 §8：长任务必须可真正取消、状态必复位、单条有硬超时。"""
+    vm = _read(ANDROID, "java", "com", "freeproxy", "app", "ui", "ProxyListViewModel.kt")
+    # 统一任务入口 + finally 复位
+    assert "private fun launchTask(" in vm
+    assert "finally {" in vm
+    assert "busy.value = false" in vm
+    # 取消必须是真正 cancel，而不是只置标志位
+    assert "activeJob?.cancel()" in vm
+    assert "scanCancelled" not in vm, "禁止用标志位伪装取消"
+    # 单条硬超时兜底
+    assert "withTimeout(HARD_TIMEOUT_MS)" in vm
+    # 一次性配置读取禁止用抛异常中断 collect 的写法
+    assert "throw kotlinx.coroutines.CancellationException" not in vm
+    assert "withTimeoutOrNull" in vm
+    # ViewModel 清理时取消在途任务
+    assert "override fun onCleared()" in vm
+
+
+def test_android_list_is_paginated_and_sorted_off_main_thread():
+    """docs/18 §8：过滤排序不得阻塞主线程，列表必须分页。"""
+    vm = _read(ANDROID, "java", "com", "freeproxy", "app", "ui", "ProxyListViewModel.kt")
+    assert "withContext(Dispatchers.Default)" in vm
+    assert "PAGE_STEP" in vm
+    assert "fun loadMore()" in vm
+    screen = _read(ANDROID, "java", "com", "freeproxy", "app", "ui", "screens", "ProxyListScreen.kt")
+    assert "onLoadMore" in screen
+    assert "加载更多" in screen
+
+
+def test_android_no_dead_callbacks_or_fake_entries():
+    """docs/18 §9：不允许「参数存在但未接线」的空实现，也不允许空注释占位入口。"""
+    for path in _android_sources():
+        src = io.open(path, encoding="utf-8").read()
+        assert "/* Screen 内部控制" not in src, f"{path} 含空实现入口"
+        assert "TODO()" not in src, f"{path} 含未实现入口"
+    screen = _read(ANDROID, "java", "com", "freeproxy", "app", "ui", "screens", "ProxyListScreen.kt")
+    # 危险操作必须二次确认
+    assert "showClearConfirm" in screen
+    assert "确认清空" in screen
+
+
+def test_satisficing_bar_is_shared_across_ends():
+    """docs/18 §10：目标站点与够用标准两端同口径，且必须「复用优先 + 达标即停」。"""
+    from core import ready as desk
+
+    # 桌面端
+    assert set(desk.SITES) == {"google", "github", "facebook"}
+    assert desk.ReadyBar().site == "google"
+    src = _read(ROOT, "core", "ready.py")
+    assert "ready_from_pool" in src and "stopped_early" in src
+    assert "_test_connect_tunnel" in src, "站点可达必须走真实 CONNECT 隧道"
+
+    # Android 端
+    kt = _read(ANDROID, "java", "com", "freeproxy", "app", "net", "ReadyCriteria.kt")
+    for token in ("enum class TargetSite", "data class ReadyBar", "meetsBar", "readyScore"):
+        assert token in kt, f"Android 缺少 {token}"
+    finder = _read(ANDROID, "java", "com", "freeproxy", "app", "net", "ReadyFinder.kt")
+    assert "readyFromPool" in finder, "必须先复用池中达标节点"
+    assert "stoppedEarly" in finder, "必须达标即停"
+    assert "testTarget" in _read(ANDROID, "java", "com", "freeproxy", "app", "net", "ValidationTester.kt"), "必须按目标网址真实探测"
+
+    # 两端默认目标一致
+    assert desk.ReadyBar().site == "google"
+
+
+def test_android_watchdog_maintains_ready_node():
+    """docs/18 §10：连接后必须维持，失效自动换节点。"""
+    wd = _read(ANDROID, "java", "com", "freeproxy", "app", "net", "ReadyWatchdog.kt")
+    assert "verifyStillReady" in wd
+    assert "readyFromPool" in wd
+    assert "onSwitch" in wd
+    home = _read(ANDROID, "java", "com", "freeproxy", "app", "ui", "HomeViewModel.kt")
+    assert "startWatchdogIfNeeded" in home
+    assert "stopWatchdog" in home
+    assert "watchdog.stop()" in home, "ViewModel 清理时必须停止维持"
+
+
+def test_ui_exposes_target_site_and_bar_settings():
+    """用户必须能改目标站点与达标线，且一键入口可见。"""
+    settings = _read(ANDROID, "java", "com", "freeproxy", "app", "ui", "screens", "SettingsScreen.kt")
+    for token in ("够用标准", "GitHub", "Facebook", "自定义", "检测网址", "延迟上限", "速度下限", "需要几个", "连接后维持"):
+        assert token in settings, f"设置页缺少 {token}"
+    screen = _read(ANDROID, "java", "com", "freeproxy", "app", "ui", "screens", "ProxyListScreen.kt")
+    assert "找可用" in screen, "一键找可用必须在节点页可见"
+    assert "onFindReady" in screen

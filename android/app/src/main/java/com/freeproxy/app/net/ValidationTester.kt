@@ -32,9 +32,11 @@ data class ValResult(
     val ok: Boolean,              // 整体是否通过（达到要求的最高层级）
     val okL1: Boolean = false,    // L1 TCP 握手成功
     val okL2: Boolean = false,    // L2 HTTP 明文代理成功
-    val okL3: Boolean = false,    // L3 HTTPS (Google) 成功
-    val okYt: Boolean = false,    // L4 YouTube 可达
-    val okFb: Boolean = false,    // L4 Facebook 可达
+    val okL3: Boolean = false,    // L3 HTTPS 目标站点成功
+    val okYt: Boolean = false,    // 预设 GitHub 可达（沿用历史列名，语义为 GitHub）
+    val okFb: Boolean = false,    // 预设 Facebook 可达
+    val okTarget: Boolean = false, // 当前自定义目标网址可达
+    val targetKey: String? = null, // 写入 lastSitesOk 的站点标记（含自定义 host）
     val latencyMs: Long? = null,  // L1 或首次有效响应延迟
     val downloadKbps: Long? = null, // 推算下载速度（若读取了 body）
     val failReason: String? = null,  // 规范化失败原因
@@ -54,8 +56,10 @@ class ValidationTester(private val baseClient: OkHttpClient) {
     companion object {
         private const val HTTPBIN_IP = "http://httpbin.org/ip"
         private const val GOOGLE_HOME = "https://www.google.com/"
-        private const val YOUTUBE_M = "https://m.youtube.com/"
+        private const val GITHUB_HOME = "https://github.com/"
         private const val FACEBOOK_COM = "https://www.facebook.com/"
+        /** 测速采样字节数：够算出稳定速率，又不会为测速本身消耗过多流量。 */
+        private const val SPEED_SAMPLE_BYTES = 256 * 1024
 
         private val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36 Relay/1.0"
@@ -69,6 +73,8 @@ class ValidationTester(private val baseClient: OkHttpClient) {
         levels: Set<ValLevel>,
         timeoutMs: Int,
         retries: Int = 1,
+        targetUrl: String = GOOGLE_HOME,
+        targetKey: String? = "google",
     ): ValResult = withContext(Dispatchers.IO) {
         val sortedLevels = levels
             .sortedBy { it.ordinal } // 按 L1→L2→L3→L4 顺序跑
@@ -82,7 +88,9 @@ class ValidationTester(private val baseClient: OkHttpClient) {
                     acc = when (lvl) {
                         ValLevel.L1_TCP -> mergeL(acc, testL1(p, timeoutMs))
                         ValLevel.L2_HTTP -> mergeL(acc, testL2(p, timeoutMs))
-                        ValLevel.L3_HTTPS_GOOGLE -> mergeL(acc, testL3(p, timeoutMs))
+                        ValLevel.L3_HTTPS_GOOGLE -> mergeL(
+                            acc, testTarget(p, targetUrl, timeoutMs, targetKey)
+                        )
                         ValLevel.L4_SITES -> mergeL(acc, testL4(p, timeoutMs))
                     }
                 }
@@ -101,6 +109,7 @@ class ValidationTester(private val baseClient: OkHttpClient) {
                     ok = false,
                     okL1 = acc.okL1, okL2 = acc.okL2, okL3 = acc.okL3,
                     okYt = acc.okYt, okFb = acc.okFb,
+                    okTarget = acc.okTarget, targetKey = acc.targetKey,
                     latencyMs = acc.latencyMs, downloadKbps = acc.downloadKbps,
                     failReason = normalize(t), httpsTunnel = acc.httpsTunnel,
                 )
@@ -117,6 +126,8 @@ class ValidationTester(private val baseClient: OkHttpClient) {
         okL3 = prev.okL3 || next.okL3,
         okYt = prev.okYt || next.okYt,
         okFb = prev.okFb || next.okFb,
+        okTarget = prev.okTarget || next.okTarget,
+        targetKey = next.targetKey ?: prev.targetKey,
         latencyMs = prev.latencyMs ?: next.latencyMs,
         downloadKbps = prev.downloadKbps ?: next.downloadKbps,
         failReason = next.failReason ?: prev.failReason,
@@ -201,10 +212,23 @@ class ValidationTester(private val baseClient: OkHttpClient) {
     //   注意：此处的 httpsTunnel 判定依赖"调用者在 merge 时保留 L2 结果"，
     //   testL3 本身若失败会把 failReason 保留；httpsTunnel 只在"本层失败"时暂置 false
     // ==================================================================
-    suspend fun testL3(p: ProxyInfo, timeoutMs: Int): ValResult = withContext(Dispatchers.IO) {
+    suspend fun testL3(p: ProxyInfo, timeoutMs: Int): ValResult =
+        testTarget(p, GOOGLE_HOME, timeoutMs, "google")
+
+    /**
+     * 通过真实代理隧道访问任意目标网址，并实测吞吐。
+     * 不硬编码任何站点特征词：HTTP 2xx/3xx 且响应体 ≥ 2KB 即视为真实可达，
+     * 兼容 Google / GitHub / Facebook 及用户自定义网址。
+     */
+    suspend fun testTarget(
+        p: ProxyInfo,
+        url: String,
+        timeoutMs: Int,
+        targetKey: String? = null,
+    ): ValResult = withContext(Dispatchers.IO) {
         runCatching {
             val client = OkHttpFactory.clientWithProxy(baseClient, p, timeoutMs)
-            val req = Request.Builder().url(GOOGLE_HOME)
+            val req = Request.Builder().url(url)
                 .header("User-Agent", UA)
                 .header("Cache-Control", "no-cache")
                 .header("Accept-Language", "en-US,en;q=0.9")
@@ -219,57 +243,61 @@ class ValidationTester(private val baseClient: OkHttpClient) {
                     )
                 }
                 val codeOk = resp.code in 200..399
-                val bodyBytes = resp.body?.byteStream()?.use { ins ->
-                    val buf = ByteArray(16 * 1024)
-                    var total = 0
+                val buf = ByteArray(SPEED_SAMPLE_BYTES)
+                var total = 0
+                var firstByteAt = 0L
+                val tRead = System.currentTimeMillis()
+                resp.body?.byteStream()?.use { ins ->
                     var n: Int
-                    while (run { n = ins.read(buf, total, buf.size - total); n != -1 } && total < buf.size) {
+                    while (total < buf.size) {
+                        n = ins.read(buf, total, buf.size - total)
+                        if (n <= 0) break
+                        if (firstByteAt == 0L) firstByteAt = System.currentTimeMillis()
                         total += n
                     }
-                    String(buf, 0, total, Charsets.UTF_8)
-                }.orEmpty()
-                val hasGoogle = bodyBytes.contains("google", ignoreCase = true)
-                if (codeOk && hasGoogle) {
-                    ValResult(
-                        ok = true, okL3 = true, latencyMs = latency,
-                        failReason = null, httpsTunnel = true,
-                    )
-                } else {
-                    // HTTPS 访问失败：若 HTTP code 不对，归类 code:XXX；否则 TLS/reset/unknown
-                    val reason = if (!codeOk) "code:${resp.code}" else "unknown"
-                    ValResult(
-                        ok = false, okL3 = false, latencyMs = latency,
-                        failReason = reason, httpsTunnel = false,
-                    )
                 }
+                val readSec = ((System.currentTimeMillis() - (if (firstByteAt > 0L) firstByteAt else tRead))
+                    .coerceAtLeast(1L)) / 1000.0
+                val kbps = if (total > 0 && readSec > 0) ((total / 1024.0) / readSec).toLong() else 0L
+                val ok = codeOk && total >= 2048
+                ValResult(
+                    ok = ok, okL3 = ok, okTarget = ok, targetKey = if (ok) targetKey else null,
+                    latencyMs = latency, downloadKbps = kbps,
+                    failReason = if (ok) null else if (!codeOk) "code:${resp.code}" else "unknown",
+                    httpsTunnel = ok,
+                )
             }
         }.getOrElse { t ->
             ValResult(
                 ok = false, okL3 = false, failReason = normalize(t),
-                httpsTunnel = false, // 只要抛异常，就认为 HTTPS 隧道能力可疑
+                httpsTunnel = false,
             )
         }
     }
 
     // ==================================================================
-    // L4：并行跑 YouTube Mobile + Facebook 首页
+    // L4：并行跑 GitHub + Facebook 首页
     //   任一站点：code in 200..399 OR body bytes >= 10KB => ok
     // ==================================================================
     suspend fun testL4(p: ProxyInfo, timeoutMs: Int): ValResult = withContext(Dispatchers.IO) {
-        // 并行：用 runBlocking 内 async（这里已在 Dispatchers.IO，直接用 async）
-        val dYt = async(Dispatchers.IO) { checkSiteOnce(p, YOUTUBE_M, timeoutMs, minBytesOk = 10L * 1024) }
+        val dGh = async(Dispatchers.IO) { checkSiteOnce(p, GITHUB_HOME, timeoutMs, minBytesOk = 10L * 1024) }
         val dFb = async(Dispatchers.IO) { checkSiteOnce(p, FACEBOOK_COM, timeoutMs, minBytesOk = 10L * 1024) }
-        val yt = dYt.await()
+        val gh = dGh.await()
         val fb = dFb.await()
-        // merge
-        val okAny = yt.ok || fb.ok
-        val lat = yt.latencyMs ?: fb.latencyMs
-        val kbps = yt.kbps ?: fb.kbps
-        val reason = listOfNotNull(yt.failReason, fb.failReason).firstOrNull()
+        val okAny = gh.ok || fb.ok
+        val lat = gh.latencyMs ?: fb.latencyMs
+        val kbps = gh.kbps ?: fb.kbps
+        val reason = listOfNotNull(gh.failReason, fb.failReason).firstOrNull()
         ValResult(
             ok = okAny,
             okL1 = false, okL2 = false, okL3 = false,
-            okYt = yt.ok, okFb = fb.ok,
+            okYt = gh.ok, okFb = fb.ok,
+            okTarget = okAny,
+            targetKey = when {
+                gh.ok -> "github"
+                fb.ok -> "facebook"
+                else -> null
+            },
             latencyMs = lat, downloadKbps = kbps,
             failReason = if (okAny) null else (reason ?: "unknown"),
             httpsTunnel = true, // L4 内不重置；由合并逻辑继承 L3 的结论

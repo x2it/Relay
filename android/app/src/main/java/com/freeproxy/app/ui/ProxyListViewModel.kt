@@ -15,17 +15,28 @@ import com.freeproxy.app.net.SpeedTester
 import com.freeproxy.app.net.ValLevel
 import com.freeproxy.app.net.ValResult
 import com.freeproxy.app.net.ValidationTester
+import com.freeproxy.app.net.ReadyBar
+import com.freeproxy.app.net.ReadyFinder
+import com.freeproxy.app.net.TargetSite
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.log2
 import kotlin.math.max
 
@@ -34,7 +45,7 @@ import kotlin.math.max
 // ========================================================================
 enum class SortKey { COMPOSITE, LATENCY, SPEED, SUCCESS, NEWEST }
 
-enum class QuickChip { ALL, USABLE_L2, GOOGLE, YOUTUBE, FACEBOOK, ELITE, HTTPS_TUNNEL, SOCKS5 }
+enum class QuickChip { ALL, USABLE_L2, GOOGLE, GITHUB, FACEBOOK, ELITE, HTTPS_TUNNEL, SOCKS5 }
 
 // ========================================================================
 // ProxyListState 追加字段
@@ -52,8 +63,25 @@ data class ProxyListState(
     val sortKey: SortKey = SortKey.COMPOSITE,
     val activeChips: Set<QuickChip> = emptySet(),
     val countries: Set<String> = emptySet(),
+    /** 验证管线阶段：筛选 / 探测 / 发布（与 docs/18 三端口径一致） */
+    val stage: String = "",
+    val alive: Int = 0,
+    val canCancel: Boolean = false,
+    val hasMore: Boolean = false,
+    val notice: String? = null,
+    /** 筛选后的总条数（未分页），用于标题与底部统计 */
+    val total: Int = 0,
+    /** 筛选后可用条数（workCount ≥ 1） */
+    val usable: Int = 0,
+    /** 当前已渲染条数（分页），避免数万条一次性进 LazyColumn */
+    val shown: Int = 0,
+    /** 列表是否还有更多可加载 */
+    val hasMoreItems: Boolean = false,
+    /** 库中真实总条数（UI 仅加载前 1500 条轻量投影，避免 CursorWindow 溢出） */
+    val dbCount: Int = 0,
 )
 
+@OptIn(kotlinx.coroutines.FlowPreview::class)
 class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
     private val appCtx = getApplication<FreeProxyApp>()
     private val repo: ProxyRepository = appCtx.repository
@@ -76,14 +104,24 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
     private val sortKey = MutableStateFlow(SortKey.COMPOSITE)
     private val activeChips = MutableStateFlow<Set<QuickChip>>(emptySet())
     private val countries = MutableStateFlow<Set<String>>(emptySet())
+    private val scanStage = MutableStateFlow("")
+    private val scanAlive = MutableStateFlow(0)
+    private val scanCanCancel = MutableStateFlow(false)
+    private val scanHasMore = MutableStateFlow(false)
+    private val scanNotice = MutableStateFlow<String?>(null)
+    private val pageSize = MutableStateFlow(PAGE_STEP)
 
-    // combine: 保持原 args 0..8 解包风格不变，追加 3 个 (9..11)
+    // combine: 保持原 args 0..8 解包风格不变，追加状态字段 (9..17)
     @Suppress("UNCHECKED_CAST")
     val state: StateFlow<ProxyListState> =
         combine(
             busy, progressText, progressPct, query, fType, fAnon, fSpeed, testing,
-            repo.observeAll(),
+            // 批量入库/淘汰期间 Room 会高频发射，debounce 合并连续刷新，
+            // 避免每次都全量排序堆积在主线程上导致 ANR/OOM。
+            repo.observeAll().debounce(120),
             sortKey, activeChips, countries,
+            scanStage, scanAlive, scanCanCancel, scanHasMore, scanNotice,
+            pageSize, repo.observeCount(),
         ) { args ->
             val bs = args[0] as Boolean
             val pt = args[1] as String?
@@ -97,29 +135,56 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
             val sk = args[9] as SortKey
             val chips = args[10] as Set<QuickChip>
             val cntrs = args[11] as Set<String>
+            val stg = args[12] as String
+            val alv = args[13] as Int
+            val cancelable = args[14] as Boolean
+            val more = args[15] as Boolean
+            val note = args[16] as String?
+            val page = args[17] as Int
+            val dbc = args[18] as Int
 
-            val filtered = all.asSequence()
-                .filter { ft == null || it.type == ft }
-                .filter { fa == null || it.anonymity == fa }
-                .filter { fs == null || it.speedLevel == fs }
-                .filter { p ->
-                    q.isBlank() ||
-                        p.host.contains(q, true) ||
-                        (p.country ?: "").contains(q, true) ||
-                        (p.source ?: "").contains(q, true)
+            // 过滤 + 排序可能涉及数万条，放到 Default 调度器，避免阻塞主线程造成卡顿/假死；
+            // 单次重排异常只记录日志并回退空列表，绝不冒泡到 StateFlow 收集端导致闪退。
+            val (filtered, usable) = runCatching {
+                withContext(Dispatchers.Default) {
+                    val cntrsUpper = cntrs.map { it.uppercase() }.toSet()
+                    val full = all.asSequence()
+                        .filter { ft == null || it.type == ft }
+                        .filter { fa == null || it.anonymity == fa }
+                        .filter { fs == null || it.speedLevel == fs }
+                        .filter { p ->
+                            q.isBlank() ||
+                                p.host.contains(q, true) ||
+                                (p.country ?: "").contains(q, true) ||
+                                (p.source ?: "").contains(q, true)
+                        }
+                        .applyChips(chips)
+                        .filter { p ->
+                            cntrs.isEmpty() ||
+                                (p.countryCode?.uppercase() ?: "") in cntrsUpper
+                        }
+                        .sortedWith(comparatorFor(sk))
+                        .toList()
+                    full to full.count { it.workCount >= 1 }
                 }
-                .applyChips(chips)
-                .filter { p ->
-                    cntrs.isEmpty() ||
-                        (p.countryCode?.uppercase() ?: "") in cntrs.map { it.uppercase() }.toSet()
-                }
-                .sortedWith(comparatorFor(sk))
-                .toList()
+            }.getOrElse { t ->
+                com.freeproxy.app.CrashLog.write(appCtx, "列表重排", t)
+                emptyList<ProxyInfo>() to 0
+            }
+            val visible = filtered.take(page)
             ProxyListState(
-                items = filtered, busy = bs, progressText = pt, progressPct = pp,
+                items = visible, busy = bs, progressText = pt, progressPct = pp,
                 query = q, type = ft, anon = fa, speed = fs, testing = te,
                 sortKey = sk, activeChips = chips, countries = cntrs,
+                stage = stg, alive = alv, canCancel = cancelable,
+                hasMore = more, notice = note,
+                total = filtered.size, usable = usable,
+                shown = visible.size, hasMoreItems = filtered.size > visible.size,
+                dbCount = dbc,
             )
+        }.catch { t ->
+            com.freeproxy.app.CrashLog.write(appCtx, "列表数据流", t)
+            emit(ProxyListState(busy = busy.value, progressText = "列表刷新失败：${t.javaClass.simpleName}"))
         }.stateIn(viewModelScope, SharingStarted.Eagerly, ProxyListState())
 
     // ------------------ Chips 过滤 ------------------
@@ -128,7 +193,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         var s = this
         if (QuickChip.USABLE_L2 in chips) s = s.filter { it.workCount >= 1 || it.latencyMs != null }
         if (QuickChip.GOOGLE in chips) s = s.filter { it.validGoogle }
-        if (QuickChip.YOUTUBE in chips) s = s.filter { it.validYoutube }
+        if (QuickChip.GITHUB in chips) s = s.filter { it.validYoutube }
         if (QuickChip.FACEBOOK in chips) s = s.filter { it.validFacebook }
         if (QuickChip.ELITE in chips) s = s.filter { it.anonymity == AnonymityLevel.ELITE }
         if (QuickChip.HTTPS_TUNNEL in chips) s = s.filter { it.httpsTunnel }
@@ -216,256 +281,502 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ========================================================================
-    // 代理发现（保留）
+    // 代理发现
     // ========================================================================
-    private var jobDiscover: Job? = null
-    fun discover() {
-        if (jobDiscover?.isActive == true) return
-        jobDiscover = viewModelScope.launch {
-            busy.value = true
-            progressPct.value = 0
-            progressText.value = getStr(com.freeproxy.app.R.string.msg_fetching)
-            discoverer.discover { p ->
-                progressPct.value = (p.fetched * 100f / p.total.coerceAtLeast(1)).toInt()
-                progressText.value = p.message
-            }
-            progressText.value = getStr(com.freeproxy.app.R.string.msg_fetch_done, repo.count())
-            busy.value = false
+    fun discover() = launchTask("抓取") {
+        progressPct.value = 0
+        progressText.value = getStr(com.freeproxy.app.R.string.msg_fetching)
+        discoverer.discover { p ->
+            ensureActive()
+            progressPct.value = (p.fetched * 100f / p.total.coerceAtLeast(1)).toInt()
+            progressText.value = p.message
         }
+        val trimmed = repo.trimPool()
+        val kept = repo.count()
+        progressText.value = getStr(com.freeproxy.app.R.string.msg_fetch_done, kept) +
+            if (trimmed > 0) " · 已去重清理 $trimmed 条" else ""
+        // 抓取完成即自动进入首轮分批探测，用户无需再手动点一次
+        runScan()
     }
 
     // ========================================================================
     // 选中 / 删除（保留）
     // ========================================================================
-    fun selectProxy(p: ProxyInfo) = viewModelScope.launch { repo.setSelected(p.id) }
-    fun clearSelected() = viewModelScope.launch { repo.clearSelected() }
-    fun delete(p: ProxyInfo) = viewModelScope.launch { repo.delete(p) }
-    fun addBack(p: ProxyInfo) = viewModelScope.launch { repo.addOrUpdate(p) }
-    fun clearAll() = viewModelScope.launch { repo.deleteAll() }
+    /**
+     * 统一执行数据库写操作：失败时记录日志并提示，绝不让异常冒泡导致闪退。
+     *
+     * 删除/清空这类操作在数据库繁忙或磁盘写满时会抛异常，
+     * 没有这层防护，用户点一下按钮就会直接退出 App。
+     */
+    private fun guarded(action: String, block: suspend () -> Unit) = viewModelScope.launch {
+        runCatching { block() }.onFailure { t ->
+            com.freeproxy.app.CrashLog.write(appCtx, "节点管理·$action", t)
+            progressText.value = "$action 失败：${t.javaClass.simpleName}"
+        }
+    }
 
-    fun clearBad() = viewModelScope.launch {
+    fun selectProxy(p: ProxyInfo) = guarded("选中节点") { repo.setSelected(p.id) }
+    fun clearSelected() = guarded("取消选中") { repo.clearSelected() }
+    fun delete(p: ProxyInfo) = guarded("删除节点") { repo.delete(p) }
+    fun addBack(p: ProxyInfo) = guarded("恢复节点") { repo.addOrUpdate(p) }
+    fun clearAll() = guarded("清空全部") { repo.deleteAll() }
+
+    fun clearBad() = guarded("清理失效") {
         val maxFail = readOnce(prefs.maxFail, 5)
         repo.deleteBad(maxFail)
     }
 
-    fun clearBadByThreshold(n: Int = 8) = viewModelScope.launch {
+    fun clearBadByThreshold(n: Int = 8) = guarded("清理失效") {
         repo.deleteBadByFail(n)
     }
 
     // ========================================================================
-    // 一键智能筛选 smartScan
+    // 分批探测：Screen → Probe → Publish（与桌面 core/batch_probe.py 同口径）
+    // 每轮上限 240 条，首可用即发布；不再一次性把数万条塞进队列跑数小时。
     // ========================================================================
-    private var jobSmartScan: Job? = null
-    fun smartScan() {
-        if (jobSmartScan?.isActive == true) return
-        jobSmartScan = viewModelScope.launch {
+    companion object {
+        const val BATCH_LIMIT = 240
+        const val DEFAULT_CONCURRENCY = 8
+        const val DEFAULT_TIMEOUT_MS = 5000
+        /** 单条节点验证的硬超时上限，防止底层 socket 卡死导致整轮假死 */
+        const val HARD_TIMEOUT_MS = 20_000L
+        /** 列表分页步长：首屏只渲染 120 条 */
+        const val PAGE_STEP = 120
+    }
+
+    /** 统一任务入口：同一时间只允许一个长任务；异常与取消都保证状态复位，不会卡在 busy。 */
+    private var activeJob: Job? = null
+    private var activeName: String = ""
+
+    private fun launchTask(name: String, block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
+        if (activeJob?.isActive == true) {
+            scanNotice.value = "「$activeName」正在进行，请先停止"
+            return
+        }
+        activeName = name
+        activeJob = viewModelScope.launch {
             busy.value = true
-            progressPct.value = 0
-            progressText.value = "正在准备…"
-
-            val levelNames = readOnce(prefs.autoTestLevels, setOf("L1_TCP", "L2_HTTP", "L3_HTTPS_GOOGLE"))
-            val levels = levelNames.mapNotNull {
-                runCatching { ValLevel.valueOf(it) }.getOrNull()
-            }.toSet()
-            val timeout = readOnce(prefs.testTimeoutMs, 8000)
-            val retestMin = readOnce(prefs.retestIntervalMin, 30)
-            val concurrency = readOnce(prefs.validationConcurrency, 8)
-            val retestIntervalMs = retestMin * 60_000L
-
-            // 只验证需要验证的：从未验证过，或超过 retestMin 分钟未验证
-            val list = repo.getPendingValidation(retestIntervalMs)
-            val totalAll = repo.getAll().size
-            if (list.isEmpty()) {
-                progressPct.value = 100
-                progressText.value = "全部已验证，$retestMin 分钟内无需重测（共 $totalAll 个）"
-                activeChips.value = setOf(QuickChip.USABLE_L2)
+            scanCanCancel.value = true
+            scanNotice.value = null
+            try {
+                block()
+            } catch (e: CancellationException) {
+                progressText.value = "已停止 · 「$name」中断，已完成的结果已保留"
+                throw e
+            } catch (t: Throwable) {
+                // 抓取收尾阶段的 OOM/SQLite 等 Error 不在 Exception 范畴，
+                // 只 catch Exception 会直接闪退且不留痕；这里统一记日志并复位状态。
+                com.freeproxy.app.CrashLog.write(appCtx, "任务·$name", t)
+                progressText.value = "「$name」出错：${t.message ?: t::class.java.simpleName}（详见崩溃日志）"
+            } finally {
                 busy.value = false
-                return@launch
+                scanCanCancel.value = false
+                testing.value = emptySet()
+                activeName = ""
             }
-            progressText.value = "正在验证 0/${list.size}"
-
-            var completed = 0
-            val progressStep = (list.size * 0.05).toInt().coerceAtLeast(1)
-
-            list.chunked(concurrency).forEach { chunk ->
-                val defs = chunk.map { p ->
-                    async(Dispatchers.IO) {
-                        runCatching {
-                            testing.value = testing.value + p.id
-                            val r = validationTester.validate(p, levels, timeout)
-                            repo.updateValidation(p.id, r)
-                            testing.value = testing.value - p.id
-                            p to r
-                        }.getOrNull()
-                    }
-                }
-                defs.forEach { d ->
-                    d.await()
-                    completed++
-                    if (completed % progressStep == 0 || completed == list.size) {
-                        progressPct.value = (completed * 100 / list.size.coerceAtLeast(1)).coerceAtMost(100)
-                        progressText.value = "正在验证 $completed/${list.size}"
-                    }
-                }
-            }
-
-            // 清理失效代理
-            progressText.value = "正在清理失效代理…"
-            repo.deleteBadByFail(8)
-
-            activeChips.value = setOf(QuickChip.USABLE_L2)
-
-            progressPct.value = 100
-            progressText.value = "筛选完成，已优先展示可用代理"
-            busy.value = false
         }
     }
 
-    // ========================================================================
-    // testCurrentFiltered：只测 state.items（当前筛选子集）
-    // ========================================================================
-    private var jobFiltered: Job? = null
-    fun testCurrentFiltered() {
-        if (jobFiltered?.isActive == true) return
-        jobFiltered = viewModelScope.launch {
-            val list = state.value.items
-            if (list.isEmpty()) {
-                progressText.value = "当前列表为空"
-                return@launch
-            }
-            val timeout = readOnce(prefs.testTimeoutMs, 8000)
-            val levels = setOf(ValLevel.L1_TCP, ValLevel.L2_HTTP, ValLevel.L3_HTTPS_GOOGLE)
-            val concurrency = readOnce(prefs.validationConcurrency, 8)
+    /** 停止当前长任务（抓取 / 探测 / 测速 / 验证），已完成的结果保留，可随时续跑。 */
+    fun cancelScan() {
+        activeJob?.cancel()
+        activeJob = null
+    }
 
-            busy.value = true
-            progressPct.value = 0
-            progressText.value = "正在验证当前列表 0/${list.size}"
+    fun isBusy(): Boolean = activeJob?.isActive == true
 
-            var completed = 0
-            val progressStep = (list.size * 0.05).toInt().coerceAtLeast(1)
-            list.chunked(concurrency).forEach { chunk ->
-                val defs = chunk.map { p ->
-                    async(Dispatchers.IO) {
-                        runCatching {
-                            testing.value = testing.value + p.id
-                            val r = validationTester.validate(p, levels, timeout)
-                            repo.updateValidation(p.id, r)
-                            testing.value = testing.value - p.id
-                        }
-                    }
-                }
-                defs.forEach { d ->
-                    d.await()
-                    completed++
-                    if (completed % progressStep == 0 || completed == list.size) {
-                        progressPct.value = (completed * 100 / list.size.coerceAtLeast(1)).coerceAtMost(100)
-                        progressText.value = "正在验证当前列表 $completed/${list.size}"
-                    }
-                }
+    /** 列表加载更多 */
+    fun loadMore() {
+        pageSize.value = (pageSize.value + PAGE_STEP).coerceAtMost(5000)
+    }
+
+    /** 优先级：加密节点与自备订阅 > 已确认可用 > 未测 > 新抓取。 */
+    private fun prioritize(list: List<ProxyInfo>): List<ProxyInfo> {
+        return list.sortedWith(
+            compareByDescending<ProxyInfo> {
+                it.source?.let { s -> s.contains("sub", true) || s.contains("own", true) } == true
             }
-            progressText.value = getStr(com.freeproxy.app.R.string.msg_test_done)
-            busy.value = false
+                .thenByDescending { it.type.isEncryptedNode }
+                .thenByDescending { it.validYoutube }
+                .thenByDescending { it.workCount > 0 }
+                .thenBy { it.latencyMs == null }
+                .thenBy { it.latencyMs ?: Long.MAX_VALUE }
+                .thenByDescending { it.createdAt }
+        )
+    }
+
+    fun smartScan() = launchTask("分批探测") { runScan() }
+
+    // ========================================================================
+    // 一键找可用：目标站点 + 够用标准，达标即停（不为找代理而找代理）
+    // ========================================================================
+    private val readyFinder = ReadyFinder(repo, validationTester)
+
+    /** 读取当前「够用标准」：目标网址与够用标准同源，不再有重复的 test url 设置。 */
+    suspend fun currentBar(): ReadyBar {
+        val site = TargetSite.from(readOnce(prefs.targetSite, "google"))
+        val custom = readOnce(prefs.customTargetUrl, "")
+        return ReadyBar(
+            site = site,
+            url = if (site == TargetSite.CUSTOM) custom else site.defaultUrl,
+            maxLatencyMs = readOnce(prefs.readyMaxLatencyMs, 1500).toLong(),
+            minKbps = readOnce(prefs.readyMinKbps, 200).toLong(),
+            needCount = readOnce(prefs.readyNeedCount, 2),
+        )
+    }
+
+    fun findReady() = launchTask("一键找可用") {
+        val bar = currentBar()
+        scanStage.value = "筛选"
+        progressPct.value = 0
+        progressText.value = "正在按「${bar.describe()}」查找…"
+
+        val concurrency = readOnce(prefs.validationConcurrency, DEFAULT_CONCURRENCY).coerceIn(1, 32)
+        val timeout = readOnce(prefs.testTimeoutMs, DEFAULT_TIMEOUT_MS)
+        val retestMin = readOnce(prefs.retestIntervalMin, 30)
+
+        val out = readyFinder.findReady(
+            barIn = bar,
+            concurrency = concurrency,
+            timeoutMs = timeout,
+            retestIntervalMs = retestMin * 60_000L,
+            scope = this,
+        ) { text, pct, _ ->
+            progressText.value = text
+            progressPct.value = pct
         }
+
+        val best = out.best
+        if (best != null) {
+            // 自动选中达标节点，用户回首页即可连接
+            repo.setSelected(best.id)
+            activeChips.value = when (bar.site) {
+                TargetSite.GOOGLE -> setOf(QuickChip.GOOGLE)
+                TargetSite.GITHUB -> setOf(QuickChip.GITHUB)
+                TargetSite.CUSTOM -> emptySet()
+                TargetSite.FACEBOOK -> setOf(QuickChip.FACEBOOK)
+            }
+            scanNotice.value = "已就绪：${best.display()}（${best.latencyMs ?: 0}ms）· 回首页点连接即可"
+        } else {
+            scanNotice.value = null
+        }
+        scanStage.value = "完成"
+        progressPct.value = 100
+        progressText.value = out.message
+        scanHasMore.value = false
+    }
+
+    private suspend fun kotlinx.coroutines.CoroutineScope.runScan() {
+        scanStage.value = "筛选"
+        progressPct.value = 0
+        progressText.value = "正在筛选待探测节点…"
+
+        val levelNames = readOnce(prefs.autoTestLevels, setOf("L1_TCP", "L2_HTTP", "L3_HTTPS_GOOGLE"))
+        val levels = levelNames.mapNotNull {
+            runCatching { ValLevel.valueOf(it) }.getOrNull()
+        }.toSet()
+        val timeout = readOnce(prefs.testTimeoutMs, DEFAULT_TIMEOUT_MS)
+        val retestMin = readOnce(prefs.retestIntervalMin, 30)
+        val concurrency = readOnce(prefs.validationConcurrency, DEFAULT_CONCURRENCY)
+            .coerceIn(1, 32)
+        val retestIntervalMs = retestMin * 60_000L
+
+        val pending = withContext(Dispatchers.IO) {
+            prioritize(repo.getPendingValidation(retestIntervalMs))
+        }
+        val totalAll = repo.count()
+        if (pending.isEmpty()) {
+            scanStage.value = "完成"
+            scanHasMore.value = false
+            progressPct.value = 100
+            progressText.value = "已验证节点在 $retestMin 分钟内有效（共 $totalAll 条）"
+            activeChips.value = setOf(QuickChip.USABLE_L2)
+            return
+        }
+
+        val batch = pending.take(BATCH_LIMIT)
+        val total = batch.size
+        scanHasMore.value = pending.size > BATCH_LIMIT
+        scanAlive.value = 0
+        scanStage.value = "探测"
+        progressText.value = "探测中 0/$total · 可用 0"
+
+        val t0 = System.currentTimeMillis()
+        var completed = 0
+        val progressStep = (total * 0.05).toInt().coerceAtLeast(4)
+        var firstAlive = false
+
+        for (chunk in batch.chunked(concurrency)) {
+            ensureActive()
+            val defs = chunk.map { p ->
+                async(Dispatchers.IO) {
+                    runCatching {
+                        testing.update { it + p.id }
+                        try {
+                            // 硬超时兜底：单条卡死不拖垮整轮
+                            withTimeout(HARD_TIMEOUT_MS) {
+                                var r = validationTester.validate(p, levels, timeout)
+                                // 自动识别站点能力：通过 HTTPS 隧道的节点补跑 L4，
+                                // 写回 validYoutube / validFacebook，无需用户手动逐条测试。
+                                if (r.ok && r.okL3 && ValLevel.L4_SITES !in levels) {
+                                    val l4 = validationTester.validate(p, setOf(ValLevel.L4_SITES), timeout)
+                                    r = r.copy(okYt = l4.okYt, okFb = l4.okFb)
+                                }
+                                repo.updateValidation(p.id, r)
+                                Pair(r.ok, r.okYt)
+                            }
+                        } finally {
+                            testing.update { it - p.id }
+                        }
+                    }.onFailure { t ->
+                        // runCatching 会吞 CancellationException，导致「停止」后仍继续跑
+                        if (t is CancellationException) throw t
+                    }.getOrDefault(Pair(false, false))
+                }
+            }
+            for (d in defs) {
+                val (ok, ytOk) = d.await()
+                completed++
+                if (ok) {
+                    scanAlive.value = scanAlive.value + 1
+                    if (!firstAlive) {
+                        firstAlive = true
+                        // Publish：首个可用即交付，用户不必等完整轮次
+                        activeChips.value = setOf(QuickChip.USABLE_L2)
+                        scanNotice.value = if (ytOk) {
+                            "已找到 GitHub 可用节点，可在首页连接"
+                        } else {
+                            "已找到可用节点，可在首页连接"
+                        }
+                    } else if (ytOk && scanNotice.value?.contains("GitHub") != true) {
+                        scanNotice.value = "已找到 GitHub 可用节点，可在首页连接"
+                    }
+                }
+                if (completed % progressStep == 0 || completed == total) {
+                    val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+                    val rate = completed * 1000.0 / elapsed
+                    val eta = ((total - completed) / rate.coerceAtLeast(0.001)).toLong().coerceAtMost(3600L)
+                    progressPct.value = (completed * 100 / total).coerceAtMost(100)
+                    progressText.value = buildString {
+                        append("探测中 $completed/$total · 可用 ${scanAlive.value}")
+                        if (completed < total) append(" · 预计剩余 ${eta}s")
+                        if (scanHasMore.value) append(" · 还有更多待探测")
+                    }
+                }
+            }
+        }
+
+        scanStage.value = "发布"
+        progressText.value = "正在清理连续失效节点…"
+        repo.deleteBadByFail(8)
+        activeChips.value = setOf(QuickChip.USABLE_L2)
+        progressPct.value = 100
+        progressText.value = buildString {
+            append("本轮完成 · 验证 $total 条，可用 ${scanAlive.value} 条")
+            if (scanHasMore.value) append(" · 可再次点击「分批探测」继续")
+        }
+        scanStage.value = "完成"
+    }
+
+    // ========================================================================
+    // testCurrentFiltered：只测当前筛选子集（受分页影响，取全部筛选结果）
+    // ========================================================================
+    fun testCurrentFiltered() = launchTask("验证当前列表") {
+        val list = withContext(Dispatchers.Default) {
+            state.value.items
+        }
+        if (list.isEmpty()) {
+            progressText.value = "当前列表为空"
+            return@launchTask
+        }
+        val timeout = readOnce(prefs.testTimeoutMs, DEFAULT_TIMEOUT_MS)
+        val levels = setOf(ValLevel.L1_TCP, ValLevel.L2_HTTP, ValLevel.L3_HTTPS_GOOGLE)
+        val concurrency = readOnce(prefs.validationConcurrency, DEFAULT_CONCURRENCY).coerceIn(1, 32)
+
+        scanStage.value = "探测"
+        progressPct.value = 0
+        progressText.value = "正在验证当前列表 0/${list.size}"
+
+        var completed = 0
+        val progressStep = (list.size * 0.05).toInt().coerceAtLeast(4)
+        for (chunk in list.chunked(concurrency)) {
+            ensureActive()
+            val defs = chunk.map { p ->
+                async(Dispatchers.IO) {
+                    runCatching {
+                        testing.update { it + p.id }
+                        try {
+                            withTimeout(HARD_TIMEOUT_MS) {
+                                val r = validationTester.validate(p, levels, timeout)
+                                repo.updateValidation(p.id, r)
+                            }
+                        } finally {
+                            testing.update { it - p.id }
+                        }
+                    }.onFailure { t ->
+                        if (t is CancellationException) throw t
+                    }
+                }
+            }
+            for (d in defs) {
+                d.await()
+                completed++
+                if (completed % progressStep == 0 || completed == list.size) {
+                    progressPct.value = (completed * 100 / list.size.coerceAtLeast(1)).coerceAtMost(100)
+                    progressText.value = "正在验证当前列表 $completed/${list.size}"
+                }
+            }
+        }
+        progressPct.value = 100
+        progressText.value = getStr(com.freeproxy.app.R.string.msg_test_done)
+        scanStage.value = "完成"
     }
 
     // ========================================================================
     // 删除重复：按 host:port:type 去重，保留 workCount 大 / latency 小
     // ========================================================================
     fun deleteDupes() = viewModelScope.launch(Dispatchers.IO) {
-        val all = repo.getAll()
-        val groups = all.groupBy { "${it.host.lowercase()}:${it.port}:${it.type.name}" }
-        val toDelete = mutableListOf<ProxyInfo>()
-        for ((_, list) in groups) {
-            if (list.size <= 1) continue
-            val sorted = list.sortedWith(
-                compareByDescending<ProxyInfo> { it.workCount }
-                    .thenBy { it.failCount }
-                    .thenBy<ProxyInfo> { it.latencyMs == null }
-                    .thenBy { it.latencyMs ?: Long.MAX_VALUE }
-                    .thenByDescending { it.id }
-            )
-            // 保留第一个，删除其余
-            toDelete.addAll(sorted.drop(1))
+        try {
+            val all = repo.getAll()
+            val groups = all.groupBy { "${it.host.lowercase()}:${it.port}:${it.type.name}" }
+            val toDelete = mutableListOf<ProxyInfo>()
+            for ((_, list) in groups) {
+                if (list.size <= 1) continue
+                val sorted = list.sortedWith(
+                    compareByDescending<ProxyInfo> { it.workCount }
+                        .thenBy { it.failCount }
+                        .thenBy<ProxyInfo> { it.latencyMs == null }
+                        .thenBy { it.latencyMs ?: Long.MAX_VALUE }
+                        .thenByDescending { it.id }
+                )
+                // 保留第一个，删除其余
+                toDelete.addAll(sorted.drop(1))
+            }
+            // 批量删除，避免逐条 IO 造成长时间无响应
+            toDelete.chunked(500).forEach { repo.deleteAll(it) }
+            progressText.value = "已合并 ${toDelete.size} 个重复代理"
+        } catch (t: Throwable) {
+            com.freeproxy.app.CrashLog.write(appCtx, "合并重复", t)
+            progressText.value = "合并重复失败：${t.javaClass.simpleName}"
         }
-        toDelete.forEach { repo.delete(it) }
-        progressText.value = "已合并 ${toDelete.size} 个重复代理"
     }
 
     // ========================================================================
-    // testAll（旧） / testOne（旧）保留
+    // 测速：同样走统一任务框架，受本轮上限保护，可随时停止
     // ========================================================================
-    fun testAll() {
-        viewModelScope.launch {
-            val list = repo.getAll()
-            val timeout = readOnce(prefs.testTimeoutMs, 8000)
-            val testUrl = readOnce(prefs.testUrl, "https://www.google.com")
-            val concurrency = readOnce(prefs.validationConcurrency, 8)
-            busy.value = true
-            progressPct.value = 0
-            progressText.value = "正在测速 0/${list.size}"
-            list.chunked(concurrency).forEachIndexed { chunkIdx, chunk ->
-                chunk.map { p ->
-                    launch(Dispatchers.IO) {
-                        testing.value = testing.value + p.id
-                        val r = tester.testHttp(p, testUrl, timeout)
-                        repo.updateResult(p.id, r.ok, r.latencyMs, r.downloadKbps)
-                        testing.value = testing.value - p.id
-                    }
-                }.forEach { it.join() }
-                val done = (chunkIdx + 1) * concurrency
-                progressPct.value = (done * 100f / list.size.coerceAtLeast(1)).toInt().coerceAtMost(100)
-                progressText.value = "正在测速 ${done.coerceAtMost(list.size)}/${list.size}"
-            }
-            busy.value = false
-            progressText.value = getStr(com.freeproxy.app.R.string.msg_test_done)
+    fun testAll() = launchTask("测速") {
+        val all = withContext(Dispatchers.IO) { repo.getAll() }
+        val list = withContext(Dispatchers.Default) { prioritize(all).take(BATCH_LIMIT) }
+        if (list.isEmpty()) {
+            progressText.value = "没有可测速的节点"
+            return@launchTask
         }
+        val timeout = readOnce(prefs.testTimeoutMs, DEFAULT_TIMEOUT_MS)
+        val testUrl = currentBar().targetUrl
+        val concurrency = readOnce(prefs.validationConcurrency, DEFAULT_CONCURRENCY)
+            .coerceIn(1, 32)
+        scanStage.value = "探测"
+        progressPct.value = 0
+        progressText.value = "正在测速 0/${list.size} · 本轮上限 $BATCH_LIMIT 条"
+        var done = 0
+        val step = (list.size * 0.05).toInt().coerceAtLeast(4)
+        for (chunk in list.chunked(concurrency)) {
+            ensureActive()
+            chunk.map { p ->
+                launch(Dispatchers.IO) {
+                    testing.update { it + p.id }
+                    try {
+                        withTimeout(HARD_TIMEOUT_MS) {
+                            val r = tester.testHttp(p, testUrl, timeout)
+                            repo.updateResult(p.id, r.ok, r.latencyMs, r.downloadKbps)
+                        }
+                    } catch (t: Throwable) {
+                        if (t is CancellationException) throw t
+                        // 普通网络失败属常态不刷日志；Error 级异常必须留痕
+                        if (t !is Exception) com.freeproxy.app.CrashLog.write(appCtx, "单条测速", t)
+                    } finally {
+                        testing.update { it - p.id }
+                    }
+                }
+            }.forEach { it.join() }
+            done = (done + chunk.size).coerceAtMost(list.size)
+            if (done % step < chunk.size || done == list.size) {
+                progressPct.value = (done * 100f / list.size.coerceAtLeast(1)).toInt().coerceAtMost(100)
+                progressText.value = "正在测速 $done/${list.size}"
+            }
+        }
+        progressPct.value = 100
+        scanStage.value = "完成"
+        progressText.value = getStr(com.freeproxy.app.R.string.msg_test_done)
     }
 
     fun testOne(p: ProxyInfo) {
         viewModelScope.launch(Dispatchers.IO) {
-            testing.value = testing.value + p.id
-            val timeout = readOnce(prefs.testTimeoutMs, 8000)
-            val testUrl = readOnce(prefs.testUrl, "https://www.google.com")
-            val r = tester.testHttp(p, testUrl, timeout)
-            repo.updateResult(p.id, r.ok, r.latencyMs, r.downloadKbps)
-            testing.value = testing.value - p.id
+            testing.update { it + p.id }
+            try {
+                val timeout = readOnce(prefs.testTimeoutMs, DEFAULT_TIMEOUT_MS)
+                val testUrl = currentBar().targetUrl
+                withTimeout(HARD_TIMEOUT_MS) {
+                    val r = tester.testHttp(p, testUrl, timeout)
+                    repo.updateResult(p.id, r.ok, r.latencyMs, r.downloadKbps)
+                }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                if (t !is Exception) com.freeproxy.app.CrashLog.write(appCtx, "单条测速", t)
+            } finally {
+                testing.update { it - p.id }
+            }
         }
     }
 
     /** 测试单条 L1（AddProxyDialog 添加后立即测） */
     fun testL1(p: ProxyInfo) {
         viewModelScope.launch(Dispatchers.IO) {
-            val timeout = readOnce(prefs.testTimeoutMs, 8000)
-            testing.value = testing.value + p.id
-            val r: ValResult = validationTester.testL1(p, timeout)
-            if (p.id > 0) repo.updateResult(p.id, r.ok, r.latencyMs, null)
-            testing.value = testing.value - p.id
+            testing.update { it + p.id }
+            try {
+                val timeout = readOnce(prefs.testTimeoutMs, DEFAULT_TIMEOUT_MS)
+                withTimeout(HARD_TIMEOUT_MS) {
+                    val r: ValResult = validationTester.testL1(p, timeout)
+                    if (p.id > 0) repo.updateResult(p.id, r.ok, r.latencyMs, null)
+                }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                if (t !is Exception) com.freeproxy.app.CrashLog.write(appCtx, "单条 L1", t)
+            } finally {
+                testing.update { it - p.id }
+            }
         }
     }
 
     /** 添加并入库（AddProxyDialog -> onAdd） */
     fun addProxyAndTestL1(p: ProxyInfo) {
         viewModelScope.launch {
-            val id = repo.addOrUpdate(p)
-            val inserted = repo.getById(id) ?: return@launch
-            testL1(inserted)
+            try {
+                val id = repo.addOrUpdate(p)
+                val inserted = repo.getById(id) ?: return@launch
+                testL1(inserted)
+            } catch (t: Throwable) {
+                // 入库失败（唯一索引冲突、磁盘写满）不能让 App 闪退
+                com.freeproxy.app.CrashLog.write(appCtx, "添加节点", t)
+                progressText.value = "添加节点失败：${t.javaClass.simpleName}"
+            }
         }
     }
 
     // ========================================================================
     // 工具
     // ========================================================================
-    private suspend fun <T> readOnce(flow: Flow<T>, def: T): T {
-        var out: T = def
-        val job = viewModelScope.launch {
-            flow.collect { out = it; throw kotlinx.coroutines.CancellationException("once") }
-        }
-        runCatching { job.join() }
-        return out
-    }
+    private suspend fun <T> readOnce(flow: Flow<T>, def: T): T =
+        withTimeoutOrNull(3_000L) { flow.first() } ?: def
 
     private fun getStr(id: Int, vararg fmt: Any): String {
         return if (fmt.isEmpty()) appCtx.getString(id)
         else appCtx.getString(id, *fmt)
+    }
+
+    override fun onCleared() {
+        activeJob?.cancel()
+        activeJob = null
+        super.onCleared()
     }
 }

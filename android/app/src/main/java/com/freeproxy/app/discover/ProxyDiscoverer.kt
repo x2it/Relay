@@ -11,6 +11,7 @@ import com.freeproxy.app.net.OkHttpFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -113,45 +114,57 @@ class ProxyDiscoverer(
     ): Pair<List<ProxyInfo>, Int> = withContext(Dispatchers.IO) {
         val effective = if (sources.isEmpty()) repo.allSources() else sources
         val enabledSources = effective.filter { it.enabled }
-        val results = enabledSources.mapIndexed { idx, src ->
-            async {
-                runCatching {
-                    onProgress(Progress(idx, enabledSources.size, "抓取: ${src.name}"))
+        val total = enabledSources.size
+        // 并发限流：内置源 + 自定义源可能几十个，一次全开会在收尾阶段叠加大量
+        // socket / 回调与写库请求，先按小批并发，保证随时可取消且不撑爆资源。
+        val results = mutableListOf<List<ProxyInfo>>()
+        for (group in enabledSources.withIndex().chunked(MAX_CONCURRENCY)) {
+            ensureActive()
+            results += group.map { (idx, src) ->
+                async {
+                    runCatching {
+                        onProgress(Progress(idx, total, "抓取: ${src.name}"))
 
-                    val urls = listOf(src.url) + src.mirrors
-                    var parsed: List<ProxyInfo> = emptyList()
-                    for ((i, url) in urls.withIndex()) {
-                        val text = fetch(url, extraHeaders, src.timeoutMs)
-                        if (!text.isNullOrBlank()) {
-                            parsed = parse(text, src)
-                            if (parsed.isNotEmpty()) {
-                                if (i > 0) {
-                                    onProgress(
-                                        Progress(
-                                            idx,
-                                            enabledSources.size,
-                                            "fallback: ${src.name} 使用镜像 #$i 成功，解析 ${parsed.size} 个"
+                        val urls = listOf(src.url) + src.mirrors
+                        var parsed: List<ProxyInfo> = emptyList()
+                        for ((i, url) in urls.withIndex()) {
+                            ensureActive()
+                            val text = fetch(url, extraHeaders, src.timeoutMs)
+                            if (!text.isNullOrBlank()) {
+                                parsed = parse(text, src)
+                                if (parsed.isNotEmpty()) {
+                                    if (i > 0) {
+                                        onProgress(
+                                            Progress(
+                                                idx,
+                                                total,
+                                                "fallback: ${src.name} 使用镜像 #$i 成功，解析 ${parsed.size} 个"
+                                            )
                                         )
-                                    )
+                                    }
+                                    break
                                 }
-                                break
                             }
                         }
-                    }
-                    // 回写抓取状态（数据源页可视化 ok/err + 条数）
-                    runCatching {
-                        if (parsed.isEmpty()) repo.setSourceStatus(src.url, false, 0)
-                        else repo.setSourceStatus(src.url, true, parsed.size)
-                    }
-                    parsed
-                }.getOrDefault(emptyList())
-            }
-        }.awaitAll()
+                        // 回写抓取状态（数据源页可视化 ok/err + 条数）
+                        runCatching {
+                            if (parsed.isEmpty()) repo.setSourceStatus(src.url, false, 0)
+                            else repo.setSourceStatus(src.url, true, parsed.size)
+                        }
+                        parsed
+                    }.getOrDefault(emptyList())
+                }
+            }.awaitAll()
+        }
 
-        val all = results.flatten().distinctBy { it.display() }
-        onProgress(Progress(enabledSources.size, enabledSources.size, "解析完成，共 ${all.size} 个，入库中…"))
+        val (all, truncated) = mergeResults(results)
+        onProgress(Progress(total, total, buildString {
+            append("解析完成，共 ${all.size} 个")
+            if (truncated > 0) append("（超出单次上限，已截断 $truncated 个）")
+            append("，入库中…")
+        }))
         val added = repo.addAllIfAbsent(all)
-        onProgress(Progress(enabledSources.size, enabledSources.size, "新增入库 $added 个代理"))
+        onProgress(Progress(total, total, "新增入库 $added 个代理"))
         all to added
     }
 
@@ -660,7 +673,33 @@ class ProxyDiscoverer(
     private fun String.nullIfBlank(): String? = ifBlank { null }
 
     companion object {
+        /** 单批并发抓取源数，避免几十个源同时拉起 socket 与写库 */
+        const val MAX_CONCURRENCY = 8
+        /** 单次抓取合并入库上限：公开源持续累积时防止收尾阶段内存/数据库峰值 */
+        const val MAX_DISCOVER_RESULTS = 3000
+
         val IP_PORT_REGEX = Pattern.compile("""^[^\s:]+:\d{1,5}$""").toRegex()
         val IPV4_LIKE: Pattern = Pattern.compile("""^\d{1,3}(?:\.\d{1,3}){3}$""")
+
+        /**
+         * 合并各源解析结果：按表唯一索引 (host, port) 去重，超上限时优先保留
+         * 加密节点、已验证节点与自备订阅，返回 (保留列表, 截断条数)。
+         */
+        internal fun mergeResults(
+            results: List<List<ProxyInfo>>,
+            limit: Int = MAX_DISCOVER_RESULTS,
+        ): Pair<List<ProxyInfo>, Int> {
+            val merged = results.asSequence().flatten()
+                .filter { it.host.isNotBlank() && it.port in 1..65535 }
+                .distinctBy { "${it.host.lowercase()}:${it.port}" }
+                .toList()
+            if (merged.size <= limit) return merged to 0
+            val ranked = merged.sortedWith(
+                compareByDescending<ProxyInfo> { it.type.isEncryptedNode }
+                    .thenByDescending { it.workCount > 0 || it.latencyMs != null }
+                    .thenByDescending { it.source?.contains("sub", true) == true }
+            )
+            return ranked.take(limit) to (merged.size - limit)
+        }
     }
 }

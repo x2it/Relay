@@ -412,6 +412,44 @@ def cmd_check(args):
     return 0 if data.get("reachable") else 1
 
 
+def cmd_ready(args):
+    """一键找可用：按目标站点与够用标准查找，达标即停。"""
+    from core import ready as ready_mod
+
+    bar = ready_mod.ReadyBar(
+        site=args.site,
+        max_latency_ms=args.max_latency,
+        min_kbps=args.min_kbps,
+        need=args.need,
+    ).normalized()
+
+    def _progress(text, pct, ready_n):
+        if not args.quiet:
+            print(f"  {pct:>3}%  {text}")
+
+    out = ready_mod.find_ready(
+        bar, workers=args.workers, timeout=args.timeout,
+        on_progress=_progress,
+    )
+    print(out["message"])
+    for p in out["ready"]:
+        print(f"  OK  {p.get('ip')}:{p.get('port')} "
+              f"{p.get('protocol', ''):<10} {p.get('latency_ms', 0):>5}ms "
+              f"{float(p.get('speed_kbps') or 0):>8.1f} KB/s")
+    if args.json:
+        import json as _json
+        print(_json.dumps({
+            "site": bar.site, "need": bar.need,
+            "probed": out["probed"], "reused": out["reused"],
+            "stopped_early": out["stopped_early"],
+            "ready": [{"ip": q.get("ip"), "port": q.get("port"),
+                       "protocol": q.get("protocol"),
+                       "latency_ms": q.get("latency_ms"),
+                       "speed_kbps": q.get("speed_kbps")} for q in out["ready"]],
+        }, ensure_ascii=False, indent=2))
+    return 0 if out["ready"] else 1
+
+
 def cmd_engine(args):
     api = _api(args)
     act = args.action or "status"
@@ -562,6 +600,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("urls", nargs="?", default="", help="逗号分隔；省略则测内置站点")
     s.add_argument("--timeout", type=float, default=15)
     s.set_defaults(func=cmd_check)
+    s = sub.add_parser("ready", help="一键找可用：按目标站点达标即停")
+    s.add_argument("--site", default="google",
+                   choices=sorted(__import__("core.ready", fromlist=["SITES"]).SITES),
+                   help="目标站点（默认 google）")
+    s.add_argument("--max-latency", type=int, default=1500, help="延迟上限 ms")
+    s.add_argument("--min-kbps", type=float, default=0.0, help="速度下限 KB/s，0=不限")
+    s.add_argument("--need", type=int, default=1, help="需要几个达标节点")
+    s.add_argument("--workers", type=int, default=16)
+    s.add_argument("--timeout", type=int, default=5)
+    s.add_argument("--quiet", action="store_true")
+    s.add_argument("--json", action="store_true", help="同时输出 JSON")
+    s.set_defaults(func=cmd_ready)
     s = sub.add_parser("engine", help="外接内核：status / start <节点id> / stop")
     s.add_argument("action", nargs="?", default="status",
                    choices=["status", "start", "stop"])

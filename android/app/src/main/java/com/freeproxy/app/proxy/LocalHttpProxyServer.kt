@@ -108,7 +108,7 @@ class LocalHttpProxyServer(
                 )
                 // accept 循环
                 while (isActive && !ss.isClosed) {
-                    runCatching {
+                    runCatching acceptOne@ {
                         val client = ss.accept()
                         // 回环限制：检查远端地址
                         val remote = client.inetAddress
@@ -118,7 +118,7 @@ class LocalHttpProxyServer(
                                 LogLevel.WARN,
                                 "LocalHttpProxy: reject non-loopback client ${remote?.hostAddress}"
                             )
-                            return@runCatching
+                            return@acceptOne
                         }
                         // 每个连接开 launch
                         launch(Dispatchers.IO) { handleClient(client) }
@@ -459,7 +459,12 @@ class LocalHttpProxyServer(
         val h = ByteArray(2); val n = ins.read(h)
         if (n < 2 || h[0].toInt() != 0x05) throw IllegalStateException("SOCKS5: bad greeting")
         if (h[1].toInt() == 0x02) {
-            val u = user!!.toByteArray(); val p = pass!!.toByteArray()
+            // 不能用 !!：authNeeded 只保证 user 非空，pass 仍可能为 null，
+            // 对端要求认证时直接 NPE 崩溃。这里显式校验并按协议拒绝。
+            val u = user?.toByteArray()
+                ?: throw IllegalStateException("SOCKS5: 对端要求认证但未配置用户名")
+            val p = pass?.toByteArray() ?: ByteArray(0)
+            if (u.size > 255 || p.size > 255) throw IllegalStateException("SOCKS5: user/pass too long")
             out.write(byteArrayOf(0x01, u.size.toByte()) + u + byteArrayOf(p.size.toByte()) + p)
             out.flush()
             val ah = ByteArray(2); ins.readFullyCompat(ah)

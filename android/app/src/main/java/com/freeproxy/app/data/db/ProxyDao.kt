@@ -7,6 +7,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import com.freeproxy.app.data.model.AnonymityLevel
+import com.freeproxy.app.data.model.ProxyCore
 import com.freeproxy.app.data.model.ProxyInfo
 import com.freeproxy.app.data.model.ProxyType
 import com.freeproxy.app.data.model.SpeedLevel
@@ -15,23 +16,48 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface ProxyDao {
 
+    /** 列表实时流：只投影 UI 所需列并限量，避免 CursorWindow 2MB 溢出 */
     @Query("""
-        SELECT * FROM proxies
+        SELECT id, host, port, type, username, password, country, countryCode,
+               anonymity, https, latencyMs, downloadKbps, speedLevel, source,
+               lastChecked, workCount, failCount, selected, createdAt,
+               validGoogle, validYoutube, validFacebook, httpsTunnel, nodeName
+        FROM proxies
         ORDER BY selected DESC,
+                 CASE WHEN validGoogle=1 OR validYoutube=1 OR validFacebook=1 THEN 0 ELSE 1 END,
                  CASE WHEN latencyMs IS NULL THEN 1 ELSE 0 END,
                  latencyMs ASC,
                  workCount DESC
+        LIMIT :limit
     """)
-    fun observeAll(): Flow<List<ProxyInfo>>
+    fun observeCore(limit: Int): Flow<List<ProxyCore>>
 
+    /** 分页读取轻量投影（内部全量遍历用，不会触发 CursorWindow 溢出） */
     @Query("""
-        SELECT * FROM proxies
+        SELECT id, host, port, type, username, password, country, countryCode,
+               anonymity, https, latencyMs, downloadKbps, speedLevel, source,
+               lastChecked, workCount, failCount, selected, createdAt,
+               validGoogle, validYoutube, validFacebook, httpsTunnel, nodeName
+        FROM proxies
         ORDER BY selected DESC,
+                 CASE WHEN validGoogle=1 OR validYoutube=1 OR validFacebook=1 THEN 0 ELSE 1 END,
                  CASE WHEN latencyMs IS NULL THEN 1 ELSE 0 END,
                  latencyMs ASC,
                  workCount DESC
+        LIMIT :limit OFFSET :offset
     """)
-    suspend fun getAll(): List<ProxyInfo>
+    suspend fun getCorePage(limit: Int, offset: Int): List<ProxyCore>
+
+    /** 分页读取完整实体（含 configJson），仅用于全量备份导出 */
+    @Query("""
+        SELECT * FROM proxies
+        ORDER BY id ASC
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun getFullPage(limit: Int, offset: Int): List<ProxyInfo>
+
+    @Query("SELECT COUNT(*) FROM proxies")
+    fun observeCount(): Flow<Int>
 
     @Query("""
         SELECT * FROM proxies WHERE selected = 1
@@ -60,6 +86,13 @@ interface ProxyDao {
 
     @Delete
     suspend fun delete(proxy: ProxyInfo)
+
+    @Delete
+    suspend fun deleteList(list: List<ProxyInfo>)
+
+    /** 按 id 批量删除：池限额淘汰/清理失效走单条 SQL，避免逐条 delete 触发大量 Flow 重算 */
+    @Query("DELETE FROM proxies WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
 
     @Query("DELETE FROM proxies WHERE id = :id")
     suspend fun deleteById(id: Long)
@@ -138,6 +171,7 @@ interface ProxyDao {
         ORDER BY selected DESC,
                  CASE WHEN latencyMs IS NULL THEN 1 ELSE 0 END,
                  workCount DESC
+        LIMIT :limit
     """)
-    suspend fun getPendingValidation(now: Long, retestIntervalMs: Long): List<ProxyInfo>
+    suspend fun getPendingValidation(now: Long, retestIntervalMs: Long, limit: Int): List<ProxyInfo>
 }

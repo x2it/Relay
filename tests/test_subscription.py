@@ -71,7 +71,7 @@ def test_top_and_latency_gate(pool):
 # ---------------- Clash ----------------
 
 def test_clash_yaml_is_parseable(pool):
-    body, ctype, notes = sub.build("clash", pool)
+    body, ctype, notes = sub.build("clash", pool, max_latency_ms=0, min_speed_kbps=0)
     assert "yaml" in ctype
     yaml = pytest.importorskip("yaml")
     cfg = yaml.safe_load(body)
@@ -86,7 +86,7 @@ def test_clash_yaml_is_parseable(pool):
 
 
 def test_clash_ws_and_reality_fields(pool):
-    body, _, _ = sub.build("clash", pool)
+    body, _, _ = sub.build("clash", pool, max_latency_ms=0, min_speed_kbps=0)
     yaml = pytest.importorskip("yaml")
     cfg = yaml.safe_load(body)
     by_proto = {p["type"]: p for p in cfg["proxies"]}
@@ -101,7 +101,7 @@ def test_clash_ws_and_reality_fields(pool):
 # ---------------- Surge / Surfboard / QX ----------------
 
 def test_surge_skips_vless_and_keeps_sections(pool):
-    body, _, notes = sub.build("surge", pool)
+    body, _, notes = sub.build("surge", pool, max_latency_ms=0, min_speed_kbps=0)
     assert "[Proxy]" in body and "[Proxy Group]" in body and "[Rule]" in body
     assert "= vmess," in body and "= trojan," in body
     assert "= vless," not in body           # Surge 不支持 VLESS
@@ -109,7 +109,7 @@ def test_surge_skips_vless_and_keeps_sections(pool):
 
 
 def test_quantumultx_server_local(pool):
-    body, _, _ = sub.build("quantumultx", pool)
+    body, _, _ = sub.build("quantumultx", pool, max_latency_ms=0, min_speed_kbps=0)
     assert "[server_local]" in body
     assert "shadowsocks=1.1.1.1:8388" in body
     assert "vmess=2.2.2.2:443" in body and "obfs=wss" in body
@@ -119,7 +119,7 @@ def test_quantumultx_server_local(pool):
 
 
 def test_surfboard_has_proxy_and_rule_sections(pool):
-    body, _, notes = sub.build("surfboard", pool)
+    body, _, notes = sub.build("surfboard", pool, max_latency_ms=0, min_speed_kbps=0)
     assert "[Proxy]" in body and "[Rule]" in body
     assert "= ss," in body
     assert "= vless," not in body
@@ -129,7 +129,7 @@ def test_surfboard_has_proxy_and_rule_sections(pool):
 # ---------------- 链接类 ----------------
 
 def test_base64_links_roundtrip(pool):
-    body, _, _ = sub.build("shadowrocket", pool)
+    body, _, _ = sub.build("shadowrocket", pool, max_latency_ms=0, min_speed_kbps=0)
     decoded = base64.b64decode(body).decode()
     lines = decoded.splitlines()
     assert len(lines) == 4  # 只有 ss/vmess/vless/trojan 能表达成 URI
@@ -146,14 +146,14 @@ def test_base64_links_roundtrip(pool):
 
 
 def test_links_text_contains_names(pool):
-    body, _, _ = sub.build("links", pool)
+    body, _, _ = sub.build("links", pool, max_latency_ms=0, min_speed_kbps=0)
     assert "Relay%2001" in body  # 节点名做了 URL 编码
 
 
 # ---------------- sing-box / Hiddify ----------------
 
 def test_singbox_json_structure(pool):
-    body, ctype, _ = sub.build("hiddify", pool, mixed_port=2080)
+    body, ctype, _ = sub.build("hiddify", pool, mixed_port=2080, max_latency_ms=0, min_speed_kbps=0)
     assert "json" in ctype
     cfg = json.loads(body)
     tags = [o["tag"] for o in cfg["outbounds"]]
@@ -180,3 +180,53 @@ def test_empty_pool_gives_hint():
 def test_subscription_url():
     url = sub.subscription_url("127.0.0.1", 8888, "clash", token="abc", top=20)
     assert url == "http://127.0.0.1:8888/sub?target=clash&token=abc&top=20"
+
+
+# ---------------- 默认质量门槛（回归锁死） ----------------
+
+def test_default_thresholds_are_presets_not_zero():
+    """导出默认门槛必须与「够用标准」同口径，不能留空为 0。
+
+    留空会把「能连通但极慢」甚至「从未测速」的节点导给第三方客户端，
+    用户在 Clash Verge / Shadowrocket 里看到一堆测速为 0 的节点，
+    会以为导出功能坏了。
+    """
+    assert sub.DEFAULT_EXPORT_MAX_LATENCY_MS > 0
+    assert sub.DEFAULT_EXPORT_MIN_KBPS > 0
+
+
+def test_build_default_excludes_untested_speed_nodes(pool):
+    """从未测速的节点（speed_kbps=0）默认不得导出。"""
+    untested = dict(pool[0], ip="9.9.9.9", speed_kbps=0.0)
+    body, _, notes = sub.build("clash", pool + [untested])
+    assert "9.9.9.9" not in body, "未测速节点不应导出"
+    assert any("尚未测速" in n for n in notes), "必须说明为何跳过"
+
+
+def test_build_default_excludes_slow_nodes(pool):
+    """低于默认速度门槛的节点默认不得导出，并说明原因。"""
+    slow = dict(pool[0], ip="10.10.10.10", speed_kbps=10.0)
+    body, _, notes = sub.build("clash", pool + [slow])
+    assert "10.10.10.10" not in body, "慢节点不应导出"
+    assert any("速度低于" in n for n in notes), "必须说明为何跳过"
+
+
+def test_build_default_excludes_high_latency_nodes(pool):
+    slow = dict(pool[0], ip="11.11.11.11", latency_ms=9000, speed_kbps=5000.0)
+    body, _, _ = sub.build("clash", pool + [slow])
+    assert "11.11.11.11" not in body, "高延迟节点不应导出"
+
+
+def test_build_keeps_qualified_nodes_by_default(pool):
+    """达标节点必须正常导出，不能被门槛误杀。"""
+    good = dict(pool[0], ip="12.12.12.12", latency_ms=200, speed_kbps=5000.0)
+    body, _, _ = sub.build("clash", pool + [good])
+    assert "12.12.12.12" in body, "达标节点必须导出"
+
+
+def test_explicit_zero_still_disables_threshold(pool):
+    """显式传 0 表示不设限，用于排查；这条能力不能被默认值破坏。"""
+    untested = dict(pool[0], ip="13.13.13.13", speed_kbps=0.0)
+    body, _, _ = sub.build("clash", pool + [untested],
+                           max_latency_ms=0, min_speed_kbps=0)
+    assert "13.13.13.13" in body, "显式 0 时应放行"

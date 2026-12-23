@@ -50,7 +50,10 @@ class ProxyIo(private val ctx: Context, private val repo: ProxyRepository) {
      */
     suspend fun exportToUri(uri: Uri, format: Format = Format.JSON, onlyUsable: Boolean = true): Int =
         withContext(Dispatchers.IO) {
-            val all = repo.getAll().let { if (onlyUsable) it.filter { p -> p.isUsable() } else it }
+            // JSON 全量备份需要 configJson（加密节点出站配置），必须分页读完整实体；
+            // TXT 只含 host:port，走轻量投影即可。
+            val source = if (format == Format.JSON) repo.getAllFull() else repo.getAll()
+            val all = source.let { if (onlyUsable) it.filter { p -> p.isUsable() } else it }
             ctx.contentResolver.openOutputStream(uri)?.use { out ->
                 OutputStreamWriter(out).use { w ->
                     when (format) {

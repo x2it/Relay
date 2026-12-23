@@ -54,6 +54,7 @@ import com.freeproxy.app.R
 import com.freeproxy.app.data.model.ProxySourceEntity
 import com.freeproxy.app.data.model.ProxyType
 import com.freeproxy.app.discover.ProxySource
+import com.freeproxy.app.ui.RelayRadio
 import com.freeproxy.app.ui.SourceItem
 import com.freeproxy.app.ui.SourceViewModel
 import com.freeproxy.app.ui.theme.Bad
@@ -67,26 +68,24 @@ import com.freeproxy.app.ui.theme.Surface2
 
 // terminal 简写映射
 private val FMT_SHORT = mapOf(
-    ProxySource.Format.AUTO to "auto",
-    ProxySource.Format.JSON to "json",
-    ProxySource.Format.PLAIN to "txt",
-    ProxySource.Format.CSV to "csv",
-    ProxySource.Format.HTML to "html",
+    ProxySource.Format.AUTO to "自动",
+    ProxySource.Format.JSON to "JSON",
+    ProxySource.Format.PLAIN to "TXT",
+    ProxySource.Format.CSV to "CSV",
+    ProxySource.Format.HTML to "HTML",
 )
 
 private val TYPE_SHORT: List<Pair<ProxyType?, String>> = listOf(
-    null to "auto",
-    ProxyType.HTTP to "http",
-    ProxyType.HTTPS to "https",
-    ProxyType.SOCKS4 to "s4",
-    ProxyType.SOCKS5 to "s5",
+    null to "自动",
+    ProxyType.HTTP to "HTTP",
+    ProxyType.HTTPS to "HTTPS",
+    ProxyType.SOCKS4 to "SOCKS4",
+    ProxyType.SOCKS5 to "SOCKS5",
 )
 
 /**
- * 数据源管理（terminal 极简风格）
- * - 统计行：src/on/ok/err/custom 单行等宽
- * - 行：[●] 启停开关 + 名称 + 抓取状态（ok n:35 / err / new）+ url + [ed][rm]
- * - 内置源未入库也可编辑（保存后转为自定义覆盖）与启停（入库持久化）
+ * 抓取源管理：矢量启停开关 + 名称 + 抓取状态 + 地址 + 编辑/删除。
+ * 内置源未入库也可编辑（保存后转为自定义覆盖）与启停（入库持久化）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,7 +119,7 @@ fun SourceManageScreen(
             TopAppBar(
                 title = {
                     Text(
-                        "> sources",
+                        "> 数据源",
                         style = MaterialTheme.typography.titleLarge,
                         color = OnSurface,
                         fontFamily = FontFamily.Monospace,
@@ -141,7 +140,7 @@ fun SourceManageScreen(
                 actions = {
                     // 补齐缺失的内置源（误删恢复）
                     Text(
-                        "[reset]",
+                        "恢复内置",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
@@ -167,7 +166,7 @@ fun SourceManageScreen(
                     .padding(horizontal = 18.dp, vertical = 13.dp),
             ) {
                 Text(
-                    "[+ src]",
+                    "[+ 新增]",
                     color = Color.White,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
@@ -179,7 +178,7 @@ fun SourceManageScreen(
         Column(Modifier.fillMaxSize().padding(inner)) {
             // terminal 统计行
             Text(
-                "src:${sources.size}  on:$on  ok:$ok  err:$err  custom:$custom",
+                "源 ${sources.size} · 启用 $on · 正常 $ok · 失败 $err · 自定义 $custom",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 color = OnSurfaceDim,
@@ -188,7 +187,7 @@ fun SourceManageScreen(
             if (sources.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        "> loading…",
+                        "> 加载中…",
                         color = OnSurfaceDim,
                         fontFamily = FontFamily.Monospace,
                     )
@@ -235,14 +234,14 @@ fun SourceManageScreen(
             onDismissRequest = { deletingItem = null },
             title = {
                 Text(
-                    "> del src",
+                    "> 删除数据源",
                     color = OnSurface,
                     fontFamily = FontFamily.Monospace,
                 )
             },
             text = {
                 Text(
-                    "rm ${item.source.name} ?\n${item.source.url}",
+                    "确定删除「${item.source.name}」？\n${item.source.url}",
                     color = OnSurfaceDim,
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
@@ -255,7 +254,7 @@ fun SourceManageScreen(
                     deletingItem = null
                 }) {
                     Text(
-                        "[DEL]",
+                        "删除",
                         color = Bad,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
@@ -265,7 +264,7 @@ fun SourceManageScreen(
             dismissButton = {
                 TextButton(onClick = { deletingItem = null }) {
                     Text(
-                        "[ESC]",
+                        "取消",
                         color = OnSurfaceDim,
                         fontFamily = FontFamily.Monospace,
                     )
@@ -289,15 +288,15 @@ private fun SourceRow(
     val statusColor: Color
     when (ent?.lastStatus) {
         "OK" -> {
-            statusText = "ok n:${ent.lastCount}"
+            statusText = "正常 · ${ent.lastCount} 条"
             statusColor = Good
         }
         "ERR" -> {
-            statusText = "err"
+            statusText = "失败"
             statusColor = Bad
         }
         else -> {
-            statusText = "new"
+            statusText = "未测"
             statusColor = OnSurfaceMute
         }
     }
@@ -313,18 +312,19 @@ private fun SourceRow(
                 .padding(horizontal = 4.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // terminal 启停开关 [●] / [○]
-            Text(
-                if (enabled) "[●]" else "[○]",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (enabled) Seed else OnSurfaceMute,
-                modifier = Modifier
+            // 启停开关：矢量指示器
+            Box(
+                Modifier
                     .clip(RoundedCornerShape(6.dp))
                     .clickable { onToggle(!enabled) }
                     .padding(horizontal = 2.dp, vertical = 4.dp),
-            )
+            ) {
+                RelayRadio(
+                    selected = enabled,
+                    activeColor = Seed,
+                    inactiveColor = OnSurfaceMute,
+                )
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -360,7 +360,7 @@ private fun SourceRow(
             Spacer(Modifier.width(10.dp))
             // [ed] 编辑：内置未入库也可编辑（保存后覆盖为自定义）
             Text(
-                "[ed]",
+                "编辑",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -372,7 +372,7 @@ private fun SourceRow(
             )
             // [rm] 删除：仅入库源可删（内置条目置灰）
             Text(
-                "[rm]",
+                "删除",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -413,7 +413,7 @@ private fun SourceEditorDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                if (item?.entity == null) "> new src" else "> edit src",
+                if (item?.entity == null) "> 新增数据源" else "> 编辑数据源",
                 color = OnSurface,
                 fontFamily = FontFamily.Monospace,
                 style = MaterialTheme.typography.titleMedium,
@@ -429,12 +429,12 @@ private fun SourceEditorDialog(
                     },
                     label = {
                         Text(
-                            "name",
+                            "名称",
                             color = OnSurfaceDim,
                             fontFamily = FontFamily.Monospace
                         )
                     },
-                    placeholder = { Text("my source", color = OnSurfaceDim) },
+                    placeholder = { Text("输入数据源名称", color = OnSurfaceDim) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     shape = RoundedCornerShape(10.dp),
@@ -452,7 +452,7 @@ private fun SourceEditorDialog(
                     },
                     label = {
                         Text(
-                            "url",
+                            "网址",
                             color = OnSurfaceDim,
                             fontFamily = FontFamily.Monospace
                         )
@@ -477,7 +477,7 @@ private fun SourceEditorDialog(
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    "fmt",
+                    "格式",
                     color = OnSurfaceDim,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
@@ -490,7 +490,7 @@ private fun SourceEditorDialog(
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "type",
+                    "协议类型",
                     color = OnSurfaceDim,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
@@ -503,7 +503,7 @@ private fun SourceEditorDialog(
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    if (enabled) "[●] enabled" else "[○] enabled",
+                    if (enabled) "已启用" else "已停用",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 13.sp,
                     color = if (enabled) Seed else OnSurfaceDim,
@@ -519,8 +519,8 @@ private fun SourceEditorDialog(
                 val n = name.trim()
                 val u = url.trim()
                 when {
-                    n.isEmpty() -> err = "! name required"
-                    u.isEmpty() -> err = "! url required"
+                    n.isEmpty() -> err = "请填写名称"
+                    u.isEmpty() -> err = "请填写网址"
                     else -> onSave(
                         ProxySourceEntity(
                             id = item?.entity?.id ?: 0,
@@ -537,7 +537,7 @@ private fun SourceEditorDialog(
                 }
             }) {
                 Text(
-                    "[SAVE]",
+                    "保存",
                     color = Seed,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
@@ -547,7 +547,7 @@ private fun SourceEditorDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(
-                    "[ESC]",
+                    "取消",
                     color = OnSurfaceDim,
                     fontFamily = FontFamily.Monospace,
                 )

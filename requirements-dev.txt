@@ -2,3 +2,4 @@
 pytest>=8.0.0
 ruff>=0.6.0
 pyyaml>=6.0
+segno>=1.6.0

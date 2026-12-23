@@ -11,7 +11,7 @@
 import time
 import socket
 import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from typing import List, Dict, Callable, Optional, Tuple
 
 import requests
@@ -19,7 +19,7 @@ import requests
 from config import (CHECK_TIMEOUT, CHECK_TEST_URL, CHECK_WORKERS,
                     SPEED_SAMPLE_BYTES, SCREEN_TIMEOUT)
 from core import store
-from core.concurrency import BUDGETS, bounded_workers, isolated
+from core.concurrency import bounded_workers, isolated
 
 try:
     import urllib3
@@ -280,7 +280,13 @@ def _check_via_engine(proxy: Dict, timeout: int = CHECK_TIMEOUT) -> Optional[Dic
 
 
 def _check_encrypted(proxy: Dict, timeout: int = CHECK_TIMEOUT) -> Dict:
-    """加密代理检测：优先用真实内核起节点再探测 204，内核不可用时退回内置实现。"""
+    """加密代理检测：优先用真实内核起节点再探测 204，内核不可用时退回内置实现。
+
+    分两步，缺一不可：
+    1) 可达性：经隧道与目标站点完成 TLS 握手并取到响应头 —— 决定「能不能用」；
+    2) 真实吞吐：下载一段固定大小的真实数据 —— 决定「够不够快」。
+    只下 generate_204（几十字节）算出的速度没有意义，会让慢节点被误判为可用。
+    """
     via_engine = _check_via_engine(proxy, timeout=timeout)
     if via_engine is not None:
         return via_engine
@@ -295,20 +301,25 @@ def _check_encrypted(proxy: Dict, timeout: int = CHECK_TIMEOUT) -> Dict:
         data = b""
         tls.settimeout(timeout)
         try:
-            while len(data) < SPEED_SAMPLE_BYTES:
+            while len(data) < 4096:
                 chunk = tls.recv(4096)
                 if not chunk:
                     break
                 data += chunk
+                if b"\r\n\r\n" in data:
+                    break
         except socket.timeout:
             pass
         except Exception:
             pass
+        reachable = data.startswith(b"HTTP/")
         elapsed = int((time.time() - t0) * 1000)
-        ok = len(data) > 0
-        speed = (len(data) / 1024.0) / max(time.time() - t0, 0.001) if ok else 0.0
-        proxy["https_ok"] = ok
-        store.update_proxy_status(proxy, ok, elapsed if ok else 0, speed if ok else 0.0)
+
+        speed = 0.0
+        if reachable:
+            speed = _measure_throughput(proxy, timeout=timeout)
+        proxy["https_ok"] = reachable
+        store.update_proxy_status(proxy, reachable, elapsed if reachable else 0, speed)
     except Exception:
         proxy["https_ok"] = False
         store.update_proxy_status(proxy, False, 0, 0.0)
@@ -319,6 +330,63 @@ def _check_encrypted(proxy: Dict, timeout: int = CHECK_TIMEOUT) -> Dict:
             except Exception:
                 pass
     return proxy
+
+
+# 真实测速用的下载源：返回指定字节数，跨节点可比，且不依赖具体机场。
+_SPEED_HOST = "speed.cloudflare.com"
+_SPEED_PATH = "/__down?bytes=%d"
+# 采样上限：够算出稳定速率，又不会为测速本身消耗过多流量
+SPEED_BYTES_ENCRYPTED = 2_000_000
+
+
+def _measure_throughput(proxy: Dict, timeout: int = CHECK_TIMEOUT,
+                        want_bytes: int = SPEED_BYTES_ENCRYPTED) -> float:
+    """经加密隧道下载真实数据，返回 KB/s。失败返回 0.0。
+
+    只统计响应体字节（跳过 HTTP 头），并用「开始收到响应体」作为计时起点，
+    避免把握手与首包延迟算进吞吐。
+    """
+    from core.protocols import connect_proxy, tls_over_stream
+    stream = None
+    try:
+        stream = connect_proxy(proxy, _SPEED_HOST, 443, timeout=timeout)
+        tls = tls_over_stream(stream, _SPEED_HOST, timeout=max(timeout, 15))
+        tls.sendall(
+            f"GET {_SPEED_PATH % want_bytes} HTTP/1.1\r\n"
+            f"Host: {_SPEED_HOST}\r\nConnection: close\r\n\r\n".encode("latin-1"))
+        body = 0
+        head_done = False
+        t_start = None
+        deadline = time.time() + max(timeout, 15)
+        while body < want_bytes and time.time() < deadline:
+            try:
+                chunk = tls.recv(65536)
+            except socket.timeout:
+                break
+            except Exception:
+                break
+            if not chunk:
+                break
+            if not head_done:
+                idx = chunk.find(b"\r\n\r\n")
+                if idx < 0:
+                    continue
+                head_done = True
+                chunk = chunk[idx + 4:]
+                t_start = time.time()
+            body += len(chunk)
+        if not head_done or t_start is None or body <= 0:
+            return 0.0
+        dt = max(time.time() - t_start, 0.001)
+        return (body / 1024.0) / dt
+    except Exception:
+        return 0.0
+    finally:
+        if stream is not None:
+            try:
+                stream.close()
+            except Exception:
+                pass
 
 
 def check_one(proxy: Dict, test_url: str = CHECK_TEST_URL,
@@ -413,6 +481,38 @@ def check_one(proxy: Dict, test_url: str = CHECK_TEST_URL,
     proxy["https_ok"] = https_ok
     store.update_proxy_status(proxy, alive, latency_ms, speed_kbps)
     return proxy
+
+
+def _measure_plain_speed(proxy: Dict, timeout: int = CHECK_TIMEOUT,
+                         want_bytes: int = SPEED_SAMPLE_BYTES) -> float:
+    """明文代理（http/https/socks）实测吞吐，返回 KB/s。失败返回 0.0。
+
+    用 requests 经代理下载真实数据，只统计响应体字节，并以「开始收到响应体」
+    作为计时起点，避免把连接建立时间算进吞吐。
+    """
+    purl = _proxy_url(proxy)
+    proxies = {"http": purl, "https": purl}
+    try:
+        t0 = None
+        body = 0
+        with requests.get(
+                f"https://{_SPEED_HOST}{_SPEED_PATH % want_bytes}",
+                proxies=proxies, timeout=max(timeout, 15), stream=True, verify=False,
+                headers={"User-Agent": "Relay/3.3"}) as r:
+            for chunk in r.iter_content(65536):
+                if not chunk:
+                    continue
+                if t0 is None:
+                    t0 = time.time()
+                body += len(chunk)
+                if body >= want_bytes:
+                    break
+        if t0 is None or body <= 0:
+            return 0.0
+        dt = max(time.time() - t0, 0.001)
+        return (body / 1024.0) / dt
+    except Exception:
+        return 0.0
 
 
 def _priority_key(p: Dict) -> tuple:

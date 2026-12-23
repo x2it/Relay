@@ -1,6 +1,5 @@
 package com.freeproxy.app.discover
 
-import android.util.Base64
 import com.freeproxy.app.data.model.ProxyInfo
 import com.freeproxy.app.data.model.ProxyType
 import org.json.JSONObject
@@ -80,7 +79,7 @@ object ShareLinkParser {
         return ProxyInfo(
             host = host, port = port, type = ProxyType.VMESS,
             username = uuid, password = null,
-            nodeName = name,
+            nodeName = decodeName(name),
             configJson = cfg.toString(),
             source = source ?: "vmess",
         )
@@ -123,7 +122,7 @@ object ShareLinkParser {
         return ProxyInfo(
             host = host, port = port, type = ProxyType.TROJAN,
             username = password, password = null,
-            nodeName = name.ifBlank { host },
+            nodeName = decodeName(name).ifBlank { host },
             configJson = cfg.toString(),
             source = source ?: "trojan",
         )
@@ -169,7 +168,7 @@ object ShareLinkParser {
         return ProxyInfo(
             host = host, port = port, type = ProxyType.VLESS,
             username = uuid, password = null,
-            nodeName = name.ifBlank { host },
+            nodeName = decodeName(name).ifBlank { host },
             configJson = cfg.toString(),
             source = source ?: "vless",
         )
@@ -223,7 +222,7 @@ object ShareLinkParser {
         return ProxyInfo(
             host = host, port = port, type = ProxyType.SHADOWSOCKS,
             username = method, password = password,
-            nodeName = name.ifBlank { host },
+            nodeName = decodeName(name).ifBlank { host },
             configJson = cfg.toString(),
             source = source ?: "shadowsocks",
         )
@@ -264,6 +263,20 @@ object ShareLinkParser {
         return host to p
     }
 
+    /** 分享链接 #fragment 与 vmess ps 常为 percent-encoded（如 %F0%9F%87%A8），解码后显示真实节点名 */
+    private fun decodeName(raw: String): String {
+        if (raw.isBlank()) return raw
+        val decoded = if (raw.contains('%')) {
+            // 订阅源里末尾常有被截断的 % / %F0 这类残缺编码，
+            // 直接 decode 会抛 IllegalArgumentException，先剔除非法 % 再解码。
+            val cleaned = raw.replace(Regex("""%(?![0-9A-Fa-f]{2})"""), "")
+            runCatching { URLDecoder.decode(cleaned, "UTF-8") }.getOrDefault(cleaned)
+        } else raw
+        // 订阅源里常见被截断的 percent-encoded emoji（如 %F0%9F%87%A8%F0%），
+        // 解码会产生 U+FFFD 替换字符，直接去掉避免列表出现「」乱码
+        return decoded.replace('\u0000', ' ').replace("\uFFFD", "").trim()
+    }
+
     private fun parseQuery(q: String): Map<String, String> {
         if (q.isBlank()) return emptyMap()
         val map = mutableMapOf<String, String>()
@@ -284,7 +297,9 @@ object ShareLinkParser {
         // 补齐 padding
         val rem = clean.length % 4
         if (rem != 0) clean = clean.padEnd(clean.length + (4 - rem), '=')
-        val bytes = Base64.decode(clean, Base64.DEFAULT)
+        // 用 java.util.Base64 而非 android.util.Base64：前者是 JDK 标准实现，
+        // 在 Android 与 JVM 单元测试里行为一致，解析逻辑才能被测试覆盖。
+        val bytes = java.util.Base64.getDecoder().decode(clean)
         return String(bytes, StandardCharsets.UTF_8)
     }
 }
