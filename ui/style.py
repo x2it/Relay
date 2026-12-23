@@ -29,6 +29,7 @@ canvas 手绘）并存，正是"图标混乱"的来源。v1 起定死一条：
 
 """
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk
 
 from config import (FONT_FAMILY, FONT_SIZE, theme)
@@ -512,53 +513,139 @@ class RoundedButton(tk.Canvas):
 
 
 class StatusBar(tk.Frame):
-    """底部状态栏：圆点 + 分段。"""
+    """底部状态栏：左区（运行态/上游）+ 右区（请求/节点），按像素省略。
+
+    旧实现把 8 个分段用「·」串成一行、按"字符数"截断，窗口一窄就出现
+    "失…"、"在打开 https://www.google.cor" 这种残句——不是显示不全，是没有排版。
+    现在：右侧指标优先占位，左侧吃剩余宽度，每段按字体实际像素做省略，
+    完整内容挂 tooltip，看不全也能查。
+    """
+
+    _ORDER = ("local", "upstream", "engine", "keepalive", "stats", "count")
+    _SIDE = {"local": "left", "upstream": "left", "keepalive": "left",
+             "engine": "left", "stats": "right", "count": "right"}
+    _MAX_PX = {"local": 240, "upstream": 300, "keepalive": 320,
+               "engine": 240, "stats": 240, "count": 190}
 
     def __init__(self, master):
         super().__init__(master, bg=theme.COLOR_BAR, height=32)
-        self._items = {}
-        self._seps = []
-        self._sep_count = 0
+        self.pack_propagate(False)
+        self._texts = {}
+        self._labels = {}
+        self._seps = {}
+        self._font = tkfont.Font(family=FONT_FAMILY, size=FONT_SIZE)
         self._dot = tk.Label(self, text="●", fg=theme.COLOR_TEXT_FAINT,
                              bg=theme.COLOR_BAR, font=(FONT_FAMILY, 8))
-        self._dot.pack(side="left", padx=(14, 6))
+        self._dot.pack(side="left", padx=(14, 8))
+        self._left = tk.Frame(self, bg=theme.COLOR_BAR)
+        self._left.pack(side="left")
+        self._right = tk.Frame(self, bg=theme.COLOR_BAR)
+        self._right.pack(side="right", padx=(0, 14))
+        self._tip = None
+        self.bind("<Configure>", lambda _e: self._reflow())
 
+    # ----- 对外 -----
     def set_dot(self, color: str):
         self._dot_color = color
         self._dot.configure(fg=color)
 
+    def set(self, key: str, text: str):
+        self._texts[key] = " ".join((text or "").split())
+        box = self._left if self._SIDE.get(key, "left") == "left" else self._right
+        if key not in self._labels:
+            sep = tk.Label(box, text="·", fg=theme.COLOR_TEXT_FAINT, bg=theme.COLOR_BAR,
+                           font=(FONT_FAMILY, FONT_SIZE))
+            sep.pack(side="left", padx=8)
+            lbl = tk.Label(box, text="", fg=theme.COLOR_TEXT_MUTED, bg=theme.COLOR_BAR,
+                           font=(FONT_FAMILY, FONT_SIZE))
+            lbl.pack(side="left")
+            lbl.bind("<Enter>", lambda e, k=key: self._show_tip(k))
+            lbl.bind("<Leave>", lambda e: self._hide_tip())
+            self._seps[key] = sep
+            self._labels[key] = lbl
+        self._reflow()
+
     def apply_theme(self):
         self.configure(bg=theme.COLOR_BAR)
         self._dot.configure(bg=theme.COLOR_BAR)
-        for lbl in self._items.values():
+        for frame in (self._left, self._right):
+            frame.configure(bg=theme.COLOR_BAR)
+        for lbl in self._labels.values():
             lbl.configure(bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT_MUTED)
-        for lbl in self._seps:
+        for lbl in self._seps.values():
             lbl.configure(bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT_FAINT)
 
-    _BUDGET = {"local": 26, "upstream": 24, "keepalive": 34, "stats": 30,
-               "count": 22, "engine": 26}
-
-    @staticmethod
-    def _clip(text: str, limit: int) -> str:
-        """状态栏单行显示，超长截断而不是被窗口右边缘裁掉。"""
-        text = " ".join((text or "").split())
-        return text if len(text) <= limit else text[: limit - 1] + "…"
-
-    def set(self, key: str, text: str):
-        text = self._clip(text, self._BUDGET.get(key, 28))
-        if key in self._items:
-            self._items[key].configure(text=text)
+    # ----- 排版 -----
+    def _reflow(self):
+        total = self.winfo_width()
+        if total <= 1:
+            try:
+                total = self.winfo_toplevel().winfo_width()
+            except Exception:
+                total = 0
+        if total <= 1:
             return
-        if self._sep_count:
-            sep = tk.Label(self, text="·", fg=theme.COLOR_TEXT_FAINT, bg=theme.COLOR_BAR,
-                           font=(FONT_FAMILY, FONT_SIZE))
-            sep.pack(side="left", padx=8)
-            self._seps.append(sep)
-        lbl = tk.Label(self, text=text, fg=theme.COLOR_TEXT_MUTED, bg=theme.COLOR_BAR,
-                       font=(FONT_FAMILY, FONT_SIZE))
-        lbl.pack(side="left")
-        self._items[key] = lbl
-        self._sep_count += 1
+        right = [k for k in self._ORDER
+                 if self._SIDE.get(k) == "right" and k in self._labels]
+        left = [k for k in self._ORDER
+                if self._SIDE.get(k) != "right" and k in self._labels]
+        used_right = self._lay(right, int(total * 0.42))
+        self._lay(left, max(140, total - used_right - 78))
+
+    def _lay(self, keys, budget: int) -> int:
+        if not keys:
+            return 0
+        share = max(90, int(budget / len(keys)) - 18)
+        used = 0
+        for key in keys:
+            limit = min(share, self._MAX_PX.get(key, 220))
+            text = self._elide(self._texts.get(key, ""), limit)
+            self._labels[key].configure(text=text)
+            used += self._font.measure(text) + 22
+        return used
+
+    def _elide(self, text: str, px: int) -> str:
+        """按像素截断（不是按字符）：中文与英文混排时字符数完全不可靠。"""
+        if not text:
+            return ""
+        if self._font.measure(text) <= px:
+            return text
+        low, high = 0, len(text)
+        while low < high:
+            mid = (low + high + 1) // 2
+            if self._font.measure(text[:mid] + "…") <= px:
+                low = mid
+            else:
+                high = mid - 1
+        return text[:low] + "…"
+
+    # ----- 完整内容 -----
+    def _show_tip(self, key: str):
+        full = self._texts.get(key, "")
+        lbl = self._labels.get(key)
+        if not full or lbl is None or lbl.cget("text") == full:
+            return
+        self._hide_tip()
+        try:
+            tip = tk.Toplevel(self)
+            tip.wm_overrideredirect(True)
+            tip.configure(bg=theme.COLOR_BORDER)
+            tk.Label(tip, text=full, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
+                     font=(FONT_FAMILY, FONT_SIZE - 1), padx=8, pady=4).pack()
+            x = lbl.winfo_rootx()
+            y = lbl.winfo_rooty() - 26
+            tip.wm_geometry(f"+{x}+{max(0, y)}")
+            self._tip = tip
+        except Exception:
+            self._tip = None
+
+    def _hide_tip(self):
+        if self._tip is not None:
+            try:
+                self._tip.destroy()
+            except Exception:
+                pass
+            self._tip = None
 
 
 class Card(tk.Frame):

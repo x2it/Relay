@@ -20,6 +20,26 @@ from core.local_proxy import LocalProxyServer, ProxyRotator, SystemProxyManager
 from core.protocols import ALL_PROTOCOLS, PROTOCOL_LABELS, ENCRYPTED_PROTOCOLS
 
 
+def _mid(text: str, limit: int = 24) -> str:
+    """长主机名中段省略：保留头尾，比一刀切末尾更好认（sgp02…report.com）。"""
+    text = (text or "").strip()
+    if len(text) <= limit:
+        return text
+    head = max(6, limit // 2 - 2)
+    tail = max(6, limit - head - 1)
+    return f"{text[:head]}…{text[-tail:]}"
+
+
+def _host_of(url: str) -> str:
+    """从一个 URL 里取主机名，取不到就原样返回（状态栏只说域名，不铺整条链接）。"""
+    try:
+        from urllib.parse import urlparse
+        parsed = urlparse(url if "://" in url else f"http://{url}")
+        return parsed.hostname or url
+    except Exception:
+        return url
+
+
 COLUMNS = ("idx", "status_dot", "ip", "port", "protocol", "https", "country", "anonymity",
            "latency", "speed", "source", "last_check")
 COL_HEADERS = {
@@ -180,8 +200,10 @@ class MainWindow:
         """
         try:
             self._start_server()
-        except Exception:
-            pass
+        except Exception as exc:
+            # 静默失败 = 用户以为在加速、其实浏览器直连，正是"打不开 Google"的来源之一
+            self.prog_lbl.configure(text=f"本地代理没能自动启动：{exc}")
+            self.status.set("local", "本地代理未运行 · 点「启动本地代理」重试")
 
     # ---------------- UI ----------------
     def _build_ui(self):
@@ -1325,7 +1347,7 @@ class MainWindow:
                 messagebox.showwarning("没有可用节点", "先「一键连通」验证出可用节点，再打开站点。")
                 return
             self._on_toggle_system_proxy()
-        self.status.set("keepalive", f"正在打开 {url}")
+        self.status.set("keepalive", f"正在打开 {_host_of(url)}")
         webbrowser.open(url)
 
     def _on_quick_config(self):
@@ -2096,6 +2118,8 @@ class MainWindow:
         """为「打不开的那个站点」现测现选：谁真能开、谁最快，就锁谁。"""
         if getattr(self, "_healing", False) or not self.proxies:
             return
+        if not self.server:
+            self._start_server()          # 要有人监听，选出来的出口才有意义
         self._healing = True
         self._heal_host = host
         self.prog_lbl.configure(text=f"{host} 打不开 · 后台正在找能开它的最快节点…")
@@ -2382,23 +2406,29 @@ class MainWindow:
 
     # ---------------- 状态栏 ----------------
     def _update_status_bar(self):
+        """底部只放"现在是什么状态"，不放重复信息、不留被窗口裁掉的残句。
+
+        模式在顶栏已经有一个下拉，这里再说一遍只会挤掉更有用的字段；但「直连」
+        是个会让人以为"已经在加速"的危险状态，必须在这里说清后果。
+        """
         host = self.settings["local_host"]
         port = self.settings["local_port"]
-        mode_label = self.mode_var.get() if hasattr(self, "mode_var") else "smart"
+        mode = self.settings.get("mode", "smart")
         if self.server:
-            self.status.set("local", f"本地代理 {host}:{port} 运行中 · {mode_label}")
-            self.status.set_dot(theme.COLOR_GOOD)
+            extra = "" if mode != "direct" else " · 直连模式（浏览器不走代理）"
+            self.status.set("local", f"本地代理 {host}:{port} 运行中{extra}")
+            self.status.set_dot(theme.COLOR_GOOD if mode != "direct" else theme.COLOR_WARN)
         else:
-            self.status.set("local", f"本地代理 {host}:{port} 未运行 · {mode_label}")
+            self.status.set("local", f"本地代理 {host}:{port} 未运行")
             self.status.set_dot(theme.COLOR_TEXT_FAINT)
         cur = self.rotator.current()
         if cur:
-            lock_tag = " [锁定]" if self.rotator.is_locked() else ""
+            lock_tag = " · 已锁定" if self.rotator.is_locked() else ""
             self.status.set("upstream",
-                            f"当前上游 {cur['ip']}:{cur['port']} ({cur['protocol']}, "
-                            f"{cur.get('latency_ms', 0)}ms){lock_tag}")
+                            f"上游 {_mid(cur['ip'], 24)}:{cur['port']} · "
+                            f"{cur['protocol']} · {int(cur.get('latency_ms') or 0)}ms{lock_tag}")
         else:
-            self.status.set("upstream", "当前上游 无")
+            self.status.set("upstream", "上游 无")
         self._update_count()
 
     def _update_home_overview(self):

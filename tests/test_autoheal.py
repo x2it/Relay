@@ -126,3 +126,41 @@ def test_web_protocol_filter_is_one_select():
 def test_version_is_3311():
     from config import APP_VERSION
     assert APP_VERSION == "3.3.11"
+
+
+# ---------------------------------------------------------------- 底部状态栏
+def test_status_bar_layouts_by_pixels_not_chars():
+    """旧版按字符数截断，中英混排必然出现 "失…" 这种残句。"""
+    src = _src("ui", "style.py")
+    assert "import tkinter.font as tkfont" in src
+    assert "def _elide" in src and "def _reflow" in src
+    assert '"<Configure>"' in src
+    assert "tkfont.Font" in src
+
+
+def test_status_helpers_elide_host_and_url():
+    from ui.main_window import _host_of, _mid
+    long_host = "sgp02ngms1.sys-metric-report.com"
+    short = _mid(long_host, 24)
+    assert short.startswith("sgp02") and "…" in short and short.endswith("report.com")
+    assert _mid("1.2.3.4", 24) == "1.2.3.4"
+    assert _host_of("https://www.google.com/search?q=1") == "www.google.com"
+    assert _host_of("127.0.0.1:8888") == "127.0.0.1"
+
+
+def test_failed_auto_start_is_surfaced_not_silent():
+    src = _src("ui", "main_window.py")
+    assert "本地代理没能自动启动" in src
+    assert "点「启动本地代理」重试" in src
+
+
+def test_direct_mode_consequence_is_stated():
+    """模式选「直连」时浏览器根本不走代理，必须在状态栏说清，否则用户以为在加速。"""
+    assert "直连模式（浏览器不走代理）" in _src("ui", "main_window.py")
+
+
+def test_auto_heal_starts_server_first():
+    src = _src("ui", "main_window.py")
+    i = src.index("def _auto_heal_async")
+    block = src[i:i + 900]
+    assert "self._start_server()" in block
