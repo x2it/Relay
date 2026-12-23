@@ -36,6 +36,9 @@ SITES: Tuple[Tuple[str, str], ...] = (
 # 兼容旧名（core/selftest.py 的历史调用与测试引用过 TARGETS）
 TARGETS: List[Tuple[str, str]] = list(SITES)
 
+# 「出口可用」只看这两个站点：用户真正想打开的 Google 与 Facebook
+CORE_SITES = frozenset({"google", "facebook"})
+
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/122.0 Safari/537.36 Relay/1.0")
 
@@ -123,8 +126,7 @@ class Report:
     @property
     def ok(self) -> bool:
         """至少 Google 或 Facebook 通，就算「出口可用」——这是用户真正在意的目标。"""
-        core = {"google", "facebook"}
-        return any(i.ok for i in self.items if i.site in core)
+        return is_usable([{"site": i.site, "ok": i.ok} for i in self.items])
 
     @property
     def passed_text(self) -> str:
@@ -223,6 +225,16 @@ def _explain(exc: BaseException, proxy_status: int = 0) -> str:
     if "name or service" in low or "getaddrinfo" in low or "nodename" in low:
         return "域名解析失败（隧道内 DNS 不可用）"
     return text[:160]
+
+
+def is_usable(checks: Iterable[dict]) -> bool:
+    """「出口可用」的唯一判据：核心站点（Google / Facebook）任一通过。
+
+    命令行退出码、桌面结论、Web 接口、安卓自检全部调它，避免一处说可用、
+    另一处说失败——4/4 全通才叫成功是错的：Facebook 会按 IP 拒绝（400），
+    链路完全正常也永远到不了 4/4。
+    """
+    return any(bool(c.get("ok")) and c.get("site") in CORE_SITES for c in checks)
 
 
 def site_and_host(url: str) -> Tuple[str, int]:

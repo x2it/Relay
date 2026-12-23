@@ -192,7 +192,8 @@ def exit_code(rep: Dict) -> int:
     链路完全正常也永远进不了 4/4，于是「出口可用」的命令行却返回 1，
     脚本和 CI 会当成故障。判定改为复用 Report.ok。
     """
-    return 0 if rep.get("ok") else 1
+    checks = rep.get("checks") or []
+    return 0 if (rep.get("ok") if "ok" in rep else egress.is_usable(checks)) else 1
 
 
 def main(argv: List[str]) -> int:

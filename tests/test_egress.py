@@ -288,3 +288,16 @@ def test_selftest_exit_code_matches_ok():
     assert selftest.exit_code({"ok": True, "passed": "3/4"}) == 0
     assert selftest.exit_code({"ok": False, "passed": "0/4"}) == 1
     assert selftest.exit_code({}) == 1
+
+
+def test_is_usable_is_the_single_criterion():
+    """四端共用 is_usable：Google 通即算可用；Facebook 被拒不影响结论。"""
+    assert egress.is_usable([{"site": "google", "ok": True},
+                             {"site": "facebook", "ok": False}])
+    assert egress.is_usable([{"site": "facebook", "ok": True}])
+    assert not egress.is_usable([{"site": "youtube", "ok": True}])
+    assert not egress.is_usable([])
+    # 桌面/Web 的 Report.ok 与它是同一判据，不许各写一套
+    items = [egress.SiteResult(site="google", url="", ok=True, status=200, bytes=100, seconds=1.0),
+             egress.SiteResult(site="facebook", url="", ok=False, status=400, bytes=100, seconds=1.0)]
+    assert egress.Report(items=items).ok is True
