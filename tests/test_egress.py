@@ -168,3 +168,23 @@ def test_probe_reports_status_without_title_as_evidence(monkeypatch):
     _fake_requests(monkeypatch, _FakeResp(400, "<html><title>Error</title></html>"))
     r = egress._probe("http://127.0.0.1:8890", "facebook", "https://www.facebook.com/", 5)
     assert r.ok is False and r.status == 400 and r.title == "Error"
+
+
+def test_blocked_site_is_not_counted_as_link_failure():
+    """目标站按 IP 拒绝（400/403/429）说明链路是通的：
+    实测真实浏览器带 cookie 能进 Facebook，而裸 requests 拿到 400，
+    所以只能记「被拒」，不能判成出口不可用。"""
+    rep = egress.Report(proxy="p", items=[
+        egress.SiteResult("google", "g", ok=True, status=200, bytes=190000, title="Google"),
+        egress.SiteResult("facebook", "f", status=400, blocked=True, title="Error"),
+    ])
+    assert rep.ok
+    assert "被目标站拒绝" in rep.conclusion()
+    assert "被目标站拒绝" in rep.items[1].line()
+    assert rep.to_dict()["items"][1]["blocked"] is True
+
+
+def test_probe_marks_4xx_as_blocked(monkeypatch):
+    _fake_requests(monkeypatch, _FakeResp(403, "<html><title>Forbidden</title></html>"))
+    r = egress._probe("http://127.0.0.1:8890", "facebook", "https://www.facebook.com/", 5)
+    assert r.ok is False and r.blocked is True and r.error == ""

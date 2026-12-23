@@ -41,6 +41,9 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 # 判定为「页面真的渲染了」的最小字节数：目的是挡住空 200 / 探针页。
 MIN_BYTES = 512
 
+# 目标站按出口 IP 拒绝的典型状态码：链路是通的，换出口即可，不算出口故障。
+BLOCKED_STATUS = (400, 401, 403, 429, 451)
+
 
 def title_of(body: str) -> str:
     """取 <title> 文本；没有就返回空串（比抛异常更有用：调用方要的是判断）。"""
@@ -73,6 +76,9 @@ class SiteResult:
     seconds: float = 0.0
     title: str = ""
     error: str = ""
+    # 目标站拒绝（400/403/429）：链路是通的，是站点按 IP 拦人。
+    # 真实浏览器带 cookie 往往能进（实测 Facebook 就是这样），所以不能当「出口不可用」。
+    blocked: bool = False
 
     def to_dict(self) -> Dict[str, object]:
         d: Dict[str, object] = {"site": self.site, "url": self.url, "ok": self.ok,
@@ -82,6 +88,8 @@ class SiteResult:
             d["title"] = self.title
         if self.error:
             d["error"] = self.error
+        if self.blocked:
+            d["blocked"] = True
         return d
 
     def line(self) -> str:
@@ -90,6 +98,9 @@ class SiteResult:
             return f"{self.site:9s} 200 {self.bytes}B {self.seconds:.2f}s  {self.title}"
         if self.error:
             return f"{self.site:9s} 失败 {self.error}"
+        if self.blocked:
+            return (f"{self.site:9s} HTTP {self.status} 被目标站拒绝"
+                    f"（链路通，换出口再试）")
         return f"{self.site:9s} {self.status or '-'} {self.bytes}B {self.seconds:.2f}s"
 
 
@@ -123,10 +134,14 @@ class Report:
         if self.error:
             return self.error
         if self.ok:
-            others = [i.site for i in self.items if not i.ok]
+            others = [i for i in self.items if not i.ok]
             if not others:
                 return "出口可用（全部目标通过）"
-            return f"出口可用（{'、'.join(others)} 未通过）"
+            failed = [i.site for i in others if not i.blocked]
+            blocked = [i.site for i in others if i.blocked]
+            if failed:
+                return f"出口可用（{'、'.join(failed)} 未通过）"
+            return f"出口可用（{'、'.join(blocked)} 被目标站拒绝，非链路问题）"
         if self.passed:
             return "出口不稳定（仅有部分目标通过）"
         return "出口不可用（没有任何目标能打开）"
@@ -173,7 +188,11 @@ def _probe(session_proxy: str, site: str, url: str, timeout: float,
         res.bytes = len(r.content or b"")
         res.title = title_of(body)
         res.ok = is_pass(res.status, body)
-        if not res.ok and res.status == 200 and not res.title:
+        if not res.ok and res.status in BLOCKED_STATUS:
+            # 有响应、只是站点按 IP 拒绝：证据留着，结论里单独说明
+            res.blocked = True
+            res.error = ""
+        elif not res.ok and res.status == 200 and not res.title:
             res.error = "响应无标题（疑似拦截页/空响应）"
     except Exception as exc:  # 网络异常不吞：原文落到结果里给用户看
         res.error = f"{type(exc).__name__}: {exc}"[:160]
