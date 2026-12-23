@@ -268,3 +268,15 @@ def test_no_hardcoded_listen_addr_in_diagnostic():
     from pathlib import Path
     src = Path("ui/main_window.py").read_text(encoding="utf-8")
     assert "浏览器代理设为 127.0.0.1:8888" not in src
+
+
+def test_result_marks_share_one_vocabulary_across_surfaces():
+    """成/败标记四端必须同一套字符：通过 ✓、未通过 ○，不许一端一个样。"""
+    from pathlib import Path
+    ui = Path("ui/main_window.py").read_text(encoding="utf-8")
+    web = Path("console/web/app.js").read_text(encoding="utf-8")
+    assert 'post(f"  ✓ {t}", "pass")' in ui
+    assert 'post(f"  ○ {t}", "fail")' in ui
+    assert "? '✓' : '○'" in web or "?'✓':'○'" in web
+    for stray in ("✕", "✗", "ℹ"):
+        assert stray not in web, stray

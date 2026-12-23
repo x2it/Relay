@@ -58,7 +58,7 @@ let toastSeq = 0;
 function toast(msg, kind = '') {
   const el = document.createElement('div');
   el.className = 'toast ' + kind;
-  el.innerHTML = `<span class="ic">${kind === 'ok' ? '✓' : kind === 'bad' ? '✕' : 'ℹ'}</span><span>${esc(msg)}</span>`;
+  el.innerHTML = `<span class="ic">${kind === 'ok' ? '✓' : kind === 'bad' ? '○' : '·'}</span><span>${esc(msg)}</span>`;
   $('#toasts').appendChild(el);
   const id = ++toastSeq;
   setTimeout(() => { if (el.parentNode) el.remove(); }, 3200);
@@ -116,7 +116,7 @@ async function runEgress() {
     const r = await api('/ui/api/v1/egress');
     list.innerHTML = r.items.map(i => `
       <div class="egress-row ${i.ok ? 'ok' : 'bad'}">
-        <span class="egress-mark">${i.ok ? '✓' : '✕'}</span>
+        <span class="egress-mark">${i.ok ? '✓' : '○'}</span>
         <span class="egress-site">${esc(i.site)}</span>
         <span class="egress-meta">${i.ok
           ? `${i.status} · ${fmtBytes(i.bytes)} · ${i.seconds}s · ${esc(i.title || '')}`

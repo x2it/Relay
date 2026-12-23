@@ -1429,7 +1429,7 @@ class MainWindow:
         def post(line, tag=None): q.put((line, tag))
         def write(line, tag=None): post(line, tag)
         def ok(t): post(f"  ✓ {t}", "pass")
-        def bad(t): post(f"  x {t}", "fail")
+        def bad(t): post(f"  ○ {t}", "fail")
         def w(t): post(f"  {t}", "warn")
 
         def work():
