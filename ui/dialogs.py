@@ -678,16 +678,18 @@ class SubscriptionsDialog(tk.Toplevel):
         tree_wrap.pack(fill="both", expand=True)
         tree = ttk.Treeview(tree_wrap, columns=self.COLS, show="headings", height=12)
         for c, h, w, a in [
-            ("enabled", "开关", 54, "center"),
+            ("enabled", "开关", 52, "center"),
             ("name", "名称", 150, "w"),
-            ("url", "订阅地址", 320, "w"),
-            ("count", "节点", 64, "e"),
-            ("format", "格式", 96, "w"),
-            ("updated", "上次刷新", 130, "w"),
-            ("status", "状态", 210, "w"),
+            ("url", "订阅地址", 280, "w"),
+            ("count", "节点", 60, "e"),
+            ("format", "格式", 110, "w"),
+            ("updated", "上次刷新", 140, "w"),
+            ("status", "状态", 200, "w"),
         ]:
-            tree.heading(c, text=h)
-            tree.column(c, width=w, anchor=a, stretch=(c in ("url", "status")))
+            # 表头与单元格同锚点，否则表头居中、内容左对齐会看起来像两套列
+            tree.heading(c, text=h, anchor=a)
+            tree.column(c, width=w, minwidth=w, anchor=a,
+                        stretch=(c in ("url", "status")))
         tree.pack(side="left", fill="both", expand=True)
         vsb = ttk.Scrollbar(tree_wrap, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=vsb.set)
@@ -709,9 +711,13 @@ class SubscriptionsDialog(tk.Toplevel):
         self.hint.pack(fill="x", pady=(12, 0))
 
         self._render()
-        self.geometry("900x520")
+        # 尺寸契约：窗口不小于表格的固有宽度，避免状态列被裁掉
         self.update_idletasks()
-        self.geometry(f"+{master.winfo_rootx()+60}+{master.winfo_rooty()+50}")
+        w = max(1020, self.winfo_reqwidth())
+        # 高度取控件自身固有高度（表格内部自带滚动条，行多不撑窗口）
+        h = max(470, self.winfo_reqheight())
+        self.minsize(w, h)
+        self.geometry(f"{w}x{h}+{master.winfo_rootx()+60}+{master.winfo_rooty()+50}")
 
     # ---- 数据 ----
     def _feeds(self):
