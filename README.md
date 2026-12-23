@@ -25,8 +25,8 @@
 
 | 版本 | 平台 | 路径 | 当前版本 |
 |------|------|------|------|
-| Relay Desktop | Windows 桌面 | 根目录 | v3.3.7 |
-| Relay Android | Android | `android/` | v3.3.7 |
+| Relay Desktop | Windows 桌面 | 根目录 | v3.3.8 |
+| Relay Android | Android | `android/` | v3.3.8 |
 
 ---
 
@@ -45,6 +45,7 @@ Python + tkinter 的桌面代理工具，与 Android 版功能对齐。
 - **系统代理**：一键开启 Windows 系统代理（两阶段提交 + 必达恢复 + 紧急恢复按钮）
 - **导入导出**：JSON / CSV / TXT（加密节点导出为分享链接）
 - **订阅导出**：内置 `/sub?target=` 接口，一键生成 Clash(mihomo) / Surge / Surfboard / Quantumult X / Shadowrocket / v2rayN / Hiddify(sing-box) 格式，只导出已验证节点并按评分排序
+- **出口自检**：首页「诊断」一键经本软件真实打开 Google / YouTube / Facebook / GitHub，逐站给状态码、字节、耗时、页面标题，结论只讲证据（200 + 有标题才算打开），可「保存报告」导出 JSON；CLI `Relay.exe --selftest`、Web `/api/v1/egress`、Android 自检同一套判据（`core/egress.py`）
 - **状态看板**：`127.0.0.1:8888` 直接打开，含代理池健康度、Top5 候选、最近请求与订阅地址
 - **本地控制台**：`127.0.0.1:8888/ui` 的现代 Web 控制台（总览 / 节点 / 分发 / 导入 / 插件五个视图），深色浅色主题、搜索筛选排序分页、批量验证导出、拖拽一键导入、订阅预览+二维码，热插拔插件（关掉订阅导出，`/api/sub/*` 立即 404）
 - **自备订阅**：`relayctl feeds add <url>` 或控制台接入自己已有的订阅（Clash / V2Ray / sing-box / Surge / Quantumult X），URL 脱敏保存，自备节点优先选路，用量与到期取自订阅响应头
@@ -57,6 +58,7 @@ Python + tkinter 的桌面代理工具，与 Android 版功能对齐。
 
 ```bash
 python -m relayctl doctor                 # 自检：为什么不能用了
+Relay.exe --selftest --json out.json      # 出口自检：经本软件真实打开四个站，结果留档
 python -m relayctl fetch https://x.com --raw
 python -m relayctl sub --target clash --top 5
 python -m relayctl mcp                    # MCP stdio，Claude/Cursor 直接接

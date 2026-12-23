@@ -1,0 +1,126 @@
+# -*- coding: utf-8 -*-
+"""出口自检（core/egress）的纯函数与四端一致性守卫。
+
+这里不联网：真实链路验证由 `Relay --selftest` 与人工实测负责，
+本文件守的是「判定口径只有一份、四端不会各写一套」。
+"""
+from __future__ import annotations
+
+import os
+import re
+
+from core import egress, selftest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+# ---------------- 判定口径 ----------------
+
+def test_title_of_extracts_and_truncates():
+    assert egress.title_of("<html><head><title>Google</title>") == "Google"
+    assert egress.title_of("<HTML><TITLE>FB</TITLE>") == "FB"
+    assert egress.title_of("<html>nothing</html>") == ""
+    assert egress.title_of("") == ""
+    assert len(egress.title_of("<title>" + "x" * 500 + "</title>")) == 90
+
+
+def test_pass_requires_200_and_title():
+    assert egress.is_pass(200, "<html><title>Google</title></html>")
+    # 空 200 / 拦截页：状态码对但没标题，不算通过（防假阳性）
+    assert not egress.is_pass(200, "")
+    assert not egress.is_pass(200, "<html><body>blocked</body></html>")
+    # 有标题但状态码不对，也不算
+    assert not egress.is_pass(302, "<html><title>Google</title></html>")
+
+
+def test_report_ok_only_when_core_site_passes():
+    rep = egress.Report(proxy="http://127.0.0.1:8888")
+    rep.items = [egress.SiteResult("youtube", "u", ok=True),
+                 egress.SiteResult("google", "g", ok=False)]
+    assert not rep.ok, "只有 YouTube 通不算出口可用，用户要的是 Google/Facebook"
+
+    rep.items = [egress.SiteResult("google", "g", ok=True),
+                 egress.SiteResult("youtube", "u", ok=True),
+                 egress.SiteResult("facebook", "f", ok=False, status=0, error="Timeout")]
+    assert rep.ok
+    assert rep.passed_text == "2/3"
+    assert rep.conclusion() == "出口可用（facebook 未通过）"
+
+
+def test_report_conclusions_are_evidence_based():
+    empty = egress.Report(proxy="p")
+    assert empty.conclusion() == "出口不可用（没有任何目标能打开）"
+    assert empty.advice()
+
+    partial = egress.Report(proxy="p", items=[
+        egress.SiteResult("google", "g", ok=True),
+        egress.SiteResult("facebook", "f", ok=False, status=0, error="ConnectTimeout"),
+    ])
+    assert "出口可用" in partial.conclusion() and "facebook" in partial.conclusion()
+
+    err = egress.Report(proxy="", error="本地代理未运行")
+    assert err.conclusion() == "本地代理未运行"
+    assert not err.ok
+
+
+def test_site_result_line_and_dict():
+    bad = egress.SiteResult("google", "https://www.google.com/", status=0, error="Timeout")
+    assert "失败" in bad.line() and "Timeout" in bad.line()
+    d = bad.to_dict()
+    assert d["ok"] is False and d["error"] == "Timeout"
+
+    good = egress.SiteResult("google", "u", ok=True, status=200, bytes=1024,
+                             seconds=0.5, title="Google")
+    assert "200" in good.line() and "Google" in good.line()
+    assert good.to_dict()["title"] == "Google"
+
+
+def test_verify_without_proxy_does_not_go_direct():
+    rep = egress.verify("")
+    assert not rep.ok
+    assert rep.error
+    assert rep.items == [], "没有代理地址时不得直连探测，否则会误报可用"
+
+
+def test_proxy_url_with_token():
+    assert egress.proxy_url("127.0.0.1", 8888) == "http://127.0.0.1:8888"
+    assert egress.proxy_url("127.0.0.1", 8888, "abc") == "http://abc@127.0.0.1:8888"
+
+
+# ---------------- 四端一致性守卫 ----------------
+
+def test_selftest_reuses_egress_targets():
+    assert selftest.TARGETS is egress.TARGETS, "CLI 自检必须复用 core/egress 的目标清单"
+    assert selftest._title is egress.title_of
+
+
+def test_sites_are_unique_and_complete():
+    names = [s for s, _ in egress.SITES]
+    assert names == ["google", "youtube", "facebook", "github"]
+    assert len(set(names)) == len(names)
+    assert all(u.startswith("https://") for _, u in egress.SITES)
+
+
+def test_desktop_dialog_uses_core_egress():
+    src = open(os.path.join(ROOT, "ui", "main_window.py"), encoding="utf-8").read()
+    assert "core import egress" in src or "from core import egress" in src
+    assert "verify_live" in src, "桌面出口自检必须测正在运行的出口，不能另起一个"
+
+
+def test_android_sites_match_core():
+    path = os.path.join(ROOT, "android", "app", "src", "main", "java", "com",
+                        "freeproxy", "app", "net", "LinkSelfTest.kt")
+    src = open(path, encoding="utf-8").read()
+    pairs = re.findall(r'"(\w+)"\s+to\s+"(https://[^"]+)"', src)
+    assert pairs == list(egress.SITES), "安卓自检目标必须与 core/egress.SITES 逐项一致"
+
+
+def test_web_route_registered():
+    from console.api import build_default_app
+
+    app = build_default_app(demo=True)
+    assert "/api/v1/egress" in app.router.paths()
+    res = app.handle("GET", "/api/v1/egress", {})
+    # demo 进程不转发流量：必须如实报 409，而不是伪造成「通过」
+    assert res.status == 409
+    app.dispose()

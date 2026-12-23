@@ -26,6 +26,17 @@ import javax.net.ssl.SSLHandshakeException
 enum class ValLevel { L1_TCP, L2_HTTP, L3_HTTPS_GOOGLE, L4_SITES }
 
 /**
+ * 站点级自检结果：一个目标网站「开没打开」以及证据（耗时/大小/失败原因）。
+ *
+ * 与桌面 core/egress.py 的 SiteResult 同字段语义，四端结论一致。
+ */
+data class SiteReport(
+    val site: String,
+    val ok: Boolean,
+    val detail: String,
+)
+
+/**
  * 四层验证结果聚合
  */
 data class ValResult(
@@ -302,6 +313,37 @@ class ValidationTester(private val baseClient: OkHttpClient) {
             failReason = if (okAny) null else (reason ?: "unknown"),
             httpsTunnel = true, // L4 内不重置；由合并逻辑继承 L3 的结论
         )
+    }
+
+    /**
+     * 站点级自检：并发打开最多 4 个目标站，返回每个站的结论与证据。
+     *
+     * 只走代理（clientWithProxy），不直连；判定口径与桌面 core/egress 一致：
+     * 2xx/3xx + 读到足够字节才算「打开」，杜绝空 200 的假阳性。
+     */
+    suspend fun checkSites(
+        p: ProxyInfo,
+        sites: List<Pair<String, String>>,
+        timeoutMs: Int = 5000,
+        minBytesOk: Long = 2L * 1024,
+    ): List<SiteReport> = withContext(Dispatchers.IO) {
+        sites.map { (name, url) ->
+            async(Dispatchers.IO) {
+                val r = checkSiteOnce(p, url, timeoutMs, minBytesOk)
+                SiteReport(
+                    site = name,
+                    ok = r.ok,
+                    detail = if (r.ok) {
+                        listOfNotNull(
+                            r.latencyMs?.let { "${it}ms" },
+                            r.kbps?.let { "${it}KB/s" },
+                        ).joinToString(" · ").ifBlank { "已打开" }
+                    } else {
+                        r.failReason ?: "未打开"
+                    },
+                )
+            }
+        }.map { it.await() }
     }
 
     /** 单个站点 HTTP(S) 检查：返回 (ok, latency, kbps, failReason) */

@@ -19,23 +19,13 @@ import tempfile
 import time
 from typing import Any, Dict, List, Optional
 
-from . import store
+from . import egress, store
 from .engine import ENGINE, free_port
 from .local_proxy import LocalProxyServer, ProxyRotator
 
-TARGETS = [("youtube", "https://www.youtube.com/"),
-           ("google", "https://www.google.com/"),
-           ("facebook", "https://www.facebook.com/"),
-           ("github", "https://github.com/")]
-
-
-def _title(body: str) -> str:
-    low = body.lower()
-    if "<title" not in low:
-        return ""
-    i = low.index("<title")
-    j = body.find("</title>", i)
-    return body[i:j].split(">", 1)[-1].strip()[:90] if j > i else ""
+# 目标清单与判定口径唯一来源：core/egress.py（禁止在此另写一套）
+TARGETS = egress.TARGETS
+_title = egress.title_of
 
 
 def _socks_probe(socks: str, url: str, timeout: int = 15) -> str:
@@ -128,20 +118,11 @@ def run(nodes_path: str = "", port: int = 0, targets=None, timeout: int = 35,
     report["proxy"] = proxy
 
     def fetch(name: str, url: str) -> Dict[str, Any]:
-        t0 = time.time()
-        item: Dict[str, Any] = {"site": name, "url": url}
-        try:
-            import requests
-            r = requests.get(url, timeout=timeout, proxies={"http": proxy, "https": proxy},
-                             headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
-            item.update({"status": r.status_code, "bytes": len(r.content),
-                         "seconds": round(time.time() - t0, 2), "title": _title(r.text or "")})
-        except Exception as exc:
-            item.update({"status": 0, "error": f"{type(exc).__name__}: {exc}"[:160]})
-        return item
+        # 判定与取数都走 core/egress，CLI 与界面不可能再出现两套口径
+        return egress._probe(proxy, name, url, timeout).to_dict()
 
     def ok_of(item: Dict[str, Any]) -> bool:
-        return item.get("status") == 200 and bool(item.get("title"))
+        return bool(item.get("ok"))
 
     for name, url in (targets or TARGETS):
         item = fetch(name, url)

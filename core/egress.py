@@ -1,0 +1,224 @@
+# -*- coding: utf-8 -*-
+"""出口自检（egress probe）：回答「现在的出口能不能真的打开这些站」。
+
+为什么单独一个模块
+------------------
+「节点能不能连」和「浏览器能不能打开网页」是两件事。前者是 TCP/TLS 握手，
+后者是完整 HTTP 响应 + 页面真的渲染了（有 <title>）。用户抱怨「显示可用却打不开」
+的根因，就是把前者当成了后者。
+
+本模块是全仓唯一的「出口可用性判定」实现：
+- 桌面「诊断」弹窗第 1 节、`Relay.exe --selftest`、Web `/api/v1/egress`、
+  Android `LinkSelfTest` 都按这里的目标清单与判定口径走（docs/18 §14）；
+- 只测 **经代理** 的路径，绝不直连，杜绝「本机能直连却报代理可用」的假阳性。
+
+判定口径（与 core/ready.py 的节点级口径区分）
+--------------------------------------------
+一次探测算通过需同时满足：HTTP 200 + 响应体里存在非空 <title>。
+只有状态码没有页面（例如被中间设备回的空 200）不算通过。
+"""
+from __future__ import annotations
+
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+
+# 目标清单：桌面 / Web / CLI / 安卓共用这一份，不允许各端各写一套。
+SITES: Tuple[Tuple[str, str], ...] = (
+    ("google", "https://www.google.com/"),
+    ("youtube", "https://www.youtube.com/"),
+    ("facebook", "https://www.facebook.com/"),
+    ("github", "https://github.com/"),
+)
+
+# 兼容旧名（core/selftest.py 的历史调用与测试引用过 TARGETS）
+TARGETS: List[Tuple[str, str]] = list(SITES)
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/122.0 Safari/537.36 Relay/1.0")
+
+# 判定为「页面真的渲染了」的最小字节数：目的是挡住空 200 / 探针页。
+MIN_BYTES = 512
+
+
+def title_of(body: str) -> str:
+    """取 <title> 文本；没有就返回空串（比抛异常更有用：调用方要的是判断）。"""
+    low = (body or "").lower()
+    i = low.find("<title")
+    if i < 0:
+        return ""
+    # 闭合标签也必须在小写副本里找：真实页面会出现 <TITLE>…</TITLE>，
+    # 用原串大小写敏感查找会漏判成「没有标题」（曾被自检测试抓到）。
+    j = low.find("</title>", i)
+    if j <= i:
+        return ""
+    return body[i:j].split(">", 1)[-1].strip()[:90]
+
+
+def is_pass(status: int, body: str) -> bool:
+    """统一判定：200 + 有 <title + 非空标题。"""
+    if status != 200:
+        return False
+    return bool(title_of(body)) if body else False
+
+
+@dataclass
+class SiteResult:
+    site: str
+    url: str
+    ok: bool = False
+    status: int = 0
+    bytes: int = 0
+    seconds: float = 0.0
+    title: str = ""
+    error: str = ""
+
+    def to_dict(self) -> Dict[str, object]:
+        d: Dict[str, object] = {"site": self.site, "url": self.url, "ok": self.ok,
+                                "status": self.status, "bytes": self.bytes,
+                                "seconds": self.seconds}
+        if self.title:
+            d["title"] = self.title
+        if self.error:
+            d["error"] = self.error
+        return d
+
+    def line(self) -> str:
+        """一行人话，桌面弹窗 / CLI / Web 日志共用，避免三处各写一套文案。"""
+        if self.ok:
+            return f"{self.site:9s} 200 {self.bytes}B {self.seconds:.2f}s  {self.title}"
+        if self.error:
+            return f"{self.site:9s} 失败 {self.error}"
+        return f"{self.site:9s} {self.status or '-'} {self.bytes}B {self.seconds:.2f}s"
+
+
+@dataclass
+class Report:
+    proxy: str
+    items: List[SiteResult] = field(default_factory=list)
+    error: str = ""
+    elapsed: float = 0.0
+
+    @property
+    def total(self) -> int:
+        return len(self.items)
+
+    @property
+    def passed(self) -> int:
+        return sum(1 for i in self.items if i.ok)
+
+    @property
+    def ok(self) -> bool:
+        """至少 Google 或 Facebook 通，就算「出口可用」——这是用户真正在意的目标。"""
+        core = {"google", "facebook"}
+        return any(i.ok for i in self.items if i.site in core)
+
+    @property
+    def passed_text(self) -> str:
+        return f"{self.passed}/{self.total}"
+
+    def conclusion(self) -> str:
+        """结论只允许这几种说法，不允许「已连接」这类没有证据的表述。"""
+        if self.error:
+            return self.error
+        if self.ok:
+            others = [i.site for i in self.items if not i.ok]
+            if not others:
+                return "出口可用（全部目标通过）"
+            return f"出口可用（{'、'.join(others)} 未通过）"
+        if self.passed:
+            return "出口不稳定（仅有部分目标通过）"
+        return "出口不可用（没有任何目标能打开）"
+
+    def advice(self) -> str:
+        if self.ok:
+            return "浏览器代理指向本软件地址即可直接使用"
+        if self.error:
+            return "先启动本地代理，再点一次自检"
+        return "换一个可用节点或导入自备订阅后重试"
+
+    def lines(self) -> List[str]:
+        return [i.line() for i in self.items] + [self.conclusion()]
+
+    def to_dict(self) -> Dict[str, object]:
+        return {"proxy": self.proxy, "ok": self.ok, "passed": self.passed_text,
+                "conclusion": self.conclusion(), "advice": self.advice(),
+                "elapsed": round(self.elapsed, 2),
+                "items": [i.to_dict() for i in self.items],
+                **({"error": self.error} if self.error else {})}
+
+
+def proxy_url(host: str, port: int, token: str = "") -> str:
+    """把监听地址拼成 requests 认识的代理 URL（带访问口令时内联到 URL）。"""
+    auth = f"{token}@" if token else ""
+    return f"http://{auth}{host}:{port}"
+
+
+def _probe(session_proxy: str, site: str, url: str, timeout: float,
+           token: str = "") -> SiteResult:
+    res = SiteResult(site=site, url=url)
+    t0 = time.time()
+    try:
+        import requests
+
+        headers = {"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"}
+        if token:
+            headers["Proxy-Authorization"] = "Basic " + _basic(token)
+        r = requests.get(url, timeout=timeout,
+                         proxies={"http": session_proxy, "https": session_proxy},
+                         headers=headers, allow_redirects=True)
+        body = r.text or ""
+        res.status = r.status_code
+        res.bytes = len(r.content or b"")
+        res.title = title_of(body)
+        res.ok = is_pass(res.status_code, body)
+        if not res.ok and res.status == 200 and not res.title:
+            res.error = "响应无标题（疑似拦截页/空响应）"
+    except Exception as exc:  # 网络异常不吞：原文落到结果里给用户看
+        res.error = f"{type(exc).__name__}: {exc}"[:160]
+    res.seconds = round(time.time() - t0, 2)
+    return res
+
+
+def _basic(token: str) -> str:
+    import base64
+    return base64.b64encode(f"relay:{token}".encode()).decode()
+
+
+def verify(proxy: str, targets: Optional[Iterable[Tuple[str, str]]] = None,
+           timeout: float = 20, parallel: bool = True,
+           token: str = "") -> Report:
+    """经 `proxy`（http://host:port）真实拉取各目标首页，返回结构化报告。
+
+    四个站点并发跑，最坏等待 = 单个 timeout，而不是 4×timeout。
+    """
+    t0 = time.time()
+    rep = Report(proxy=proxy)
+    if not proxy:
+        rep.error = "没有可用的代理地址"
+        rep.elapsed = round(time.time() - t0, 2)
+        return rep
+    items = list(targets or SITES)
+    if parallel and len(items) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(items))) as ex:
+            rep.items = list(ex.map(
+                lambda t: _probe(proxy, t[0], t[1], timeout, token), items))
+    else:
+        rep.items = [_probe(proxy, s, u, timeout, token) for s, u in items]
+    rep.elapsed = round(time.time() - t0, 2)
+    return rep
+
+
+def verify_live(server, timeout: float = 20, targets: Optional[Sequence] = None) -> Report:
+    """对正在运行的 LocalProxyServer 做自检（桌面弹窗用这个）。
+
+    直接读 server 的真实监听地址，测的是「用户此刻的出口」，
+    而不是另起一个代理另测一遍——否则测通了自己也说不清和界面是不是一回事。
+    """
+    host = getattr(server, "host", "127.0.0.1")
+    port = getattr(server, "port", 0)
+    token = getattr(server, "auth_token", "") or ""
+    if not port:
+        return Report(proxy="", error="本地代理未运行")
+    return verify(proxy_url(host, port), targets=targets, timeout=timeout, token=token)

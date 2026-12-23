@@ -612,3 +612,32 @@ input[type="checkbox"]:checked::after { content: ""; width: 8px; height: 4px; bo
   background: color-mix(in srgb, #fbbf24 12%, transparent); font-size: 11px;
   padding: 3px 9px; border-radius: 999px; letter-spacing: .02em;
 }
+
+/* ---------------- 出口自检 ---------------- */
+/* 一行一个站点：结论用色带表达（ok/bad），证据（状态码/字节/耗时/标题）跟在后面，
+   与节点列表同一套行高与圆角，不另造一套视觉。 */
+.egress-list { display: flex; flex-direction: column; gap: 6px; }
+.egress-row {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+  border-radius: 10px; border: 1px solid var(--line-soft); background: var(--card-2);
+}
+.egress-row.ok { border-color: color-mix(in srgb, var(--ok) 32%, transparent); }
+.egress-row.bad { border-color: color-mix(in srgb, var(--bad) 28%, transparent); }
+.egress-mark {
+  width: 20px; height: 20px; flex: none; display: grid; place-items: center;
+  border-radius: 7px; font-size: 11px; font-weight: 700;
+}
+.egress-row.ok .egress-mark { color: var(--ok); background: var(--ok-soft); }
+.egress-row.bad .egress-mark { color: var(--bad); background: var(--bad-soft); }
+.egress-site { flex: none; width: 88px; font-size: 12.5px; font-weight: 600; }
+.egress-meta {
+  min-width: 0; font-family: var(--mono); font-size: 11.5px; color: var(--fg-faint);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.egress-verdict {
+  margin-top: 4px; padding: 10px 12px; border-radius: 10px; font-size: 13px; font-weight: 600;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.egress-verdict.ok { color: var(--ok); background: var(--ok-soft); }
+.egress-verdict.bad { color: var(--bad); background: var(--bad-soft); }
+.egress-verdict .hint { font-weight: 400; color: var(--fg-faint); font-family: var(--mono); }

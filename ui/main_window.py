@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Relay 主窗口 —— terminal 暗色风格（对齐 Android）。"""
 import os
+import queue
 import time
 import threading
 import tkinter as tk
@@ -1338,7 +1339,7 @@ class MainWindow:
         wrap.pack(fill="both", expand=True)
         tk.Label(wrap, text="连通性诊断", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT,
                  font=(FONT_FAMILY, 13, "bold")).pack(anchor="w")
-        tk.Label(wrap, text="自动逐项检查 · 给出修复建议",
+        tk.Label(wrap, text="第 1 节先证明出口能不能打开网站，其余逐项排查 · 给出修复建议",
                  bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
                  font=(FONT_FAMILY, FONT_SIZE - 1)).pack(anchor="w", pady=(2, 12))
 
@@ -1366,6 +1367,9 @@ class MainWindow:
         tip = tk.Label(btns, text="", bg=theme.COLOR_BG, fg=theme.COLOR_PRIMARY,
                        font=(FONT_FAMILY, FONT_SIZE))
         tip.pack(side="left")
+        save_btn = RoundedButton(btns, "保存报告", kind="ghost",
+                                 command=lambda: self._save_diagnostic_report(dlg))
+        save_btn.pack(side="right", padx=(0, 6))
         run_btn = RoundedButton(btns, "开始诊断",
                                 command=lambda: self._run_diagnostic(dlg, run_btn, tip))
         run_btn.pack(side="right")
@@ -1373,28 +1377,98 @@ class MainWindow:
         # 打开后自动开始
         self.root.after(200, lambda: self._run_diagnostic(dlg, run_btn, tip))
 
+    def _save_diagnostic_report(self, dlg):
+        """把出口自检结果落成 JSON：用户能拿它去反馈「到底哪一步不通」。"""
+        rep = getattr(self, "_last_egress", None)
+        if rep is None:
+            messagebox.showinfo("还没有结果", "先点「开始诊断」，跑完再保存。", parent=dlg)
+            return
+        import json
+        path = filedialog.asksaveasfilename(
+            parent=dlg, title="保存诊断报告", defaultextension=".json",
+            initialfile=time.strftime("relay-egress-%Y%m%d-%H%M%S.json"),
+            filetypes=[("JSON", "*.json")])
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(rep.to_dict(), f, ensure_ascii=False, indent=2)
+        except OSError as exc:
+            messagebox.showerror("保存失败", str(exc), parent=dlg)
+            return
+        messagebox.showinfo("已保存", path, parent=dlg)
+
     def _run_diagnostic(self, dlg, btn, tip_lbl):
+        """诊断全部在后台线程跑，主线程只负责把结果贴到日志里。
+
+        为什么必须这样：出口自检要真的拉 4 个网站首页，最坏十几秒；
+        同步跑会把窗口冻住，用户以为软件死了——这正是「专业」与「能用」的分界。
+        """
         btn.set_text("诊断中…")
         btn.configure_state("disabled")
         tip_lbl.configure(text="")
         log = dlg._log
         log.configure(state="normal"); log.delete("1.0", "end"); log.configure(state="disabled")
 
-        def write(line, tag=None):
-            log.configure(state="normal")
-            if tag:
-                log.insert("end", line + "\n", tag)
-            else:
-                log.insert("end", line + "\n")
-            log.see("end")
-            log.configure(state="disabled")
-            dlg.update_idletasks()
+        q: "queue.Queue" = queue.Queue()
+        stop = threading.Event()
 
-        def ok(t): write(f"  ✓ {t}", "pass")
-        def bad(t): write(f"  x {t}", "fail")
-        def w(t): write(f"  {t}", "warn")
+        def pump():
+            while True:
+                try:
+                    line, tag = q.get_nowait()
+                except queue.Empty:
+                    break
+                log.configure(state="normal")
+                log.insert("end", line + "\n", tag) if tag else log.insert("end", line + "\n")
+                log.see("end")
+                log.configure(state="disabled")
+            if not stop.is_set():
+                dlg.after(80, pump)
 
+        def post(line, tag=None): q.put((line, tag))
+        def write(line, tag=None): post(line, tag)
+        def ok(t): post(f"  ✓ {t}", "pass")
+        def bad(t): post(f"  x {t}", "fail")
+        def w(t): post(f"  {t}", "warn")
+
+        def work():
+            try:
+                self._diagnostic_body(write, ok, bad, w, post)
+            except Exception as exc:
+                post(f"  诊断中断：{type(exc).__name__}: {exc}", "fail")
+            finally:
+                stop.set()
+                self.root.after(0, lambda: (
+                    btn.set_text("重新诊断"),
+                    btn.configure_state("normal"),
+                    tip_lbl.configure(text="诊断完成")))
+
+        pump()
+        threading.Thread(target=work, daemon=True).start()
+
+    def _diagnostic_body(self, write, ok, bad, w, post):
+        """六节诊断：第 1 节出口自检（真实页面），第 2~6 节本地逐项排查。"""
         import socket, time
+
+        # === 1 / 6 · 出口自检：现在这个出口到底能不能打开网站 ===
+        write("")
+        write("【1 / 6】出口自检（经本软件真实访问网站）", "h")
+        if not (self.server and getattr(self.server, "_running", False)):
+            w("本地代理未运行，跳过出口自检")
+            w("先点「启动本地代理」，再点「重新诊断」")
+        else:
+            from core import egress as egress_mod
+            rep = egress_mod.verify_live(self.server, timeout=20)
+            self._last_egress = rep
+            for item in rep.items:
+                (ok if item.ok else bad)(item.line())
+            (ok if rep.ok else bad)(rep.conclusion())
+            if not rep.ok:
+                w(rep.advice())
+            write(f"  耗时 {rep.elapsed:.2f}s · 代理 {rep.proxy}", "dim")
+
+        # === 2 / 6 ===
 
         # === 5 项检查 ===
         write("")
@@ -1414,7 +1488,7 @@ class MainWindow:
                 bad(f"端口 {host}:{port} 未被占用，需先点「启动本地代理」")
 
         write("")
-        write("【2 / 5】可用节点检查", "h")
+        write("【2 / 6】可用节点检查", "h")
         alive_cnt = sum(1 for p in self.proxies if store.usable(p))
         if alive_cnt > 0:
             ok(f"HTTPS 可用节点：{alive_cnt} / {len(self.proxies)}")
@@ -1432,7 +1506,7 @@ class MainWindow:
             w("必须先点「抓取节点」再「验证全部」，拿到可用节点后才能用")
 
         write("")
-        write("【3 / 5】本机能直连外网吗？（判断是否需用代理）", "h")
+        write("【3 / 6】本机能直连外网吗？（判断是否需用代理）", "h")
         try:
             s = socket.create_connection(("8.8.8.8", 53), timeout=5)
             s.close()
@@ -1441,7 +1515,7 @@ class MainWindow:
             w(f"无法直接连 8.8.8.8:53（{e}）· 本机外网可能受限，必须靠代理")
 
         write("")
-        write("【4 / 5】用当前上游节点尝试访问 Google", "h")
+        write("【4 / 6】用当前上游节点尝试访问 Google", "h")
         cur = self.rotator.pick() if self.rotator.current() is None else self.rotator.current()
         if not cur:
             bad("无上游节点可测")
@@ -1503,7 +1577,7 @@ class MainWindow:
                 bad(f"异常：{e}")
 
         write("")
-        write("【5 / 5】本机能否连到本地代理端口（模拟浏览器）", "h")
+        write("【5 / 6】本机能否连到本地代理端口（模拟浏览器）", "h")
         if not self.server:
             w("本地代理未运行，跳过。建议先启动后再诊断一次")
         else:
@@ -1546,9 +1620,14 @@ class MainWindow:
         write("  4. 浏览器代理设为 127.0.0.1:8888（HTTP 和 HTTPS 都要）", "warn")
         write("  5. 如仍不通，重新抓取验证（公开节点易失效）", "warn")
 
-        btn.set_text("重新诊断")
-        btn.configure_state("normal")
-        tip_lbl.configure(text="诊断完成")
+        write("")
+        write("【6 / 6】结论", "h")
+        rep = getattr(self, "_last_egress", None)
+        if rep is not None:
+            (ok if rep.ok else bad)(f"出口：{rep.conclusion()}")
+            write(f"  通过 {rep.passed_text} · 见第 1 节明细", "dim")
+        else:
+            w("出口自检未执行（本地代理未运行）")
 
     # ---------------- 本地代理服务器 ----------------
     def _on_toggle_server(self):

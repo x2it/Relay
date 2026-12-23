@@ -103,6 +103,44 @@ function setView(name, push = true) {
   $('.scroll').scrollTop = 0;
 }
 
+/* ---------------- 出口自检 ---------------- */
+/* 判定口径在服务端 core/egress.py：200 + 有 <title 才算通过。
+   前端只负责展示证据（状态码/字节/耗时/标题），不自己判「能用」。 */
+async function runEgress() {
+  const btn = $('#egressRun');
+  const list = $('#egressList');
+  btn.disabled = true;
+  btn.textContent = '自检中…';
+  list.innerHTML = '<div class="skel"></div>';
+  try {
+    const r = await api('/ui/api/v1/egress');
+    list.innerHTML = r.items.map(i => `
+      <div class="egress-row ${i.ok ? 'ok' : 'bad'}">
+        <span class="egress-mark">${i.ok ? '✓' : '✕'}</span>
+        <span class="egress-site">${esc(i.site)}</span>
+        <span class="egress-meta">${i.ok
+          ? `${i.status} · ${fmtBytes(i.bytes)} · ${i.seconds}s · ${esc(i.title || '')}`
+          : esc(i.error || `HTTP ${i.status || '—'}`)}</span>
+      </div>`).join('') + `
+      <div class="egress-verdict ${r.ok ? 'ok' : 'bad'}">
+        ${esc(r.conclusion)}<span class="hint">通过 ${esc(r.passed)} · 耗时 ${r.elapsed}s</span>
+      </div>`;
+    toast(r.conclusion, r.ok ? 'ok' : 'bad');
+  } catch (e) {
+    list.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+    toast(e.message, 'bad');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '重新自检';
+  }
+}
+
+function fmtBytes(n) {
+  if (!n) return '0 B';
+  if (n < 1024) return n + ' B';
+  return (n / 1024).toFixed(1) + ' KB';
+}
+
 /* ---------------- 总览 ---------------- */
 async function loadState() {
   const s = await api('/ui/api/state');
@@ -498,6 +536,8 @@ function bind() {
     localStorage.setItem('relay-theme', next);
   };
   $('#refreshBtn').onclick = () => { loadState(); if (state.view === 'nodes') loadNodes(true); toast('已刷新'); };
+  const eg = $('#egressRun');
+  if (eg) eg.onclick = () => runEgress().catch(() => {});
 
   // 一键流程
   $('#btnFlow').onclick = async () => {

@@ -99,6 +99,17 @@
           <div class="card stat"><div class="stat-label">HTTPS 可用</div><div class="stat-value" id="sHttps">—</div><div class="stat-foot" id="sHttpsFoot">—</div></div>
         </div>
 
+        <div class="card" id="egressCard">
+          <div class="card-head">
+            <h3>出口自检</h3>
+            <span class="hint">经本软件真实打开网站，不是 ping</span>
+            <button class="btn primary" id="egressRun">开始自检</button>
+          </div>
+          <div id="egressList" class="egress-list">
+            <div class="empty">点「开始自检」，用当前出口打开 Google / YouTube / Facebook / GitHub 并给出证据</div>
+          </div>
+        </div>
+
         <div class="cols">
           <div class="card">
             <div class="card-head">

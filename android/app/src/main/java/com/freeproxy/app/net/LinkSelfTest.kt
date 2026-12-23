@@ -32,6 +32,22 @@ class LinkSelfTest(
     private val repo: ProxyRepository,
     private val tester: ValidationTester,
 ) {
+    companion object {
+        /**
+         * 与桌面 core/egress.py 的 SITES 逐项对齐（顺序也一致）。
+         * 改这里就要一起改那边，否则四端对「出口可用」的理解会分叉。
+         */
+        val SITES: List<Pair<String, String>> = listOf(
+            "google" to "https://www.google.com/",
+            "youtube" to "https://www.youtube.com/",
+            "facebook" to "https://www.facebook.com/",
+            "github" to "https://github.com/",
+        )
+
+        /** 判定「页面真的打开了」的最小字节数，与桌面 MIN_BYTES 同量级。 */
+        private const val SITE_MIN_BYTES = 2L * 1024
+    }
+
     suspend fun run(selectedId: Long = 0, timeoutMs: Int = 5000): SelfTestReport =
         withContext(Dispatchers.IO) {
             val all = repo.getAll()
@@ -66,29 +82,50 @@ class LinkSelfTest(
                     retries = 1,
                 )
                 val latency = r.latencyMs?.let { "${it}ms" }
-                val items = listOf(
+                val base = listOf(
                     SelfTestItem("节点连通", r.okL1, if (r.okL1) (latency ?: "已连通") else (r.failReason ?: "不可达")),
                     SelfTestItem("HTTP 转发", r.okL2, if (r.okL2) (latency ?: "已连通") else (r.failReason ?: "未通过")),
                     SelfTestItem("HTTPS 隧道", r.okL3, if (r.okL3) (latency ?: "已连通") else (r.failReason ?: "未通过")),
                 )
+                // 隧道通了才值得花流量去开真实网站：四个目标与桌面 core/egress.SITES 一致
+                val sites = if (r.okL3) {
+                    tester.checkSites(p, SITES, timeoutMs, minBytesOk = SITE_MIN_BYTES)
+                        .map { SelfTestItem("打开 ${it.site}", it.ok, it.detail) }
+                } else {
+                    SITES.map { SelfTestItem("打开 ${it.first}", false, "隧道未通，跳过") }
+                }
+                val items = base + sites
                 lastItems = items
                 tried.add("${p.display()}（${r.failReason ?: "通过"}）")
-                if (r.ok) {
+                // 与桌面同口径：隧道通 + Google/Facebook 至少一个真打开，才算出口可用。
+                // 只有隧道通却打不开站点的，如实说「隧道通、打不开网站」，不冒充通过。
+                val coreOk = sites.any {
+                    it.ok && (it.stage == "打开 google" || it.stage == "打开 facebook")
+                }
+                if (r.okL3 && coreOk) {
                     return@withContext SelfTestReport(
                         node = p.display(),
                         items = items,
                         passed = true,
-                        conclusion = "链路可用",
+                        conclusion = "出口可用",
                         advice = "返回首页点「连接」建立 VPN 隧道",
                     )
                 }
+                if (r.okL3) {
+                    lastItems = items
+                }
             }
+            val tunnelOnly = lastItems.any { it.stage == "HTTPS 隧道" && it.ok }
             SelfTestReport(
                 node = tried.joinToString(" · "),
                 items = lastItems,
                 passed = false,
-                conclusion = "节点失效",
-                advice = "点「抓取」更新节点，或导入自备订阅后重试",
+                conclusion = if (tunnelOnly) "隧道通，但打不开网站" else "节点失效",
+                advice = if (tunnelOnly) {
+                    "换一个节点再自检：隧道通不代表站点可访问"
+                } else {
+                    "点「抓取」更新节点，或导入自备订阅后重试"
+                },
             )
         }
 }
