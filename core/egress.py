@@ -195,9 +195,24 @@ def _probe(session_proxy: str, site: str, url: str, timeout: float,
         elif not res.ok and res.status == 200 and not res.title:
             res.error = "响应无标题（疑似拦截页/空响应）"
     except Exception as exc:  # 网络异常不吞：原文落到结果里给用户看
-        res.error = f"{type(exc).__name__}: {exc}"[:160]
+        res.error = _explain(exc)
     res.seconds = round(time.time() - t0, 2)
     return res
+
+
+def _explain(exc: BaseException) -> str:
+    """把底层异常翻成一眼能看懂的原因（保留原始类型，方便排查）。"""
+    text = f"{type(exc).__name__}: {exc}"
+    low = str(exc).lower()
+    if "unable to connect to proxy" in low or "proxyerror" in low:
+        return "连不上本地代理（未启动 / 端口被占用）"
+    if "timed out" in low or "timeout" in low:
+        return "超时（出口太慢或站点不可达）"
+    if "sslerror" in low or "certificate" in low:
+        return "TLS 握手失败（节点被中间设备干扰）"
+    if "name or service" in low or "getaddrinfo" in low or "nodename" in low:
+        return "域名解析失败（隧道内 DNS 不可用）"
+    return text[:160]
 
 
 def _basic(token: str) -> str:

@@ -25,8 +25,11 @@ def apply(ctx, config):
                 given = "http://" + given
             return given
         srv = getattr(app, "proxy_server", None)
-        host = getattr(srv, "host", "") if srv else ""
-        port = getattr(srv, "port", 0) if srv else 0
+        # 只有真的在监听才拿来测：桌面端「已挂控制台但未启动本地代理」时
+        # server 对象存在却没 accept 循环，拿它当出口只会得到一串连不上的假失败。
+        running = bool(getattr(srv, "_running", False)) if srv else False
+        host = getattr(srv, "host", "") if (srv and running) else ""
+        port = getattr(srv, "port", 0) if (srv and running) else 0
         if host and port:
             return egress_mod.proxy_url(host, port,
                                         getattr(srv, "auth_token", "") or "")
@@ -35,8 +38,8 @@ def apply(ctx, config):
     def run(c):
         proxy = _target(c)
         if not proxy:
-            return error_res("no_proxy", "这个进程不转发流量，无法自检出口",
-                             "用 ?proxy=127.0.0.1:8888 指明要测的出口", 409)
+            return error_res("no_proxy", "本地代理未启动，没有可自检的出口",
+                             "先点「启动本地代理」；或用 ?proxy=host:port 指明要测的出口", 409)
         try:
             timeout = float(c["query"].get("timeout") or 20)
         except ValueError:

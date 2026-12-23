@@ -188,3 +188,34 @@ def test_probe_marks_4xx_as_blocked(monkeypatch):
     _fake_requests(monkeypatch, _FakeResp(403, "<html><title>Forbidden</title></html>"))
     r = egress._probe("http://127.0.0.1:8890", "facebook", "https://www.facebook.com/", 5)
     assert r.ok is False and r.blocked is True and r.error == ""
+
+
+def test_error_text_is_human_readable(monkeypatch):
+    """连不上代理时不能把 urllib3 长串甩给用户。"""
+    import sys
+    import types
+    mod = types.ModuleType("requests")
+
+    def get(url, **kw):
+        raise ConnectionError("Unable to connect to proxy (127.0.0.1:8888)")
+
+    mod.get = get
+    monkeypatch.setitem(sys.modules, "requests", mod)
+    r = egress._probe("http://127.0.0.1:8888", "google", "https://www.google.com/", 3)
+    assert r.ok is False
+    assert "连不上本地代理" in r.error
+
+
+def test_web_route_409_when_proxy_not_running():
+    """桌面端挂了控制台但没启动代理时，必须 409，不能拿死地址跑出一串假失败。"""
+    from console.api import build_default_app
+
+    class Idle:
+        host = "127.0.0.1"
+        port = 8888
+        _running = False
+
+    app = build_default_app(demo=True, proxy_server=Idle())
+    res = app.handle("GET", "/api/v1/egress", {})
+    assert res.status == 409
+    app.dispose()
