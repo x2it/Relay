@@ -27,7 +27,7 @@ android {
         minSdk = 24
         targetSdk = 33
         versionCode = 26
-        versionName = "3.3.8"
+        versionName = "3.3.9"
         vectorDrawables { useSupportLibrary = true }
 
         // sing-box 原生库只保留 arm64（现代安卓手机），APK 体积大幅下降

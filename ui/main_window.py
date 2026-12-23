@@ -15,7 +15,7 @@ from ui.style import (apply_style, RoundedButton, StatusBar, Card, Icon, NavItem
 from ui import theme_service
 from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog,
                         SourcesDialog, SubscriptionsDialog, SubscriptionDialog, HelpDialog)
-from core import store, fetcher, checker
+from core import store, fetcher, checker, session
 from core.local_proxy import LocalProxyServer, ProxyRotator, SystemProxyManager
 from core.protocols import ALL_PROTOCOLS, PROTOCOL_LABELS, ENCRYPTED_PROTOCOLS
 
@@ -98,7 +98,18 @@ class MainWindow:
         apply_style(root)
         # 标题栏只写产品定位：品牌名交给应用内 wordmark，避免同一个名字在一屏出现两次
         root.title("节点加速控制台")
-        root.geometry("1180x720")
+        # 会话状态先读：窗口几何要在建控件之前定好，否则首屏会在默认位置闪一下再跳。
+        # 坐标可能来自已经拔掉的副屏（x=-1920），safe_geometry 会把它拉回可见范围。
+        self._session = session.load()
+        self._session_id = None
+        root.geometry(session.safe_geometry(self._session.get("geometry", ""),
+                                            root.winfo_screenwidth(),
+                                            root.winfo_screenheight()))
+        if self._session.get("zoomed"):
+            try:
+                root.state("zoomed")
+            except tk.TclError:
+                pass
         root.minsize(960, 560)
         root.configure(bg=theme.COLOR_BG)
 
@@ -149,6 +160,7 @@ class MainWindow:
             proxy_domains=self.settings.get("proxy_domains"),
         )
         self._build_ui()
+        self._restore_session()
         self._refresh_table()
         self._update_status_bar()
         # 启动时显示已加载代理数
@@ -407,6 +419,7 @@ class MainWindow:
         self.nav_conf.set_selected(name == "conf")
         if name == "list":
             self._refresh_table()
+        self._schedule_session_save()
 
     # ============ HOME 视图：总览 + 主流程 ============
     def _build_view_home(self, parent):
@@ -918,6 +931,8 @@ class MainWindow:
         # 圆点列用彩色：直接改 tag 颜色不方便，这里用 image 不可行；
         # 改为：圆点字符颜色随行 tag。简化：保留字符即可，可用行绿色。
         self._update_count(len(rows))
+        self._apply_pending_selection()
+        self._schedule_session_save()
 
     def _update_count(self, shown=None):
         if shown is None:
@@ -1996,10 +2011,12 @@ class MainWindow:
 
         def work():
             from core import feeds as core_feeds
-            items, notes = [], []
+            items, notes, feeds = [], [], []
             for url in urls:
                 rep = core_feeds.ingest(url=url)
                 items.extend(rep.get("items") or [])
+                if rep.get("feed"):
+                    feeds.append(rep["feed"])       # 地址方式导入 = 已登记订阅源
                 if rep.get("error"):
                     notes.append(rep["error"])
                 elif rep.get("count"):
@@ -2010,14 +2027,15 @@ class MainWindow:
                 if rep.get("error"):
                     notes.append(rep["error"])
             try:
-                self.root.after(0, lambda: self._subscription_done(items, notes))
+                self.root.after(0, lambda: self._subscription_done(items, notes, feeds))
             except Exception:
                 self._set_busy(False)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _subscription_done(self, items, notes=None):
+    def _subscription_done(self, items, notes=None, feeds=None):
         notes = notes or []
+        feeds = feeds or []
         if not items:
             self.prog_lbl.configure(text="订阅导入失败")
             self._set_busy(False)
@@ -2029,10 +2047,17 @@ class MainWindow:
         self._refresh_table()
         self.prog_lbl.configure(text=f"订阅导入 · 新增 {added}")
         self._set_busy(False)
+        # 文案只说做了的事：地址导入才登记订阅源，粘贴内容只是并入节点池
+        if feeds:
+            tail = (f"订阅已登记：{feeds[0].get('name') or '已登记'}"
+                    f"（{len(feeds)} 条），可在「配置 · 订阅源」刷新或停用")
+        else:
+            tail = ("已并入节点池（已落盘）。粘贴的内容没有地址，无法登记为订阅源；"
+                    "要能刷新，请用订阅地址导入")
         messagebox.showinfo("订阅导入",
                             f"解析 {len(items)} 个节点，新增 {added} 个\n"
                             + ("\n".join(notes[:3]) + "\n" if notes else "")
-                            + "订阅已登记，可在「配置 · 订阅源」里刷新或停用")
+                            + tail)
 
     def _on_export(self):
         # 奥卡姆剃刀：导出 = 导出当前筛选结果（需要什么就筛什么导出）
@@ -2228,6 +2253,7 @@ class MainWindow:
     def on_close(self):
         """关闭窗口 = 收进托盘继续加速，不是退出。真正退出走托盘菜单 / Ctrl+Q。"""
         if not getattr(self, "_really_quit", False):
+            self._flush_session()      # 收进托盘前先记住界面位置，之后被强杀也不丢
             self._ensure_tray()
             self.root.withdraw()
             if self._tray is not None and self._tray._icon is not None:
@@ -2279,6 +2305,7 @@ class MainWindow:
         if self._auto_save_id:
             self.root.after_cancel(self._auto_save_id)
             self._auto_save_id = None
+        self._flush_session()          # 窗口在哪、停在哪一页，先记住再关
         store.save_proxies(self.proxies)
         self.root.destroy()
 
@@ -2311,3 +2338,107 @@ class MainWindow:
         """立即保存并重置计时器。"""
         store.save_proxies(self.proxies)
         self._last_save_time = time.time()
+
+    # ---------------- 会话状态：窗口 / 视图 / 筛选 / 选中 ----------------
+    def _restore_session(self):
+        """把上次的视图、筛选、排序复位。
+
+        只恢复"看得见的上下文"；节点池、配置、选路各有各的文件，互不代管。
+        变量 set 会顺着 trace 把表刷成筛选后的结果，所以不用额外调 _refresh_table。
+        """
+        st = getattr(self, "_session", None) or session.load()
+        flt, srt = st.get("filter") or {}, st.get("sort") or {}
+        self.search_var.set(flt.get("kw", ""))
+        self.proto_var.set(flt.get("proto", "全部"))
+        self.status_var.set(flt.get("status", "全部"))
+        self.max_lat_var.set(flt.get("max_lat", ""))
+        self.min_spd_var.set(flt.get("min_spd", ""))
+        self._sort_key = srt.get("key") or None
+        self._sort_desc = bool(srt.get("desc", False))
+        self._pending_selection = st.get("selected", "")
+        view = st.get("view", "home")
+        if view in ("list", "conf"):
+            self._switch_view(view)
+        # 拖动/缩放窗口只在停下来 600ms 后写一次，避免一次拖拽写几十次盘
+        self.root.bind("<Configure>", self._on_window_configure, add="+")
+
+    def _on_window_configure(self, _event=None):
+        self._schedule_session_save(delay=600)
+
+    def _capture_session(self):
+        """把当前界面状态抽成可落盘的结构。取不到就留空，不抛异常。"""
+        geo, zoomed = "", False
+        try:
+            state = self.root.state()
+            if state == "zoomed":
+                zoomed, geo = True, self._session.get("geometry", "")
+            elif state != "withdrawn":
+                geo = self.root.winfo_geometry()
+        except tk.TclError:
+            pass
+        selected = ""
+        try:
+            cur = self.tree.selection()
+            if cur:
+                idx = int(cur[0])
+                if 0 <= idx < len(self.proxies):
+                    selected = session.remember_node_key(self.proxies[idx])
+        except (tk.TclError, ValueError):
+            selected = ""
+        return {
+            "geometry": geo,
+            "zoomed": zoomed,
+            "view": getattr(self, "_current_view", "home"),
+            "filter": {
+                "kw": self.search_var.get(),
+                "proto": self.proto_var.get(),
+                "status": self.status_var.get(),
+                "max_lat": self.max_lat_var.get(),
+                "min_spd": self.min_spd_var.get(),
+            },
+            "sort": {"key": self._sort_key or "", "desc": bool(self._sort_desc)},
+            "selected": selected,
+        }
+
+    def _schedule_session_save(self, delay=400):
+        """去抖保存：状态可能一秒变十次（拖窗口、输入筛选），只写最后一次。"""
+        try:
+            if getattr(self, "_session_id", None):
+                self.root.after_cancel(self._session_id)
+            self._session_id = self.root.after(delay, self._flush_session)
+        except Exception:
+            self._session_id = None
+
+    def _flush_session(self):
+        """立即落盘（原子写）。失败只影响"下次记不住"，不能影响当前运行。"""
+        if getattr(self, "_session_id", None):
+            try:
+                self.root.after_cancel(self._session_id)
+            except Exception:
+                pass
+            self._session_id = None
+        try:
+            self._session = session.save(self._capture_session())
+        except Exception:
+            pass
+
+    def _apply_pending_selection(self):
+        """回填上次选中的节点（可能不在当前页，需要先翻页再选中）。"""
+        key = getattr(self, "_pending_selection", "")
+        if not key:
+            return
+        self._pending_selection = ""
+        for n, (_i, p) in enumerate(self._filter()):
+            if session.remember_node_key(p) != key:
+                continue
+            page = n // _PAGE_SIZE
+            if page != getattr(self, "_page", 0):
+                self._page = page
+                self._refresh_table()      # pending 已清空，不会递归
+            else:
+                try:
+                    self.tree.selection_set(str(_i))
+                    self.tree.see(str(_i))
+                except tk.TclError:
+                    pass
+            return

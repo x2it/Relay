@@ -4,6 +4,28 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 
+/* 界面状态记忆：与桌面 core/session.py 同一契约——改了就记住，不用再点保存。
+   视图走地址栏 hash（可分享、可收藏）；筛选与排序存 localStorage。 */
+const UI_KEY = 'relay-ui';
+const UI_SORTS = ['score', 'latency', 'speed', 'proto', 'country'];
+
+function loadUI() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(UI_KEY) || 'null') || {};
+    const f = (raw.filters && typeof raw.filters === 'object') ? raw.filters : {};
+    const str = v => (typeof v === 'string' ? v : '');
+    state.filters.q = str(f.q);
+    state.filters.alive = str(f.alive);
+    state.filters.proto = str(f.proto);
+    state.filters.https = str(f.https);
+    state.filters.sort = UI_SORTS.includes(f.sort) ? f.sort : 'score';
+  } catch (e) { /* 坏数据当作没存过，启动照旧 */ }
+}
+
+function saveUI() {
+  try { localStorage.setItem(UI_KEY, JSON.stringify({ filters: state.filters })); } catch (e) {}
+}
+
 const state = {
   view: 'overview',
   nodes: { items: [], total: 0, offset: 0, limit: 100, locked: null },
@@ -565,7 +587,7 @@ function bind() {
   };
 
   // 节点筛选
-  const reload = () => { state.selected.clear(); loadNodes(true); };
+  const reload = () => { state.selected.clear(); saveUI(); loadNodes(true); };
   $('#searchInput').addEventListener('input', debounce(e => { state.filters.q = e.target.value.trim(); reload(); }, 260));
   $('#filters').addEventListener('click', e => {
     const chip = e.target.closest('.chip');
@@ -581,6 +603,15 @@ function bind() {
     reload();
   });
   $('#sortSelect').onchange = e => { state.filters.sort = e.target.value; reload(); };
+
+  // 回填上次的筛选：只存不显等于没记住
+  $('#searchInput').value = state.filters.q;
+  $('#sortSelect').value = state.filters.sort;
+  $$('#filters .chip').forEach(c => {
+    c.classList.toggle('active',
+      (c.dataset.k === 'alive' && state.filters.alive === c.dataset.v) ||
+      (c.dataset.k === 'proto' && state.filters.proto === c.dataset.v));
+  });
   $('#moreBtn').onclick = () => { state.nodes.offset += state.nodes.limit; loadNodes(false); };
 
   $('#checkAll').onchange = e => {
@@ -930,6 +961,7 @@ async function loadMeta() {
 
 /* ---------------- 启动 ---------------- */
 (function boot() {
+  loadUI();
   bind();
   setView(location.hash.slice(1) || 'overview', false);
   loadMeta();
