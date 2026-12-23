@@ -156,3 +156,12 @@ def test_web_console_remembers_filters():
     assert "saveUI(); loadNodes(true)" in js          # 改筛选即写
     assert js.index("loadUI();\n  bind();") >= 0      # 先恢复再绑定
     assert "$('#searchInput').value = state.filters.q" in js
+
+
+def test_onefile_spec_is_valid_python_and_ships_console():
+    """单文件 spec 曾把 _engine 循环插进 Analysis() 参数里 → 语法错误，打包直接失败。
+    这类"构建配置坏了但 CI 看不见"的问题必须变成断言。"""
+    spec = io.open(os.path.join(ROOT, "Relay.spec"), encoding="utf-8").read()
+    compile(spec, "Relay.spec", "exec")          # 语法必须过
+    assert "_engine = []" in spec.split("a = Analysis(")[0]   # 循环必须在 Analysis 之前
+    assert "('console/web', 'console/web')" in spec           # 不打进去 Web 控制台会 404

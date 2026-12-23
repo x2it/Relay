@@ -1,18 +1,21 @@
 # -*- mode: python ; coding: utf-8 -*-
+# 单文件版（onefile）打包：一个 exe 直接分发。
+# 注意：内核（bin/sing-box）与 console/web 必须一起打进来，否则打包版会丢 Web 控制台。
 import os
 
+_engine = []
+for _n in ('bin/sing-box.exe', 'bin/sing-box'):
+    if os.path.exists(_n):
+        _engine.append((_n, 'bin'))
 
 a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    # 内核随包分发：bin/ 下存在 sing-box(.exe) 就打进去，运行时从 _MEIPASS 找
-_engine = []
-for _n in ('bin/sing-box.exe', 'bin/sing-box'):
-    if os.path.exists(_n):
-        _engine.append((_n, 'bin'))
-datas=[('assets/Relay.ico', 'assets')] + _engine,
-    hiddenimports=['bs4', 'soupsieve', 'requests', 'urllib3'],
+    datas=[('assets/Relay.ico', 'assets'),
+           ('console/web', 'console/web')] + _engine,
+    hiddenimports=['bs4', 'soupsieve', 'requests', 'urllib3',
+                   'pystray', 'pystray._win32', 'PIL.Image', 'PIL.ImageDraw'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
