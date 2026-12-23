@@ -219,3 +219,23 @@ def test_web_route_409_when_proxy_not_running():
     res = app.handle("GET", "/api/v1/egress", {})
     assert res.status == 409
     app.dispose()
+
+
+def test_explain_maps_proxy_status():
+    exc = ConnectionError("Unable to connect to proxy")
+    assert "502" in egress._explain(exc, 502) and "上游" in egress._explain(exc, 502)
+    assert "Token" in egress._explain(exc, 407)
+    assert "未启动" in egress._explain(exc, 0)
+
+
+def test_proxy_verdict_reads_status_line(monkeypatch):
+    import core.egress as eg
+
+    class FakeSock:
+        def settimeout(self, t): pass
+        def sendall(self, b): self.sent = b
+        def recv(self, n): return b"HTTP/1.1 502 No Available Upstream\r\n\r\n"
+        def close(self): pass
+
+    monkeypatch.setattr(eg.socket, "create_connection", lambda *a, **k: FakeSock())
+    assert eg._proxy_verdict("http://127.0.0.1:8888", "www.google.com", 443, 3) == 502

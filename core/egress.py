@@ -19,6 +19,7 @@
 """
 from __future__ import annotations
 
+import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -195,16 +196,25 @@ def _probe(session_proxy: str, site: str, url: str, timeout: float,
         elif not res.ok and res.status == 200 and not res.title:
             res.error = "响应无标题（疑似拦截页/空响应）"
     except Exception as exc:  # 网络异常不吞：原文落到结果里给用户看
-        res.error = _explain(exc)
+        res.error = _explain(exc, _proxy_verdict(session_proxy, site_and_host(url)[0],
+                                                 site_and_host(url)[1], timeout, token))
     res.seconds = round(time.time() - t0, 2)
     return res
 
 
-def _explain(exc: BaseException) -> str:
+def _explain(exc: BaseException, proxy_status: int = 0) -> str:
     """把底层异常翻成一眼能看懂的原因（保留原始类型，方便排查）。"""
     text = f"{type(exc).__name__}: {exc}"
     low = str(exc).lower()
     if "unable to connect to proxy" in low or "proxyerror" in low:
+        if proxy_status == 502:
+            return "本地代理回 502：没有可用上游节点（先抓节点或验证）"
+        if proxy_status == 407:
+            return "本地代理要求访问口令（Token），检查设置里的 Token"
+        if proxy_status == 403:
+            return "本地代理拒绝了这次转发（隐私模式或分流规则拦下）"
+        if proxy_status:
+            return f"本地代理拒绝建立隧道（HTTP {proxy_status}）"
         return "连不上本地代理（未启动 / 端口被占用）"
     if "timed out" in low or "timeout" in low:
         return "超时（出口太慢或站点不可达）"
@@ -213,6 +223,45 @@ def _explain(exc: BaseException) -> str:
     if "name or service" in low or "getaddrinfo" in low or "nodename" in low:
         return "域名解析失败（隧道内 DNS 不可用）"
     return text[:160]
+
+
+def site_and_host(url: str) -> Tuple[str, int]:
+    """从 URL 里取 host 与端口，用于自己发起 CONNECT 探测。"""
+    from urllib.parse import urlparse
+    p = urlparse(url)
+    return (p.hostname or "", p.port or (443 if p.scheme == "https" else 80))
+
+
+def _proxy_verdict(proxy: str, host: str, port: int, timeout: float,
+                   token: str = "") -> int:
+    """亲自发一次 CONNECT，读代理回的状态码（失败返回 0）。
+
+    为什么需要它：requests 把「代理明确回了 502」和「代理根本没在听」都报成
+    ProxyError('Unable to connect to proxy')，照抄这句话会把「没有可用上游」
+    说成「代理没启动」，用户照着错的提示去修，永远修不好。
+    """
+    from urllib.parse import urlparse
+    p = urlparse(proxy)
+    phost, pport = p.hostname or "127.0.0.1", p.port or 80
+    sock = None
+    try:
+        sock = socket.create_connection((phost, pport), timeout=min(timeout, 8))
+        sock.settimeout(min(timeout, 8))
+        lines = [f"CONNECT {host}:{port} HTTP/1.1", f"Host: {host}:{port}",
+                 "Proxy-Connection: keep-alive"]
+        if token:
+            lines.append("Proxy-Authorization: Basic " + _basic(token))
+        sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
+        head = sock.recv(128).decode("latin-1", "ignore").split("\r\n", 1)[0]
+        parts = head.split()
+        return int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 0
+    except Exception:
+        return 0
+    finally:
+        try:
+            sock.close()
+        except Exception:
+            pass
 
 
 def _basic(token: str) -> str:
