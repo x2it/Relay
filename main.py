@@ -208,6 +208,37 @@ def main():
             print(line)
         sys.exit(0 if alive else 1)
 
+    # 无界面自动选路：给一个站点，现测现选，输出真能打开它的最快节点
+    if "--autopick" in sys.argv:
+        import json as _json
+        argv = [a for a in sys.argv[1:] if a != "--autopick"]
+        site, out_path = "google.com", ""
+        for i, a in enumerate(argv):
+            if a == "--site" and i + 1 < len(argv):
+                site = argv[i + 1]
+            if a == "--json" and i + 1 < len(argv):
+                out_path = argv[i + 1]
+        from core import ready
+        url = site if "://" in site else f"https://{site}"
+        rep = ready.find_ready(ready.ReadyBar(url=url, need=1))
+        best = (rep.get("ready") or [None])[0]
+        out = {"site": site, "message": rep.get("message"),
+               "probed": rep.get("probed"),
+               "node": ({"ip": best.get("ip"), "port": best.get("port"),
+                         "protocol": best.get("protocol"),
+                         "latency_ms": best.get("latency_ms"),
+                         "speed_kbps": best.get("speed_kbps")} if best else None)}
+        if out_path:
+            with open(out_path, "w", encoding="utf-8") as f:
+                _json.dump(out, f, ensure_ascii=False, indent=2)
+        if sys.stdout is not None:
+            if best:
+                print(f"[pick] {site} -> {best.get('ip')}:{best.get('port')}"
+                      f" ({best.get('protocol')}, {best.get('latency_ms')}ms)")
+            else:
+                print(f"[pick] {site} 没有可用节点：{rep.get('message')}")
+        sys.exit(0 if best else 1)
+
     # 无界面快筛：几十秒判断免费池今天有没有戏（与界面/网页同一份 core.quickscan）
     if "--quickscan" in sys.argv:
         import json as _json

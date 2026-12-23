@@ -62,17 +62,25 @@ def test_ready_from_pool_sorts_by_score_and_excludes():
     assert [p["ip"] for p in ready.ready_from_pool(pool, bar, exclude_ip="b")] == ["c", "a"]
 
 
-def test_find_ready_reuses_pool_without_probing(monkeypatch):
+def test_find_ready_verifies_reuse_before_locking(monkeypatch):
+    """复用不等于盲信：锁定给用户之前必须真测一次（旧结论可能是几小时前的）。"""
     called = []
     monkeypatch.setattr(ready.checker, "_test_connect_tunnel",
                         lambda *a, **k: called.append(1) or (True, 100))
     pool = [_p(ip="a"), _p(ip="b")]
     out = ready.find_ready(ready.ReadyBar(site="google", need=2), proxies=pool)
-    assert out["probed"] == 0
-    assert out["reused"] == 2
-    assert out["stopped_early"] is True
-    assert len(out["ready"]) == 2
-    assert called == [], "复用路径不允许发起任何探测"
+    assert out["reused"] == 2 and len(out["ready"]) == 2
+    assert out["probed"] == 2, "复用前必须逐个实测"
+    assert len(called) == 2
+
+
+def test_find_ready_drops_stale_reuse_and_keeps_reporting_honestly(monkeypatch):
+    """标着可用其实已死的节点绝不能被锁定——「导入订阅后仍打不开 Google」的根因。"""
+    monkeypatch.setattr(ready.checker, "_test_connect_tunnel", lambda *a, **k: (False, 0))
+    pool = [_p(ip="stale")]
+    out = ready.find_ready(ready.ReadyBar(site="google", need=1), proxies=pool)
+    assert out["ready"] == []
+    assert "实测" in out["message"] and out["reused"] == 0
 
 
 def test_find_ready_stops_as_soon_as_need_is_met(monkeypatch):

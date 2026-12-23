@@ -131,6 +131,3 @@ def test_web_has_quick_scan_entry_and_gate():
     assert "verdict === 'ok'" in js
 
 
-def test_version_is_3310():
-    from config import APP_VERSION
-    assert APP_VERSION == "3.3.10"

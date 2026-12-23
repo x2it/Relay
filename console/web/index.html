@@ -150,14 +150,16 @@
               <button class="chip" data-k="alive" data-v="1">可用</button>
               <button class="chip" data-k="alive" data-v="0">不可用</button>
             </div>
-            <div class="filter-group" data-group="proto" role="group" aria-label="协议筛选">
-              <button class="chip active" data-k="proto" data-v="">全部协议</button>
-              <button class="chip" data-k="proto" data-v="ss">SS</button>
-              <button class="chip" data-k="proto" data-v="vmess">VMess</button>
-              <button class="chip" data-k="proto" data-v="vless">VLESS</button>
-              <button class="chip" data-k="proto" data-v="trojan">Trojan</button>
-              <button class="chip" data-k="proto" data-v="http">HTTP</button>
-            </div>
+            <!-- 协议不是决策维度，6 个 chip 只占地方：收成一个下拉，能力不减 -->
+            <select id="protoSelect" class="select" aria-label="协议">
+              <option value="">全部协议</option>
+              <option value="ss">SS</option>
+              <option value="vmess">VMess</option>
+              <option value="vless">VLESS</option>
+              <option value="trojan">Trojan</option>
+              <option value="http">HTTP</option>
+              <option value="socks5">SOCKS5</option>
+            </select>
           </div>
           <select id="sortSelect" class="select" aria-label="排序">
             <option value="score">按评分</option>

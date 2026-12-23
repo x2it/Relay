@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -175,6 +176,7 @@ fun SourceManageScreen(
             }
         },
     ) { inner ->
+        val listState = rememberLazyListState()
         Column(Modifier.fillMaxSize().padding(inner)) {
             // terminal 统计行
             Text(
@@ -193,8 +195,10 @@ fun SourceManageScreen(
                     )
                 }
             } else {
+                // 常显滚动指示条：源多起来时用户要知道还有多少没看
+                Box(Modifier.fillMaxSize()) {
                 LazyColumn(
-                    Modifier.fillMaxSize(),
+                    Modifier.fillMaxSize().padding(end = 6.dp),
                     contentPadding = PaddingValues(
                         start = 16.dp, end = 16.dp, top = 2.dp, bottom = 96.dp
                     ),
@@ -210,6 +214,8 @@ fun SourceManageScreen(
                             onDelete = { deletingItem = item },
                         )
                     }
+                }
+                RelayScrollHint(listState = listState, modifier = Modifier.align(Alignment.CenterEnd))
                 }
             }
         }

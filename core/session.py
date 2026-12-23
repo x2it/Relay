@@ -48,6 +48,7 @@ DEFAULTS: Dict[str, Any] = {
     },
     "sort": {"key": "", "desc": False},
     "selected": "",          # 选中节点的 key（state.node_key 口径），用于回填高亮
+    "columns": {},           # 节点表列宽 {列名: 像素}，用户拖过的宽度要记住
 }
 
 _GEOMETRY_RE = re.compile(r"^(\d{2,5})x(\d{2,5})([+-]-?\d{1,5})([+-]-?\d{1,5})$")
@@ -123,6 +124,14 @@ def normalize(data: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
     sel = data.get("selected", "")
     out["selected"] = sel if isinstance(sel, str) else ""
+
+    cols = data.get("columns") if isinstance(data.get("columns"), dict) else {}
+    out["columns"] = {}
+    for key, width in cols.items():
+        if not isinstance(key, str) or not isinstance(width, (int, float)):
+            continue
+        if 30 <= int(width) <= 800:
+            out["columns"][key] = int(width)
     return out
 
 

@@ -129,6 +129,8 @@ class MainWindow:
         self._start_auto_save()
 
         # 本地代理
+        self._healing = False          # 正在为某个站点重新选路
+        self._heal_host = ""
         self.rotator = ProxyRotator(
             get_proxies=lambda: self.proxies,
             auto_switch=self.settings.get("auto_switch", True),
@@ -703,6 +705,26 @@ class MainWindow:
         tw.rowconfigure(0, weight=1)
         tw.columnconfigure(0, weight=1)
 
+        # 列宽：上次拖过的宽度原样回来（列宽是用户习惯，不该每次重设）
+        saved_cols = (session.load().get("columns") or {})
+        for c in COLUMNS:
+            if c in saved_cols:
+                try:
+                    self.tree.column(c, width=int(saved_cols[c]))
+                except Exception:
+                    pass
+
+        # 列边界指引线：Treeview 自己不画列分隔线，拖列宽时等于盲拖
+        self._col_guide = tk.Frame(tw, bg=theme.COLOR_PRIMARY, width=1)
+
+        self.tree.bind("<Motion>", self._on_col_guide, add="+")
+        self.tree.bind("<Leave>", lambda e: self._hide_col_guide(), add="+")
+        self.tree.bind("<ButtonRelease-1>", self._on_col_release, add="+")
+        # 滚轮：竖向默认可用；Shift + 滚轮横滚；中键按住拖拽平移（像看图一样移表格）
+        self.tree.bind("<Shift-MouseWheel>", self._on_wheel_x, add="+")
+        self.tree.bind("<Button-2>", self._on_pan_start, add="+")
+        self.tree.bind("<B2-Motion>", self._on_pan_move, add="+")
+
         self.tree.bind("<Double-1>", self._on_double_click)
         self.tree.bind("<Button-3>", self._on_right_click)
         self.tree.bind("<Motion>", self._on_motion)
@@ -950,6 +972,93 @@ class MainWindow:
         return [int(x) for x in self.tree.selection()]
 
     # hover 高亮
+    # ---- 列宽：看得见的边界、拖完记住 ----
+    def _col_edges(self):
+        edges, x = [], 0
+        for c in COLUMNS:
+            try:
+                x += int(self.tree.column(c, "width"))
+            except Exception:
+                pass
+            edges.append(x)
+        return edges
+
+    def _on_col_guide(self, event):
+        """鼠标落在表头、且贴近某条列边界时，画一条竖线并给出左右箭头光标。"""
+        guide = getattr(self, "_col_guide", None)
+        if guide is None:
+            return
+        if event.y > 34:                      # 表头之下：交给行悬停逻辑
+            self._hide_col_guide()
+            return
+        hit = next((e for e in self._col_edges() if abs(event.x - e) <= 4), None)
+        if hit is None:
+            self._hide_col_guide()
+            return
+        guide.place(x=max(0, hit - 1), y=0, relheight=1)
+        guide.lift()
+        try:
+            self.tree.configure(cursor="sb_h_double_arrow")
+        except Exception:
+            pass
+
+    def _hide_col_guide(self):
+        guide = getattr(self, "_col_guide", None)
+        if guide is not None and guide.winfo_ismapped():
+            guide.place_forget()
+        try:
+            self.tree.configure(cursor="")
+        except Exception:
+            pass
+
+    def _on_col_release(self, event):
+        """松手就记住列宽：拖过之后下次打开还是这个宽度。"""
+        if event.y > 34:
+            return
+        widths = {}
+        for c in COLUMNS:
+            try:
+                widths[c] = int(self.tree.column(c, "width"))
+            except Exception:
+                pass
+        try:
+            if widths and session.load().get("columns") != widths:
+                session.update(columns=widths)
+        except Exception:
+            pass
+        self._hide_col_guide()
+
+    def _on_wheel_x(self, event):
+        step = -1 if event.delta > 0 else 1
+        self.tree.xview_scroll(step * 3, "units")
+        return "break"
+
+    def _on_pan_start(self, event):
+        self._pan_from = (event.x, event.y)
+        self._pan_view = (self.tree.xview()[0], self.tree.yview()[0])
+        try:
+            self.tree.configure(cursor="fleur")
+        except Exception:
+            pass
+        return "break"
+
+    def _on_pan_move(self, event):
+        start = getattr(self, "_pan_from", None)
+        if not start:
+            return
+        dvx = self.tree.xview()[0] - self._pan_view[0]
+        dvy = self.tree.yview()[0] - self._pan_view[1]
+        # 位置差换算成像素：以表格可视宽高为基准
+        width = max(self.tree.winfo_width(), 1)
+        height = max(self.tree.winfo_height(), 1)
+        nx = self._pan_view[0] - (event.x - start[0]) / width + dvx
+        ny = self._pan_view[1] - (event.y - start[1]) / height + dvy
+        self.tree.xview_moveto(min(max(nx, 0.0), 1.0))
+        self.tree.yview_moveto(min(max(ny, 0.0), 1.0))
+        self._pan_from = (event.x, event.y)
+        self._pan_view = (self.tree.xview()[0], self.tree.yview()[0])
+        return "break"
+
     def _on_motion(self, event):
         row = self.tree.identify_row(event.y)
         if not row:
@@ -1715,6 +1824,8 @@ class MainWindow:
                                            auth_token=self.settings.get("auth_token", ""),
                                            rule_engine=self.rule_engine,
                                            privacy_mode=runtime_state.get_privacy())
+            # 站点打不开时自动换出口：用户只管点，不管配置
+            self.server.on_egress_fail = self._on_egress_fail
             self.server.start()
         except OSError as e:
             messagebox.showerror("启动失败", f"端口 {port} 可能被占用\n{e}")
@@ -1973,6 +2084,53 @@ class MainWindow:
                 t.lift()
                 return
         HelpDialog(self.root)
+    # ============ 站点级自动换出口 ============
+    def _on_egress_fail(self, host: str):
+        """代理线程回调：真实网络动作一律交回主线程，别把代理线程拖住。"""
+        try:
+            self.root.after(0, lambda h=host: self._auto_heal_async(h))
+        except Exception:
+            pass
+
+    def _auto_heal_async(self, host: str):
+        """为「打不开的那个站点」现测现选：谁真能开、谁最快，就锁谁。"""
+        if getattr(self, "_healing", False) or not self.proxies:
+            return
+        self._healing = True
+        self._heal_host = host
+        self.prog_lbl.configure(text=f"{host} 打不开 · 后台正在找能开它的最快节点…")
+
+        def work():
+            from core import ready
+            url = host if "://" in host else f"https://{host}"
+            try:
+                rep = ready.find_ready(ready.ReadyBar(url=url, need=1),
+                                       workers=24, timeout=5, max_probe=240)
+            except Exception as exc:
+                rep = {"ready": [], "message": f"自动换出口失败：{exc}"}
+            try:
+                self.root.after(0, lambda r=rep: self._auto_heal_done(host, r))
+            except Exception:
+                self._healing = False
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _auto_heal_done(self, host: str, rep: dict):
+        self._healing = False
+        best = (rep.get("ready") or [None])[0]
+        if not best:
+            self.prog_lbl.configure(text=rep.get("message") or f"没有能打开 {host} 的节点")
+            return
+        self.rotator.lock(best)
+        from core import state as runtime_state
+        runtime_state.set_selection("locked", runtime_state.node_key(best))
+        self.prog_lbl.configure(
+            text=f"已自动换出口：{best.get('ip')}:{best.get('port')}"
+                 f"（{host} 实测 {int(best.get('latency_ms') or 0)}ms）· 刷新页面即可")
+        self._update_status_bar()
+        self._refresh_table()
+        self._force_save()
+
     def _lock_selected(self):
         sel = self.tree.selection()
         if not sel:

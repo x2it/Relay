@@ -234,6 +234,38 @@ def _measure_speed(p: Dict, timeout: int) -> float:
         return 0.0
 
 
+def _verify_reuse(items: List[Dict], bar: ReadyBar, workers: int = 16,
+                  timeout: int = 5) -> List[Dict]:
+    """复用前先真测：记录里的 https_ok 可能是几小时前的结论。
+
+    「导入订阅后仍打不开 Google」的根因之一就是这里——池子里标着可用的节点
+    早就死了，界面却直接把它锁定为当前出口。所以复用不是"信记录"，是"再测一次"。
+    """
+    if not items:
+        return []
+    batch = max(1, min(int(workers or 1), 16))
+    passed: List[Dict] = []
+
+    def one(p: Dict) -> Optional[Dict]:
+        keep_kbps = float(p.get("speed_kbps") or 0.0)
+        try:
+            # 复用只复测"能不能连上"，不做下载测速：几十个节点各下 5MB 会把
+            # 一键流程拖成几分钟，而吞吐上次已经量过，保留它即可。
+            _probe_one(p, bar, max(2, min(int(timeout), 8)), False)
+        except Exception:
+            p["https_ok"] = False
+        if float(p.get("speed_kbps") or 0.0) <= 0 and keep_kbps > 0:
+            p["speed_kbps"] = keep_kbps
+        return p if meets_bar(p, bar) else None
+
+    with ThreadPoolExecutor(max_workers=batch) as ex:
+        for r in ex.map(one, items):
+            if r is not None:
+                passed.append(r)
+    passed.sort(key=ready_score, reverse=True)
+    return passed
+
+
 def find_ready(bar_in: ReadyBar,
                proxies: Optional[List[Dict]] = None,
                workers: int = 16,
@@ -241,7 +273,8 @@ def find_ready(bar_in: ReadyBar,
                max_probe: int = 480,
                speed_workers: int = 2,
                on_progress: Optional[Callable[[str, int, int], None]] = None,
-               cancel_event: Optional[threading.Event] = None) -> Dict:
+               cancel_event: Optional[threading.Event] = None,
+               verify_reuse: bool = True) -> Dict:
     """一键找可用：复用优先，达标即停。
 
     返回 dict：ready / probed / reused / stopped_early / message / bar
@@ -250,19 +283,23 @@ def find_ready(bar_in: ReadyBar,
     from_store = proxies is None
     pool = store.load_proxies() if from_store else proxies
 
-    # 1) 复用：已有达标节点直接用，不花一次网络请求
+    # 1) 复用：已有达标节点先用 —— 但先真测一遍，不信任旧结论
     reused = ready_from_pool(pool, bar)
-    if len(reused) >= bar.need:
-        picked = reused[:bar.need]
-        msg = (f"池中已有 {len(picked)} 个可访问 {bar.site} 的节点"
+    head = reused[:max(bar.need, 4)]
+    fresh = _verify_reuse(head, bar, workers, timeout) if verify_reuse else list(head)
+    if len(fresh) >= bar.need:
+        picked = fresh[:bar.need]
+        msg = (f"池中 {len(reused)} 个节点达标，实测 {len(fresh)} 个仍可用"
                f"（{bar.describe()}），直接复用")
         if on_progress:
             on_progress(msg, 100, len(picked))
-        return {"ready": picked, "probed": 0, "reused": len(picked),
+        return {"ready": picked, "probed": len(head), "reused": len(picked),
                 "stopped_early": True, "message": msg, "bar": bar}
 
-    # 2) 探测：优先「更可能可用」的候选
-    candidates = [p for p in pool if not meets_bar(p, bar)]
+    # 2) 探测：优先「更可能可用」的候选（刚测过的失效节点不再重复浪费）
+    tested = {(p.get("ip"), p.get("port")) for p in head}
+    candidates = [p for p in pool if not meets_bar(p, bar)
+                  and (p.get("ip"), p.get("port")) not in tested]
     candidates.sort(key=lambda p: (
         0 if p.get("tier") == "own" else 1,
         0 if p.get("alive") else 1,
@@ -273,11 +310,13 @@ def find_ready(bar_in: ReadyBar,
     if not candidates:
         msg = ("没有可探测的候选节点，请先抓取或导入节点"
                if not reused else
-               f"已复用 {len(reused)} 个达标节点（不足 {bar.need} 个），暂无更多候选")
-        return {"ready": reused, "probed": 0, "reused": len(reused),
+               f"池中 {len(reused)} 个节点标着达标，但实测只有 {len(fresh)} 个"
+               f"仍可用（需要 {bar.need} 个），且已无更多候选；"
+               "建议重新抓取或导入自己的订阅")
+        return {"ready": list(fresh), "probed": len(head), "reused": len(fresh),
                 "stopped_early": False, "message": msg, "bar": bar}
 
-    ready: List[Dict] = list(reused)
+    ready: List[Dict] = list(fresh)
     probed = 0
     total = len(candidates)
     stopped = False

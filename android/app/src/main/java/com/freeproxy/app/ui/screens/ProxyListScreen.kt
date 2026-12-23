@@ -68,6 +68,7 @@ import com.freeproxy.app.data.model.AnonymityLevel
 import com.freeproxy.app.data.model.ProxyInfo
 import com.freeproxy.app.data.model.ProxyType
 import com.freeproxy.app.data.model.SpeedLevel
+import com.freeproxy.app.ui.components.RelayScrollHint
 import com.freeproxy.app.ui.ProxyListState
 import com.freeproxy.app.ui.QuickChip
 import com.freeproxy.app.ui.RelayRadio
@@ -345,11 +346,13 @@ fun ProxyListScreen(
             if (state.total == 0 && state.query.isBlank() && state.activeChips.isEmpty()) {
                 EmptyHint(onDiscover)
             } else {
+                // 外框只负责挂常显滚动指示条：几千条代理时用户必须看得见进度
+                Box(Modifier.fillMaxSize()) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 20.dp),
+                        .padding(start = 20.dp, end = 26.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     // 搜索 + 筛选切换
@@ -428,6 +431,8 @@ fun ProxyListScreen(
                             Spacer(Modifier.height(96.dp))
                         }
                     }
+                }
+                RelayScrollHint(state = listState, modifier = Modifier.align(Alignment.CenterEnd))
                 }
             }
         }

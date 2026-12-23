@@ -25,8 +25,8 @@
 
 | 版本 | 平台 | 路径 | 当前版本 |
 |------|------|------|------|
-| Relay Desktop | Windows 桌面 | 根目录 | v3.3.10 |
-| Relay Android | Android | `android/` | v3.3.10 |
+| Relay Desktop | Windows 桌面 | 根目录 | v3.3.11 |
+| Relay Android | Android | `android/` | v3.3.11 |
 
 ---
 

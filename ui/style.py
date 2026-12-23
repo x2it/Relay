@@ -286,21 +286,22 @@ def apply_style(root: tk.Tk):
           background=[("selected", theme.COLOR_PRIMARY_SOFT)],
           foreground=[("selected", theme.COLOR_PRIMARY)])
 
-    # 滚动条：细窄、半透明灰、无箭头突起
-    s.configure("Vertical.TScrollbar",
-                background=theme.COLOR_CARD, troughcolor=theme.COLOR_BG,
-                bordercolor=theme.COLOR_BG, arrowcolor=theme.COLOR_TEXT_FAINT,
-                lightcolor=theme.COLOR_CARD, darkcolor=theme.COLOR_CARD,
-                gripcount=0, arrowsize=0)
-    s.map("Vertical.TScrollbar",
-          background=[("active", theme.COLOR_TEXT_FAINT)])
-    s.configure("Horizontal.TScrollbar",
-                background=theme.COLOR_CARD, troughcolor=theme.COLOR_BG,
-                bordercolor=theme.COLOR_BG, arrowcolor=theme.COLOR_TEXT_FAINT,
-                lightcolor=theme.COLOR_CARD, darkcolor=theme.COLOR_CARD,
-                gripcount=0, arrowsize=0)
-    s.map("Horizontal.TScrollbar",
-          background=[("active", theme.COLOR_TEXT_FAINT)])
+    # 滚动条：全局唯一规格（12px、常显、握把比轨道亮一档、悬停变主色）。
+    # 旧配置把握把和卡片设成同一个颜色，视觉上等于"没有滚动条"——数据量一上量
+    # 用户就不知道还有多少内容、也不知道能不能滚。
+    for orient, style_name in (("vertical", "Vertical.TScrollbar"),
+                               ("horizontal", "Horizontal.TScrollbar")):
+        s.configure(style_name,
+                    background=theme.COLOR_SCROLL,
+                    troughcolor=theme.COLOR_SCROLL_TRACK,
+                    bordercolor=theme.COLOR_SCROLL_TRACK,
+                    arrowcolor=theme.COLOR_TEXT_MUTED,
+                    lightcolor=theme.COLOR_SCROLL, darkcolor=theme.COLOR_SCROLL,
+                    gripcount=0, arrowsize=12, width=12)
+        s.map(style_name,
+              background=[("pressed", theme.COLOR_SCROLL_HOVER),
+                          ("active", theme.COLOR_SCROLL_HOVER)],
+              arrowcolor=[("pressed", theme.COLOR_TEXT), ("active", theme.COLOR_TEXT)])
 
     # Entry
     s.configure("TEntry",

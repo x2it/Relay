@@ -615,7 +615,6 @@ function bind() {
     chip.classList.add('active');
     const k = chip.dataset.k, v = chip.dataset.v;
     if (k === 'alive') state.filters.alive = v;
-    if (k === 'proto') state.filters.proto = v;
     reload();
   });
   $('#sortSelect').onchange = e => { state.filters.sort = e.target.value; reload(); };
@@ -624,10 +623,13 @@ function bind() {
   $('#searchInput').value = state.filters.q;
   $('#sortSelect').value = state.filters.sort;
   $$('#filters .chip').forEach(c => {
-    c.classList.toggle('active',
-      (c.dataset.k === 'alive' && state.filters.alive === c.dataset.v) ||
-      (c.dataset.k === 'proto' && state.filters.proto === c.dataset.v));
+    c.classList.toggle('active', c.dataset.k === 'alive' && state.filters.alive === c.dataset.v);
   });
+  const ps = $('#protoSelect');
+  if (ps) {
+    ps.value = state.filters.proto || '';
+    ps.onchange = e => { state.filters.proto = e.target.value; reload(); };
+  }
   $('#moreBtn').onclick = () => { state.nodes.offset += state.nodes.limit; loadNodes(false); };
 
   $('#checkAll').onchange = e => {

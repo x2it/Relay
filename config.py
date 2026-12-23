@@ -23,7 +23,7 @@ import sys
 
 # 应用基础信息
 APP_NAME = "Relay"
-APP_VERSION = "3.3.10"
+APP_VERSION = "3.3.11"
 APP_COPYRIGHT = "© 2026 知行工作室"
 
 # 数据目录：打包后放在 exe 同级，绿色版可携带
@@ -111,8 +111,11 @@ _THEMES = {
         "COLOR_TEXT": "#E7E9EC", "COLOR_TEXT_MUTED": "#9AA2AC",
         "COLOR_TEXT_FAINT": "#6B7280", "COLOR_BORDER": "#2C323B",
         "COLOR_ROW_ALT": "#171B21", "COLOR_ROW_HOVER": "#1F242B",
+        # 滚动条：握把必须比轨道亮一档，否则等于"隐形滚动条"（数据量大时最要命）
+        "COLOR_SCROLL": "#3E4653", "COLOR_SCROLL_TRACK": "#12161B",
         "COLOR_GOOD": "#2BA47A", "COLOR_BAD": "#D64545", "COLOR_WARN": "#D9822B",
         "COLOR_ENTRY_BG": "#1B2027", "COLOR_MENU_BG": "#171B21",
+        "COLOR_SCROLL_HOVER": "#6B8AFF",
     },
     "light": {
         # 严格色阶（和 dark 语义一一对应，不混色）：
@@ -132,8 +135,10 @@ _THEMES = {
         # 描边：只比 CARD 深半档（细腻不突出）
         "COLOR_BORDER": "#E1E6EE",
         "COLOR_ROW_ALT": "#F3F6FA", "COLOR_ROW_HOVER": "#EEF2F7",
+        "COLOR_SCROLL": "#C3CBD8", "COLOR_SCROLL_TRACK": "#EEF2F7",
         "COLOR_GOOD": "#1E9E6A", "COLOR_BAD": "#D64545", "COLOR_WARN": "#D9822B",
         "COLOR_ENTRY_BG": "#FFFFFF", "COLOR_MENU_BG": "#FFFFFF",
+        "COLOR_SCROLL_HOVER": "#3A63E0",
     },
 }
 

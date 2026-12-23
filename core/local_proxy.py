@@ -609,6 +609,12 @@ class LocalProxyServer:
         self.peak_conns = 0
         # 外接内核（sing-box）：设了它，所有出站走内核 socks 口，协议覆盖交给内核
         self.engine_addr: Optional[Tuple[str, int]] = None
+        # 站点级失败上报：某个域名在当前出口上连续打不开时通知上层自动换出口。
+        # 只上报、不在这里做网络动作——代理线程绝不能被一次重选拖住。
+        self.on_egress_fail: Optional[Callable[[str], None]] = None
+        self._heal_marks: Dict[str, float] = {}
+        self._heal_lock = threading.Lock()
+        self.heal_events = 0
 
     # ----- 订阅导出（GET /sub?target=clash&token=...） -----
     def _handle_subscription(self, client: socket.socket, path: str,
@@ -1309,6 +1315,9 @@ class LocalProxyServer:
                     ctx["ok"] = False
                     return
                 if not ok:
+                    # 当前出口打不开这个站点：通知上层按站点重新选路（节流，绝不阻塞代理）
+                    self._note_egress_fail(host)
+                if not ok:
                     direct_sock = self._connect_direct(host, port)
                     if direct_sock:
                         try:
@@ -1519,6 +1528,25 @@ class LocalProxyServer:
             return s
         except Exception:
             return None
+
+    def _note_egress_fail(self, host: str):
+        """同一站点 30 秒内只上报一次，避免用户刷新页面时触发重选风暴。"""
+        cb = self.on_egress_fail
+        if not cb:
+            return
+        key = (host or "").strip().lower()
+        if not key:
+            return
+        now = time.time()
+        with self._heal_lock:
+            if now - float(self._heal_marks.get(key) or 0.0) < 30.0:
+                return
+            self._heal_marks[key] = now
+            self.heal_events += 1
+        try:
+            cb(key)
+        except Exception:
+            pass
 
     def _connect_upstream(self, upstream: Dict, host: str, port: int):
         """普通 HTTP 请求：连接上游并（对隧道类协议）直连到目标 host:port。"""
