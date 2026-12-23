@@ -166,10 +166,23 @@ def run(nodes_path: str = "", port: int = 0, targets=None, timeout: int = 35,
 
     report["passed"] = (f"{sum(1 for c in report['checks'] if ok_of(c))}"
                         f"/{len(report['checks'])}")
+    # 结论复用 egress.Report：CLI 与界面说的是同一句话（被站点拒绝 ≠ 链路故障）
+    report["conclusion"] = egress.Report(
+        proxy=proxy, items=[_as_result(c) for c in report["checks"]]).conclusion()
     srv.stop()
     ENGINE.stop()
-    say(f"[self-test] 结果 {report['passed']}")
+    say(f"[self-test] 结果 {report['passed']} · {report['conclusion']}")
     return report
+
+
+def _as_result(item: Dict[str, Any]) -> "egress.SiteResult":
+    """把报告字典还原成 SiteResult，保证结论文案与界面同源。"""
+    return egress.SiteResult(
+        site=str(item.get("site") or ""), url=str(item.get("url") or ""),
+        ok=bool(item.get("ok")), status=int(item.get("status") or 0),
+        bytes=int(item.get("bytes") or 0), seconds=float(item.get("seconds") or 0),
+        title=str(item.get("title") or ""), error=str(item.get("error") or ""),
+        blocked=bool(item.get("blocked")))
 
 
 def main(argv: List[str]) -> int:
