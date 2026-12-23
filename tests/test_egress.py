@@ -124,3 +124,47 @@ def test_web_route_registered():
     # demo 进程不转发流量：必须如实报 409，而不是伪造成「通过」
     assert res.status == 409
     app.dispose()
+
+
+class _FakeResp:
+    def __init__(self, status, text, content=b""):
+        self.status_code = status
+        self.text = text
+        self.content = content or text.encode("utf-8")
+
+
+def _fake_requests(monkeypatch, resp):
+    import sys
+    import types
+    mod = types.ModuleType("requests")
+
+    def get(url, **kw):
+        assert kw.get("proxies"), "探测必须带代理，禁止直连"
+        return resp
+
+    mod.get = get
+    monkeypatch.setitem(sys.modules, "requests", mod)
+
+
+def test_probe_fills_fields_without_attribute_errors(monkeypatch):
+    """回归：_probe 曾把字段写成 res.status_code（不存在的属性），
+    异常被吞成 error 导致「页面明明打开了却判失败」。"""
+    _fake_requests(monkeypatch, _FakeResp(200, "<html><title>Google</title></html>"))
+    r = egress._probe("http://127.0.0.1:8890", "google", "https://www.google.com/", 5)
+    assert r.ok is True
+    assert r.status == 200
+    assert r.title == "Google"
+    assert not r.error
+
+
+def test_probe_marks_blocked_page_not_ok(monkeypatch):
+    _fake_requests(monkeypatch, _FakeResp(200, "<html><body>blocked</body></html>"))
+    r = egress._probe("http://127.0.0.1:8890", "google", "https://www.google.com/", 5)
+    assert r.ok is False
+    assert "无标题" in r.error
+
+
+def test_probe_reports_status_without_title_as_evidence(monkeypatch):
+    _fake_requests(monkeypatch, _FakeResp(400, "<html><title>Error</title></html>"))
+    r = egress._probe("http://127.0.0.1:8890", "facebook", "https://www.facebook.com/", 5)
+    assert r.ok is False and r.status == 400 and r.title == "Error"

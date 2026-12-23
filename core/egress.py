@@ -172,7 +172,7 @@ def _probe(session_proxy: str, site: str, url: str, timeout: float,
         res.status = r.status_code
         res.bytes = len(r.content or b"")
         res.title = title_of(body)
-        res.ok = is_pass(res.status_code, body)
+        res.ok = is_pass(res.status, body)
         if not res.ok and res.status == 200 and not res.title:
             res.error = "响应无标题（疑似拦截页/空响应）"
     except Exception as exc:  # 网络异常不吞：原文落到结果里给用户看
