@@ -298,6 +298,8 @@ def test_is_usable_is_the_single_criterion():
     assert not egress.is_usable([{"site": "youtube", "ok": True}])
     assert not egress.is_usable([])
     # 桌面/Web 的 Report.ok 与它是同一判据，不许各写一套
-    items = [egress.SiteResult(site="google", url="", ok=True, status=200, bytes=100, seconds=1.0),
-             egress.SiteResult(site="facebook", url="", ok=False, status=400, bytes=100, seconds=1.0)]
-    assert egress.Report(items=items).ok is True
+    rep = egress.Report(proxy="http://127.0.0.1:1", items=[
+        egress.SiteResult(site="google", url="", ok=True, status=200, bytes=100, seconds=1.0),
+        egress.SiteResult(site="facebook", url="", ok=False, status=400, bytes=100,
+                          seconds=1.0, blocked=True)])
+    assert rep.ok is True
