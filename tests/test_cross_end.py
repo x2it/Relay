@@ -199,3 +199,53 @@ def test_ui_exposes_target_site_and_bar_settings():
     screen = _read(ANDROID, "java", "com", "freeproxy", "app", "ui", "screens", "ProxyListScreen.kt")
     assert "找可用" in screen, "一键找可用必须在节点页可见"
     assert "onFindReady" in screen
+
+
+def test_android_has_subscription_domain_like_desktop():
+    """「订阅导入」是动作，「订阅源」是配置域，两端同一套字段与动作（docs/16 §3）。
+
+    桌面端 3.3.4 把重复入口合并成「配置 · 订阅源」；Android 必须同样具备：
+    登记表（url 唯一）、刷新/停用/移除、地址脱敏，而不是只有一个导入弹窗。
+    """
+    java = os.path.join(ANDROID, "java", "com", "freeproxy", "app")
+    ent = _read(java, "data", "model", "SubscriptionEntity.kt")
+    for token in ("tableName = \"subscriptions\"", "Index(value = [\"url\"], unique = true)",
+                  "nodeCount", "lastRefreshAt", "lastStatus", "lastError",
+                  "fun maskUrl(", "fun guessName("):
+        assert token in ent, f"SubscriptionEntity 缺少 {token}"
+
+    dao = _read(java, "data", "db", "SubscriptionDao.kt")
+    for token in ("setEnabled", "setRefreshResult", "deleteById", "observeAll"):
+        assert token in dao, f"SubscriptionDao 缺少 {token}"
+
+    db = _read(java, "data", "db", "AppDatabase.kt")
+    assert "SubscriptionEntity::class" in db
+    assert "MIGRATION_5_6" in db and "index_subscriptions_url" in db
+
+    repo = _read(java, "data", "ProxyRepository.kt")
+    for token in ("registerSubscription", "refreshSubscription", "refreshSubscriptions",
+                  "setSubscriptionEnabled", "removeSubscription", "markSubscriptionImported"):
+        assert token in repo, f"ProxyRepository 缺少 {token}"
+
+    screen = _read(java, "ui", "screens", "SubscriptionsScreen.kt")
+    for token in ("刷新全部", "刷新", "移除", "还没有登记订阅", "导入动作在首页工具栏"):
+        assert token in screen, f"订阅源页缺少 {token}"
+
+    main = _read(java, "ui", "MainActivity.kt")
+    assert 'composable("subscriptions")' in main, "订阅源页必须可达"
+    settings = _read(java, "ui", "screens", "SettingsScreen.kt")
+    assert 'TNav("订阅源"' in settings, "设置页必须有一级入口「订阅源」"
+    # 配置域与动作分工：设置页不得再放导入动作
+    assert 'TNav("订阅导入"' not in settings, "配置页不放动作入口"
+
+
+def test_subscription_fetch_has_single_implementation():
+    """订阅拉取只能有一份实现：对话框与订阅源页共用 SubscriptionFetcher。"""
+    java = os.path.join(ANDROID, "java", "com", "freeproxy", "app")
+    fetcher = _read(java, "discover", "SubscriptionFetcher.kt")
+    assert "X509TrustManager" in fetcher
+    assert "class SubscriptionFetcher" not in fetcher and "object SubscriptionFetcher" in fetcher
+    dialog = _read(java, "ui", "screens", "SubscriptionImportDialog.kt")
+    assert "SubscriptionFetcher.fetch(" in dialog
+    assert "X509TrustManager" not in dialog, "对话框不得再自带一份拉取实现"
+    assert "markSubscriptionImported(" in dialog, "地址型导入必须登记订阅源"

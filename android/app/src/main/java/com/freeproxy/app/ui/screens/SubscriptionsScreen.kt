@@ -1,0 +1,376 @@
+package com.freeproxy.app.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.freeproxy.app.R
+import com.freeproxy.app.data.model.SubscriptionEntity
+import com.freeproxy.app.ui.RelayRadio
+import com.freeproxy.app.ui.SubscriptionViewModel
+import com.freeproxy.app.ui.theme.Bad
+import com.freeproxy.app.ui.theme.Good
+import com.freeproxy.app.ui.theme.OnSurface
+import com.freeproxy.app.ui.theme.OnSurfaceDim
+import com.freeproxy.app.ui.theme.OnSurfaceMute
+import com.freeproxy.app.ui.theme.Outline
+import com.freeproxy.app.ui.theme.Seed
+import com.freeproxy.app.ui.theme.Surface2
+
+/**
+ * 配置 · 订阅源。
+ *
+ * 「订阅导入」是动作（首页/节点页的按钮），这里是配置域：已经登记过的地址，
+ * 再次刷新、临时停用、移除。桌面端同名页面字段与动作完全一致，日志与错误文案同一句话术。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SubscriptionsScreen(
+    vm: SubscriptionViewModel,
+    onBack: () -> Unit,
+) {
+    val subs by vm.subs.collectAsStateWithLifecycle()
+    val refreshing by vm.refreshing.collectAsStateWithLifecycle()
+    val progress by vm.progress.collectAsStateWithLifecycle()
+    val toast by vm.toast.collectAsStateWithLifecycle()
+    val snack = remember { SnackbarHostState() }
+
+    var removing by remember { mutableStateOf<SubscriptionEntity?>(null) }
+
+    LaunchedEffect(toast) {
+        val m = toast ?: return@LaunchedEffect
+        snack.showSnackbar(m, duration = SnackbarDuration.Short)
+        vm.consumeToast()
+    }
+
+    val enabled = subs.count { it.enabled }
+    val ok = subs.count { it.lastStatus == "OK" }
+    val err = subs.count { it.lastStatus == "ERR" }
+
+    Scaffold(
+        containerColor = Color.Transparent,
+        snackbarHost = { SnackbarHost(hostState = snack) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        "> 订阅源",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = OnSurface,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                },
+                navigationIcon = {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_chevron_right),
+                        contentDescription = null,
+                        tint = OnSurfaceDim,
+                        modifier = Modifier
+                            .rotate(180f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onBack)
+                            .padding(10.dp),
+                    )
+                },
+                actions = {
+                    BulkAction(
+                        label = if (refreshing) "刷新中…" else "刷新全部",
+                        color = if (refreshing) OnSurfaceMute else Seed,
+                        enabled = !refreshing && enabled > 0,
+                        onClick = { vm.refreshAll() },
+                    )
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+            )
+        },
+    ) { inner ->
+        Column(Modifier.fillMaxSize().padding(inner)) {
+            Text(
+                "订阅 ${subs.size} · 启用 $enabled · 正常 $ok · 失败 $err",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                color = OnSurfaceDim,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+            )
+            Text(
+                "> 刷新后立即合并入池并生效 · 导入动作在首页工具栏",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                color = OnSurfaceMute,
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+            if (progress.isNotBlank()) {
+                Text(
+                    "> $progress",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    color = Seed,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            if (subs.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            "> 还没有登记订阅",
+                            color = OnSurfaceDim,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "去节点页点「订阅导入」，地址会自动登记到这里",
+                            color = OnSurfaceMute,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp, end = 16.dp, top = 2.dp, bottom = 32.dp
+                    ),
+                ) {
+                    items(subs, key = { it.id }) { sub ->
+                        SubscriptionRow(
+                            sub = sub,
+                            busy = refreshing,
+                            onToggle = { on -> vm.toggle(sub, on) },
+                            onRefresh = { vm.refreshOne(sub) },
+                            onRemove = { removing = sub },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    removing?.let { sub ->
+        AlertDialog(
+            containerColor = Surface2,
+            shape = RoundedCornerShape(14.dp),
+            onDismissRequest = { removing = null },
+            title = {
+                Text(
+                    "> 移除订阅",
+                    color = OnSurface,
+                    fontFamily = FontFamily.Monospace,
+                )
+            },
+            text = {
+                Text(
+                    "只移除登记记录，已经从它导入的节点仍留在节点池里。\n" +
+                        "${sub.name}\n${SubscriptionEntity.maskUrl(sub.url)}",
+                    color = OnSurfaceDim,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    lineHeight = 17.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.remove(sub)
+                    removing = null
+                }) {
+                    Text(
+                        "移除",
+                        color = Bad,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { removing = null }) {
+                    Text("取消", color = OnSurfaceDim, fontFamily = FontFamily.Monospace)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun BulkAction(
+    label: String,
+    color: Color,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Text(
+        label,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        color = color,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    )
+}
+
+@Composable
+private fun SubscriptionRow(
+    sub: SubscriptionEntity,
+    busy: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onRefresh: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val statusText: String
+    val statusColor: Color
+    when (sub.lastStatus) {
+        "OK" -> {
+            statusText = "正常 · ${sub.nodeCount} 个节点"
+            statusColor = Good
+        }
+        "ERR" -> {
+            statusText = "失败 · ${sub.lastError.ifBlank { "原因未知" }}"
+            statusColor = Bad
+        }
+        else -> {
+            statusText = "未刷新"
+            statusColor = OnSurfaceMute
+        }
+    }
+    val whenText = if (sub.lastRefreshAt > 0) {
+        java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+            .format(java.util.Date(sub.lastRefreshAt))
+    } else {
+        "—"
+    }
+
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(enabled = !busy) { onToggle(!sub.enabled) }
+                    .padding(horizontal = 2.dp, vertical = 4.dp),
+            ) {
+                RelayRadio(
+                    selected = sub.enabled,
+                    activeColor = Seed,
+                    inactiveColor = OnSurfaceMute,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    sub.name,
+                    color = if (sub.enabled) OnSurface else OnSurfaceDim,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    SubscriptionEntity.maskUrl(sub.url),
+                    color = OnSurfaceMute,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    Modifier.padding(top = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        statusText,
+                        color = statusColor,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Text(
+                        (if (sub.format.isBlank()) "—" else sub.format) + " · $whenText",
+                        color = OnSurfaceDim,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "刷新",
+                    color = if (busy || !sub.enabled) OnSurfaceMute else Seed,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(enabled = !busy && sub.enabled, onClick = onRefresh)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+                Text(
+                    "移除",
+                    color = if (busy) OnSurfaceMute else Bad,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(enabled = !busy, onClick = onRemove)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+            }
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(Outline.copy(alpha = 0.25f))
+        )
+    }
+}

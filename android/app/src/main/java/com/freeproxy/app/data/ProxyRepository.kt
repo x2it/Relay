@@ -5,13 +5,17 @@ import com.freeproxy.app.CrashLog
 import com.freeproxy.app.data.db.AppDatabase
 import com.freeproxy.app.data.db.ProxyDao
 import com.freeproxy.app.data.db.SourceDao
+import com.freeproxy.app.data.db.SubscriptionDao
 import com.freeproxy.app.data.model.AnonymityLevel
 import com.freeproxy.app.data.model.ProxyInfo
 import com.freeproxy.app.data.model.ProxySourceEntity
 import com.freeproxy.app.data.model.ProxyType
 import com.freeproxy.app.data.model.SpeedLevel
+import com.freeproxy.app.data.model.SubscriptionEntity
 import com.freeproxy.app.discover.BuiltinSources
 import com.freeproxy.app.discover.ProxySource
+import com.freeproxy.app.discover.SubscriptionFetcher
+import com.freeproxy.app.discover.SubscriptionParser
 import com.freeproxy.app.net.ValResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -23,6 +27,7 @@ class ProxyRepository(ctx: Context) {
     private val appContext: Context = ctx.applicationContext
     private val dao: ProxyDao = AppDatabase.get(appContext).proxyDao()
     private val sourceDao: SourceDao = AppDatabase.get(appContext).sourceDao()
+    private val subDao: SubscriptionDao = AppDatabase.get(appContext).subscriptionDao()
 
     companion object {
         /** 单批 SQL 绑定参数上限内安全写入条数（proxies 约 26 列，200×26=5200 < 999/32766） */
@@ -266,5 +271,106 @@ class ProxyRepository(ctx: Context) {
             if (id > 0) added++
         }
         return added
+    }
+
+    // ========================================================================
+    // 订阅源（已登记订阅）：登记 / 刷新 / 停用 / 移除
+    // 字段语义对齐桌面 core/feeds.py，能力 id 对齐 relay.feeds
+    // ========================================================================
+
+    fun observeSubscriptions(): Flow<List<SubscriptionEntity>> = subDao.observeAll()
+
+    suspend fun subscriptions(): List<SubscriptionEntity> = subDao.getAll()
+
+    /** 登记订阅地址（已存在则原样返回既有记录，不重复占位） */
+    suspend fun registerSubscription(url: String, name: String? = null): Long {
+        val exist = subDao.getByUrl(url)
+        if (exist != null) return exist.id
+        return subDao.insert(
+            SubscriptionEntity(
+                name = name?.takeIf { it.isNotBlank() } ?: SubscriptionEntity.guessName(url),
+                url = url,
+            )
+        )
+    }
+
+    /**
+     * 导入成功即回写状态：地址被登记，且「上次刷新」就是这一次导入，
+     * 用户进订阅源页看到的数字与刚才的导入结果一致，不需要再点一次刷新才对上。
+     */
+    suspend fun markSubscriptionImported(url: String, count: Int, format: String) {
+        val id = registerSubscription(url)
+        if (id <= 0) return
+        subDao.setRefreshResultByUrl(
+            url = url, count = count, format = format,
+            at = System.currentTimeMillis(), status = "OK", error = "",
+        )
+    }
+
+    suspend fun setSubscriptionEnabled(id: Long, enabled: Boolean) = subDao.setEnabled(id, enabled)
+
+    suspend fun removeSubscription(id: Long) = subDao.deleteById(id)
+
+    /** 一次刷新的结果：成功给出新增条数，失败给出可读原因（不猜补） */
+    data class FeedRefresh(
+        val id: Long,
+        val name: String,
+        val added: Int,
+        val total: Int,
+        val format: String,
+        val error: String,
+    ) {
+        val ok: Boolean get() = error.isEmpty()
+    }
+
+    /**
+     * 刷新一条订阅：拉取 → 解析 → 幂等合并入池 → 回写状态。
+     * 全程不抛异常给界面，失败写 lastStatus=ERR 与 lastError，让用户看到真实原因。
+     */
+    suspend fun refreshSubscription(sub: SubscriptionEntity): FeedRefresh {
+        val body = SubscriptionFetcher.fetch(appContext, sub.url)
+        if (body == null) {
+            subDao.setRefreshResult(
+                id = sub.id, count = 0, format = "", at = System.currentTimeMillis(),
+                status = "ERR", error = "拉取失败：地址不可达或服务端拒绝",
+            )
+            return FeedRefresh(
+                sub.id, sub.name, 0, 0, "",
+                "拉取失败：地址不可达或服务端拒绝",
+            )
+        }
+        val result = SubscriptionParser.parse(body, source = "sub")
+        if (result.count == 0) {
+            val why = result.notes.firstOrNull()
+                ?: result.skipped.take(2).joinToString("、").ifBlank { "内容里没有可识别的节点" }
+            subDao.setRefreshResult(
+                id = sub.id, count = 0, format = result.format, at = System.currentTimeMillis(),
+                status = "ERR", error = why,
+            )
+            return FeedRefresh(sub.id, sub.name, 0, 0, result.format, why)
+        }
+        val added = addAllIfAbsent(result.proxies)
+        subDao.setRefreshResult(
+            id = sub.id, count = result.count, format = result.format,
+            at = System.currentTimeMillis(), status = "OK", error = "",
+        )
+        return FeedRefresh(sub.id, sub.name, added, result.count, result.format, "")
+    }
+
+    /** 批量刷新（只跑启用中的订阅；ids 为空 = 全部启用项） */
+    suspend fun refreshSubscriptions(
+        ids: Set<Long>? = null,
+        onEach: (FeedRefresh) -> Unit = {},
+    ): List<FeedRefresh> {
+        val targets = subDao.getAll().filter { it.enabled && (ids == null || it.id in ids) }
+        val out = mutableListOf<FeedRefresh>()
+        for (t in targets) {
+            val r = runCatching { refreshSubscription(t) }.getOrElse { e ->
+                FeedRefresh(t.id, t.name, 0, 0, "", "刷新异常：${e.javaClass.simpleName}")
+            }
+            out += r
+            onEach(r)
+        }
+        return out
     }
 }

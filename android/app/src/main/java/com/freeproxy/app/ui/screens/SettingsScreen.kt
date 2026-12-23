@@ -76,6 +76,7 @@ fun SettingsScreen(
     onExportJson: () -> Unit,
     onExportTxt: () -> Unit,
     onOpenSources: () -> Unit,
+    onOpenSubscriptions: () -> Unit,
 ) {
     // 对话框所需状态提升到函数顶层（两个 AlertDialog 渲染在 Column 之外）
     val excluded by vm.excludedApps.collectAsState(initial = emptySet())
@@ -114,6 +115,7 @@ fun SettingsScreen(
             TNav("导入", "JSON / TXT", onImport)
             TNav("导出备份", "全量 JSON", onExportJson)
             TNav("导出通用链接", "TXT", onExportTxt)
+            TNav("订阅源", "已登记订阅 · 刷新或停用", onOpenSubscriptions)
             TNav("数据源", "管理抓取源", onOpenSources)
 
             // ==================== 路由 ====================

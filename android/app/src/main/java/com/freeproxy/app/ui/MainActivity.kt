@@ -66,9 +66,11 @@ import com.freeproxy.app.ui.screens.HomeScreen
 import com.freeproxy.app.ui.screens.ProxyListScreen
 import com.freeproxy.app.ui.screens.SelfTestDialog
 import com.freeproxy.app.ui.SourceViewModel
+import com.freeproxy.app.ui.SubscriptionViewModel
 import com.freeproxy.app.ui.screens.SettingsScreen
 import com.freeproxy.app.ui.screens.SourceManageScreen
 import com.freeproxy.app.ui.screens.SubscriptionImportDialog
+import com.freeproxy.app.ui.screens.SubscriptionsScreen
 import com.freeproxy.app.ui.theme.FreeProxyTheme
 import com.freeproxy.app.ui.theme.OnSurfaceDim
 import com.freeproxy.app.ui.theme.Outline
@@ -156,6 +158,7 @@ class MainActivity : ComponentActivity() {
         val listVm: ProxyListViewModel = viewModel()
         val settingsVm: SettingsViewModel = viewModel()
         val sourceVm: SourceViewModel = viewModel()
+        val subVm: SubscriptionViewModel = viewModel()
         homeVmRef = homeVm
 
         val homeState by homeVm.state.collectAsStateWithLifecycle()
@@ -340,11 +343,18 @@ class MainActivity : ComponentActivity() {
                                     exportTxtLauncher.launch("relay-${dateStamp()}.txt")
                                 },
                                 onOpenSources = { nav.navigate("sources") },
+                                onOpenSubscriptions = { nav.navigate("subscriptions") },
                             )
                         }
                         composable("sources") {
                             SourceManageScreen(
                                 vm = sourceVm,
+                                onBack = { nav.popBackStack() },
+                            )
+                        }
+                        composable("subscriptions") {
+                            SubscriptionsScreen(
+                                vm = subVm,
                                 onBack = { nav.popBackStack() },
                             )
                         }

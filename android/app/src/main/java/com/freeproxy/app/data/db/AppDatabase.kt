@@ -13,6 +13,7 @@ import com.freeproxy.app.data.model.ProxyInfo
 import com.freeproxy.app.data.model.ProxySourceEntity
 import com.freeproxy.app.data.model.ProxyType
 import com.freeproxy.app.data.model.SpeedLevel
+import com.freeproxy.app.data.model.SubscriptionEntity
 
 class Converters {
     @TypeConverter fun fromProxyType(v: ProxyType) = v.name
@@ -26,16 +27,40 @@ class Converters {
 }
 
 @Database(
-    entities = [ProxyInfo::class, ProxySourceEntity::class],
-    version = 5,
+    entities = [ProxyInfo::class, ProxySourceEntity::class, SubscriptionEntity::class],
+    version = 6,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun proxyDao(): ProxyDao
     abstract fun sourceDao(): SourceDao
+    abstract fun subscriptionDao(): SubscriptionDao
 
     companion object {
+        /** v5 -> v6：新增 subscriptions 表（配置 · 订阅源：登记后的刷新/停用/移除） */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `subscriptions` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`name` TEXT NOT NULL, " +
+                        "`url` TEXT NOT NULL, " +
+                        "`enabled` INTEGER NOT NULL DEFAULT 1, " +
+                        "`nodeCount` INTEGER NOT NULL DEFAULT 0, " +
+                        "`format` TEXT NOT NULL DEFAULT '', " +
+                        "`lastRefreshAt` INTEGER NOT NULL DEFAULT 0, " +
+                        "`lastStatus` TEXT NOT NULL DEFAULT 'N', " +
+                        "`lastError` TEXT NOT NULL DEFAULT '', " +
+                        "`createdAt` INTEGER NOT NULL DEFAULT 0)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_subscriptions_url` " +
+                        "ON `subscriptions` (`url`)"
+                )
+            }
+        }
+
         /** v3 -> v4：proxies 表追加加密节点字段（nodeName / configJson） */
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -124,7 +149,9 @@ abstract class AppDatabase : RoomDatabase() {
                 AppDatabase::class.java,
                 "freeproxy.db"
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6
+                )
                 .fallbackToDestructiveMigration() // 兜底：版本不匹配时清库重建，绝不 crash
                 .build().also { INSTANCE = it }
         }

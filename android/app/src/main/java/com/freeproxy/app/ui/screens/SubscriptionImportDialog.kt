@@ -29,8 +29,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.freeproxy.app.data.ProxyRepository
+import com.freeproxy.app.discover.SubscriptionFetcher
 import com.freeproxy.app.discover.SubscriptionParser
-import com.freeproxy.app.net.OkHttpFactory
 import com.freeproxy.app.ui.theme.Bad
 import com.freeproxy.app.ui.theme.OnSurface
 import com.freeproxy.app.ui.theme.OnSurfaceDim
@@ -39,7 +39,6 @@ import com.freeproxy.app.ui.theme.Seed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.Request
 
 /**
  * 订阅导入对话框。
@@ -77,8 +76,8 @@ fun SubscriptionImportDialog(
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 // 形如 URL 就先拉取内容；否则按内容直接解析
-                val isUrl = text.startsWith("http://", true) || text.startsWith("https://", true)
-                val body = if (isUrl) fetchSubscription(ctx, text) else text
+                val isUrl = SubscriptionFetcher.looksLikeUrl(text)
+                val body = if (isUrl) SubscriptionFetcher.fetch(ctx, text) else text
                 if (body == null) {
                     SubscriptionParser.Result("fetch-failed", emptyList())
                 } else {
@@ -98,11 +97,18 @@ fun SubscriptionImportDialog(
                     message = "没有取到节点（识别为 ${result.format}）。$why"
                 }
                 else -> {
-                    val added = withContext(Dispatchers.IO) { repo.addAllIfAbsent(result.proxies) }
+                    val isUrl = SubscriptionFetcher.looksLikeUrl(input.trim())
+                    val added = withContext(Dispatchers.IO) {
+                        val n = repo.addAllIfAbsent(result.proxies)
+                        // 地址型导入：地址登记为订阅源，导入结果即首次刷新结果（对齐桌面端 ingest→add）
+                        if (isUrl) repo.markSubscriptionImported(input.trim(), result.count, result.format)
+                        n
+                    }
                     val skip = if (result.skipped.isNotEmpty()) {
                         "\n跳过：${result.skipped.take(3).joinToString("、")}"
                     } else ""
-                    message = "识别为 ${result.format}，解析 ${result.count} 个节点，新增 $added 个$skip"
+                    val tail = if (isUrl) "\n地址已登记到「设置 · 订阅源」，之后可在那里刷新或停用" else ""
+                    message = "识别为 ${result.format}，解析 ${result.count} 个节点，新增 $added 个$skip$tail"
                     failed = false
                     onImported(added, result.format)
                 }
@@ -183,43 +189,3 @@ fun SubscriptionImportDialog(
         },
     )
 }
-
-/**
- * 拉取订阅文本。失败返回 null —— 不做任何猜测性兜底。
- *
- * 自建订阅面板常用 IP 直连 + 自签名证书（否则证书签不出 IP），
- * 因此这里允许证书不校验；这只用于读取用户自己提供的订阅内容。
- */
-private suspend fun fetchSubscription(ctx: android.content.Context, url: String): String? =
-    withContext(Dispatchers.IO) {
-        runCatching {
-            val trustAll = arrayOf<javax.net.ssl.TrustManager>(
-                object : javax.net.ssl.X509TrustManager {
-                    override fun checkClientTrusted(
-                        chain: Array<java.security.cert.X509Certificate>?, authType: String?,
-                    ) = Unit
-
-                    override fun checkServerTrusted(
-                        chain: Array<java.security.cert.X509Certificate>?, authType: String?,
-                    ) = Unit
-
-                    override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> =
-                        emptyArray()
-                }
-            )
-            val sslCtx = javax.net.ssl.SSLContext.getInstance("TLS")
-                .apply { init(null, trustAll, java.security.SecureRandom()) }
-            val client = OkHttpFactory.create(ctx).newBuilder()
-                .sslSocketFactory(sslCtx.socketFactory, trustAll[0] as javax.net.ssl.X509TrustManager)
-                .hostnameVerifier { _, _ -> true }
-                .build()
-            val req = Request.Builder().url(url)
-                // 用常见订阅客户端 UA，避免服务端按 UA 拒绝
-                .header("User-Agent", "ClashForWindows/0.20.39 Relay/3.3")
-                .header("Accept", "*/*")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) null else resp.body?.string()
-            }
-        }.getOrNull()
-    }
