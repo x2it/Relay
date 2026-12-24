@@ -2,8 +2,9 @@
 """web：Web 端代理（浏览器直接打开打不开的页面）+ Agent 取数接口。
 
 路由：
-  GET /go?url=...        经节点取回页面，改写链接后在浏览器里可点
-  GET /go/raw?url=...    静态资源原样透传（图片/CSS/JS）
+  GET /go?url=...        默认：302 到原站，让浏览器自己经 Relay 代理取全部资源
+  GET /go?url=...&mode=text   文本模式：取回 HTML 并改写（样式/脚本基本丢失，只保证能读）
+  GET /go/raw?url=...    静态资源原样透传（文本模式下的图片/CSS/JS）
   GET /pac               浏览器 PAC，配一次整站走 Relay
   GET /api/webproxy/presets   常用站点 + 本机代理/PAC 地址
   GET /api/agent/fetch?url=   给 Agent 用：返回 {ok,status,text,content_type}
@@ -68,26 +69,70 @@ def apply(ctx, config):
     def _url(c):
         return (c["query"].get("url") or "").strip()
 
+    def _ready() -> bool:
+        """本机代理在跑、且已经选定了出口——只有这样直连跳转才有意义。"""
+        srv = getattr(app, "proxy_server", None)
+        if srv is None or not getattr(srv, "_running", False):
+            return False
+        rot = getattr(srv, "rotator", None)
+        return bool(getattr(rot, "current", None) or getattr(rot, "locked", None))
+
+    def _home_page(url: str) -> Response:
+        """还不能直连打开时，说清楚缺什么，并给出可点的下一步。"""
+        from urllib.parse import quote
+        text_url = "/go?url=" + quote(url, safe="") + "&mode=text"
+        html = f"""<!doctype html><meta charset="utf-8">
+<title>Relay · 还没接通</title>
+<style>body{{margin:0;min-height:100vh;display:grid;place-items:center;
+background:#0f1117;color:#e8e8ee;font:14px/1.75 -apple-system,Segoe UI,Roboto,sans-serif}}
+.card{{max-width:600px;padding:30px 32px;border:1px solid rgba(255,255,255,.1);
+border-radius:16px;background:rgba(255,255,255,.03)}}
+h1{{font-size:17px;margin:0 0 12px;color:#e8e8ee}}
+code{{color:#a596ff;word-break:break-all}}
+a.btn{{display:inline-block;margin-top:14px;padding:9px 16px;border-radius:10px;
+background:#6d5efc;color:#fff;text-decoration:none}}
+a.link{{color:#8ab4ff;text-decoration:none;margin-left:14px}}
+p{{margin:8px 0;color:#b9bfd0}}</style>
+<div class="card"><h1>本地代理还没选好出口</h1>
+<p><code>{core_web._attr_escape(url)}</code></p>
+<p>这个页面要"原样渲染"，得让浏览器自己经 Relay 取回全部样式和脚本，
+所以需要：<b>本地代理在运行</b> + <b>已选定出口节点</b>。</p>
+<p>回控制台点一次「一键流程 · 一键连通」，再回来打开；或者先在桌面端把系统代理打开。</p>
+<a class="btn" href="/ui#overview">去控制台接通</a>
+<a class="link" href="{text_url}">先用文本模式看内容 →</a></div>"""
+        return Response(html.encode("utf-8"), 200, "text/html; charset=utf-8",
+                        [("X-Relay-Webproxy", "need-egress")])
+
     def go(c):
         url = _url(c)
         if not url:
             return _error_page("缺少 url 参数", "")
-        r = web.fetch(url)
-        if not r.ok:
-            return _error_page(r.error, url)
-        if 300 <= r.status < 400 and r.headers.get("location"):
-            loc = r.headers["location"]
-            from urllib.parse import quote, urljoin
-            target = urljoin(url, loc)
-            return Response(b"", 302, "text/plain; charset=utf-8",
-                            [("Location", "/go?url=" + quote(target, safe=""))])
-        if core_web._is_html(r.content_type):
-            html = web.rewrite_html(r.text, url)
-            return Response(html.encode("utf-8"), 200, "text/html; charset=utf-8",
-                            [("X-Relay-Webproxy", "rewrite")])
-        # 非 HTML：原样给浏览器（PDF、JSON、图片等）
-        ctype = r.content_type or "application/octet-stream"
-        return Response(r.body, r.status, ctype, [("X-Relay-Webproxy", "raw")])
+        mode = (c["query"].get("mode") or [""])[0].lower()
+        if mode in ("text", "rewrite"):
+            # 文本模式：只为"读到内容"，样式与脚本必然丢失，界面上必须自报家门
+            r = web.fetch(url)
+            if not r.ok:
+                return _error_page(r.error, url)
+            if 300 <= r.status < 400 and r.headers.get("location"):
+                from urllib.parse import quote, urljoin
+                target = urljoin(url, r.headers["location"])
+                return Response(b"", 302, "text/plain; charset=utf-8",
+                                [("Location", "/go?url=" + quote(target, safe="")
+                                  + "&mode=text")])
+            if core_web._is_html(r.content_type):
+                html = web.rewrite_html(r.text, url)
+                return Response(html.encode("utf-8"), 200, "text/html; charset=utf-8",
+                                [("X-Relay-Webproxy", "rewrite")])
+            ctype = r.content_type or "application/octet-stream"
+            return Response(r.body, r.status, ctype, [("X-Relay-Webproxy", "raw")])
+
+        # 默认：不代管页面。改写 HTML 只能拿到一个没有样式和脚本的骨架，
+        # 现代站点全是 JS + 相对路径资源，越改越乱；正确做法是让浏览器直连。
+        if not _ready():
+            return _home_page(url)
+        return Response(b"", 302, "text/plain; charset=utf-8",
+                        [("Location", url), ("X-Relay-Webproxy", "redirect"),
+                         ("Cache-Control", "no-store")])
 
     def go_raw(c):
         url = _url(c)

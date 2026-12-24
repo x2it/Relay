@@ -56,17 +56,32 @@ const VIEW_META = {
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
-async function api(path, opts = {}) {
+function uiToken() {
+  try { return sessionStorage.getItem('relay-token') || ''; } catch (e) { return ''; }
+}
+function withToken(path) {
+  const t = uiToken();
+  if (!t) return path;
+  return path + (path.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(t);
+}
+async function api(path, opts = {}, retried = false) {
   const init = { method: opts.method || 'GET', headers: {} };
   if (opts.body !== undefined) {
     init.body = typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body);
     init.headers['Content-Type'] = opts.raw ? 'text/plain' : 'application/json';
   }
-  const res = await fetch(path, init);
+  const res = await fetch(withToken(path), init);
   let data = null;
   const ct = res.headers.get('content-type') || '';
   if (ct.includes('json')) data = await res.json();
   else data = await res.text();
+  if (res.status === 401 && !retried) {
+    const t = window.prompt('这台机器对局域网开放了控制台，请输入访问口令（设置里的 auth_token）');
+    if (t) {
+      try { sessionStorage.setItem('relay-token', t.trim()); } catch (e) {}
+      return api(path, opts, true);
+    }
+  }
   if (!res.ok) {
     const detail = data && data.detail ? data.detail : (typeof data === 'string' ? data : `HTTP ${res.status}`);
     const err = new Error(detail);
@@ -404,12 +419,57 @@ function loadQr() {
   const box = $('#qrBox');
   box.innerHTML = '<span class="empty">生成中…</span>';
   const img = new Image();
-  fetch('/ui/api/sub/qr?' + qs).then(r => {
+  img.alt = '订阅二维码';
+  fetch(withToken('/ui/api/sub/qr?' + qs)).then(r => {
     if (!r.ok) throw new Error('二维码不可用');
     return r.text();
   }).then(svg => { box.innerHTML = svg; }).catch(err => {
     box.innerHTML = `<span class="empty">${esc(err.message)}</span>`;
   });
+  loadQrState(params);
+}
+
+/* 二维码里写的是哪个地址、手机到底能不能连上——必须如实说 */
+async function loadQrState(params) {
+  const badge = $('#qrScanBadge');
+  const hint = $('#qrScanHint');
+  const btn = $('#btnLanShare');
+  try {
+    const ep = await api('/ui/api/sub/url?' + new URLSearchParams(params).toString());
+    $('#qrUrl').textContent = ep.url;
+    if (ep.scan_ok) {
+      badge.textContent = '手机可扫';
+      badge.className = 'badge ok';
+      hint.textContent = `地址用的是 ${ep.host}:${ep.port}，同一 Wi-Fi 下可直接导入`;
+      btn.hidden = true;
+    } else {
+      badge.textContent = '手机扫了连不上';
+      badge.className = 'badge warn';
+      hint.textContent = `${ep.reason || '当前地址手机不可达'} · 点右侧按钮改成本机局域网地址`;
+      btn.hidden = false;
+    }
+  } catch (e) {
+    badge.textContent = '状态未知';
+    badge.className = 'badge warn';
+    hint.textContent = e.message;
+  }
+}
+
+async function toggleLanShare() {
+  const btn = $('#btnLanShare');
+  btn.disabled = true;
+  btn.textContent = '开启中…';
+  try {
+    const d = await api('/ui/api/lan/share', { method: 'POST', body: { enable: true } });
+    if (d.scan_ok) toast(`已开启：手机用 ${d.lan_ip}:${d.port} 导入`, 'ok');
+    else toast(d.detail || '没取到局域网 IP，请检查网卡', 'bad');
+    await refreshPreview();
+  } catch (e) {
+    toast(e.message, 'bad');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '开启手机访问';
+  }
 }
 
 /* ---------------- 导入 ---------------- */
@@ -704,6 +764,7 @@ function bind() {
   ['pTop', 'pLat'].forEach(id => $('#' + id).addEventListener('input', refreshPreview));
   ['pHttps', 'pSmart'].forEach(id => $('#' + id).addEventListener('change', refreshPreview));
   $('#btnCopyUrl').onclick = () => copy($('#subUrl').value);
+  $('#btnLanShare').onclick = toggleLanShare;
   $('#btnCopyContent').onclick = () => state.preview ? copy(state.preview.content) : toast('还没有内容', 'bad');
   $('#btnDownload').onclick = () => {
     const params = new URLSearchParams(subParams()).toString();
@@ -814,12 +875,13 @@ function normalizeUrl(v) {
   if (!/^https?:\/\//i.test(v)) v = 'https://' + v;
   return v;
 }
-function openGo(raw) {
+function openGo(textMode) {
   const url = normalizeUrl($('#goInput').value);
   if (!url) { toast('先填一个网址', 'bad'); return; }
   pushHistory(url);
-  const base = raw ? '/ui/go/raw?url=' : '/ui/go?url=';
-  window.open(base + encodeURIComponent(url), '_blank', 'noopener');
+  const base = textMode ? '/ui/go?url=' : '/ui/go?url=';
+  const suffix = textMode ? '&mode=text' : '';
+  window.open(base + encodeURIComponent(url) + suffix, '_blank', 'noopener');
 }
 async function loadWeb() {
   renderHistory();

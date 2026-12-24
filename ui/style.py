@@ -273,16 +273,23 @@ def apply_style(root: tk.Tk):
     s.configure("Status.TLabel", background=theme.COLOR_BAR, foreground=theme.COLOR_TEXT_MUTED, font=f)
 
     # Treeview：无边框，精致表头
+    # 表格必须"看得见格子"：之前行底色和卡片完全同色（#171B21），
+    # 又没有分隔线，整块就是一坨黑，行与行、列与列都分不清，更别说拖列宽。
     s.configure("Treeview",
                 background=theme.COLOR_CARD, foreground=theme.COLOR_TEXT,
-                fieldbackground=theme.COLOR_CARD, borderwidth=0,
-                font=f, rowheight=28)
+                fieldbackground=theme.COLOR_CARD,
+                bordercolor=theme.COLOR_BORDER, lightcolor=theme.COLOR_BORDER,
+                darkcolor=theme.COLOR_BORDER,
+                borderwidth=1, relief="solid",
+                font=f, rowheight=30)
     s.configure("Treeview.Heading",
-                background=theme.COLOR_CARD, foreground=theme.COLOR_TEXT_FAINT,
+                background=theme.COLOR_ROW_ALT, foreground=theme.COLOR_TEXT_MUTED,
                 font=(FONT_FAMILY, FONT_SIZE - 1, "bold"),
-                borderwidth=0, relief="flat", padding=(8, 6))
+                bordercolor=theme.COLOR_BORDER, lightcolor=theme.COLOR_BORDER,
+                darkcolor=theme.COLOR_BORDER,
+                borderwidth=1, relief="raised", padding=(8, 7))
     s.map("Treeview.Heading",
-          background=[("active", theme.COLOR_CARD)])
+          background=[("active", theme.COLOR_HOVER)])
     s.map("Treeview",
           background=[("selected", theme.COLOR_PRIMARY_SOFT)],
           foreground=[("selected", theme.COLOR_PRIMARY)])
@@ -563,7 +570,21 @@ class StatusBar(tk.Frame):
             lbl.bind("<Leave>", lambda e: self._hide_tip())
             self._seps[key] = sep
             self._labels[key] = lbl
+        if key == "keepalive":
+            # 一次性提示（"已恢复""正在打开…"）留一会儿就撤掉，
+            # 否则底部会一直挂着过期的动作，看着像卡住了
+            self._schedule_clear(key, self._texts[key])
         self._reflow()
+
+    def _schedule_clear(self, key: str, text: str, delay: int = 9000):
+        def _clear():
+            if self._texts.get(key) == text:
+                self._texts[key] = ""
+                self._reflow()
+        try:
+            self.after(delay, _clear)
+        except Exception:
+            pass
 
     def apply_theme(self):
         self.configure(bg=theme.COLOR_BAR)

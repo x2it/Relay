@@ -65,15 +65,41 @@ class SubsService:
         return {"content": body, "content_type": ctype, "notes": notes,
                 "nodes": len([ln for ln in body.splitlines() if ln.strip()])}
 
-    def url(self, params: dict) -> str:
+    def endpoint(self, params: dict, request_host: str = "") -> dict:
+        """订阅地址 + 它到底能不能被手机连上。
+
+        旧版把主机写死成 127.0.0.1，手机扫码后永远连不上（那是手机自己的
+        回环地址）。这里改为：优先用访问者此刻用的主机，其次本机局域网 IP，
+        并显式回报 scan_ok / bound / port，前端据此决定是否提示开局域网。
+        """
+        from core import netinfo
+
         s = self._settings() or {}
-        port = s.get("port") or 8888
-        token = s.get("token") or ""
+        port = int(s.get("local_port") or s.get("port") or 8888)
+        token = s.get("auth_token") or s.get("token") or ""
+        bound = s.get("local_host") or s.get("host") or "127.0.0.1"
         opts = {k: v for k, v in params.items() if k != "target"}
         opts.pop("only_alive", None)          # 订阅默认就只给可用节点
         opts.pop("mixed_port", None)
-        return core_sub.subscription_url("127.0.0.1", int(port), params.get("target", "clash"),
-                                         token=token, **opts)
+        host = netinfo.pick_host(bound, request_host)
+        url = core_sub.subscription_url(host, port, params.get("target", "clash"),
+                                        token=token, **opts)
+        scan_ok = (not netinfo.is_loopback(host)) and netinfo.listens_lan(bound)
+        return {
+            "url": url,
+            "host": host,
+            "port": port,
+            "bound": bound,
+            "lan_ip": netinfo.lan_ip(),
+            "scan_ok": scan_ok,
+            "has_token": bool(token),
+            "reason": "" if scan_ok else (
+                "本地代理只监听 127.0.0.1，手机连不到" if not netinfo.listens_lan(bound)
+                else "没取到局域网 IP"),
+        }
+
+    def url(self, params: dict, request_host: str = "") -> str:
+        return self.endpoint(params, request_host)["url"]
 
 
 def apply(ctx, config):
@@ -94,9 +120,11 @@ def apply(ctx, config):
         if params["target"] not in core_sub.TARGETS:
             return json_res({"error": "unknown_target",
                              "detail": f"未知格式 {params['target']}"}, 400)
+        req_host = (c["headers"].get("host") or "") if c.get("headers") else ""
         built = subs.build(params)
-        built.update({"target": params["target"], "url": subs.url(params),
-                      "params": params})
+        ep = subs.endpoint(params, req_host)
+        built.update({"target": params["target"], "url": ep["url"],
+                      "endpoint": ep, "params": params})
         return json_res(built)
 
     def export(c):
@@ -131,6 +159,17 @@ def apply(ctx, config):
         return Response(built["content"].encode("utf-8"), 200, built["content_type"],
                         [("Content-Disposition", f'attachment; filename="{name}"')])
 
+    def sub(c):
+        """订阅本体：让二维码里的地址在"控制台独立启动"时也能取到内容。"""
+        params = _params(c)
+        if params["target"] not in core_sub.TARGETS:
+            return json_res({"error": "unknown_target"}, 400)
+        built = subs.build(params)
+        return Response(built["content"].encode("utf-8"), 200,
+                        built["content_type"],
+                        [("Cache-Control", "no-store")])
+
+    ctx.effect(lambda: router.add("GET", "/sub", sub), lambda off: off())
     ctx.effect(lambda: router.add("GET", "/api/sub/formats", formats), lambda off: off())
     ctx.effect(lambda: router.add("POST", "/api/sub/preview", preview), lambda off: off())
     ctx.effect(lambda: router.add("GET", "/api/sub/preview", preview), lambda off: off())

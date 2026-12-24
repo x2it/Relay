@@ -109,7 +109,7 @@ def test_advice_never_mentions_payment():
 def test_summary_text_shape():
     rep = qs.scan([_n("8.8.8.8", 8080)], probe=lambda n: True)
     line = qs.summary_text(rep)
-    assert "抽样" in line and "HTTPS 可用" in line
+    assert "抽样" in line and "达标" in line
 
 
 def test_all_ends_use_same_implementation():

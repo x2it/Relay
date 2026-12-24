@@ -13,7 +13,7 @@ class QRService:
         except Exception:
             self.available = False
 
-    def svg(self, text: str, scale: int = 5, dark: str = "#000000",
+    def svg(self, text: str, scale: int = 8, dark: str = "#000000",
             light: str = "#ffffff") -> str:
         if not self.available:
             raise RuntimeError("缺少 segno，无法生成二维码")
@@ -22,7 +22,8 @@ class QRService:
         qr = segno.make(text, error="m")
         buf = io.BytesIO()
         # 深色主题下二维码必须是「白底黑块」才扫得出来；透明底会在深色卡片上糊成一片
-        qr.save(buf, kind="svg", scale=scale, dark=dark, light=light, border=2,
+        # border=4 是规范的静区宽度，缺了它很多手机扫不出来
+        qr.save(buf, kind="svg", scale=scale, dark=dark, light=light, border=4,
                 xmldecl=False, svgns=True, nl=False)
         return buf.getvalue().decode("utf-8")
 
@@ -45,25 +46,51 @@ def apply(ctx, config):
             scale = 5
         return Response(qr.svg(data, scale).encode("utf-8"), 200, "image/svg+xml; charset=utf-8")
 
+    def _sub_params(c):
+        def _int(key, default=0):
+            try:
+                return int(c["query"].get(key) or default)
+            except (TypeError, ValueError):
+                return default
+
+        def _float(key, default=0.0):
+            try:
+                return float(c["query"].get(key) or default)
+            except (TypeError, ValueError):
+                return default
+
+        return {
+            "target": c["query"].get("target") or "clash",
+            "only_alive": True,
+            "require_https": str(c["query"].get("https", "")) in ("1", "true"),
+            "max_latency_ms": _int("max_latency"),
+            "min_speed_kbps": _float("min_speed"),
+            "top": _int("top"),
+            "smart": str(c["query"].get("smart", "1")) not in ("0", "false"),
+            "mixed_port": _int("port"),
+        }
+
+    def _req_host(c) -> str:
+        hdrs = c.get("headers") or {}
+        return hdrs.get("host") or hdrs.get("Host") or ""
+
+    def sub_url(c):
+        """订阅地址的可用性信息（前端据此显示/提示，不再让用户自己猜）。"""
+        ep = subs.endpoint(_sub_params(c), _req_host(c))
+        return json_res(ep)
+
     def sub_qr(c):
         if not qr.available:
             return json_res({"error": "unavailable",
                              "detail": "未安装 segno，二维码不可用（pip install segno）"}, 503)
-        params = {
-            "target": c["query"].get("target") or "clash",
-            "only_alive": True,
-            "require_https": str(c["query"].get("https", "")) in ("1", "true"),
-            "max_latency_ms": int(c["query"].get("max_latency") or 0),
-            "min_speed_kbps": float(c["query"].get("min_speed") or 0),
-            "top": int(c["query"].get("top") or 0),
-            "smart": str(c["query"].get("smart", "1")) not in ("0", "false"),
-            "mixed_port": int(c["query"].get("port") or 7890),
-        }
-        url = subs.url(params)
-        return Response(qr.svg(url, 5).encode("utf-8"), 200, "image/svg+xml; charset=utf-8")
+        ep = subs.endpoint(_sub_params(c), _req_host(c))
+        return Response(qr.svg(ep["url"]).encode("utf-8"), 200,
+                        "image/svg+xml; charset=utf-8",
+                        [("X-Relay-Scan-Ok", "1" if ep["scan_ok"] else "0")])
 
     ctx.effect(lambda: router.add("GET", "/api/qr", generic), lambda off: off())
     ctx.effect(lambda: router.add("GET", "/api/sub/qr", sub_qr), lambda off: off())
+    ctx.effect(lambda: router.add("GET", "/api/sub/url", sub_url), lambda off: off())
 
 
 PLUGIN = {

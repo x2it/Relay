@@ -42,20 +42,34 @@ def _host_of(url: str) -> str:
         return url
 
 
-COLUMNS = ("idx", "status_dot", "ip", "port", "protocol", "https", "country", "anonymity",
+# 「匿名度」列删除：数据源从不提供该字段，永远显示「—」，是纯占位；
+# 「状态点」列删除：与「达标」列的 ✓ 表达同一件事，两个标记只会让人分神。
+COLUMNS = ("idx", "ip", "port", "protocol", "https", "country",
            "latency", "speed", "source", "last_check")
 COL_HEADERS = {
-    "idx": "#", "status_dot": "", "ip": "IP 地址", "port": "端口", "protocol": "协议",
-    "https": "达标", "country": "国家", "anonymity": "匿名度",
+    "idx": "#", "ip": "IP 地址", "port": "端口", "protocol": "协议",
+    "https": "达标", "country": "国家",
     "latency": "延迟", "speed": "速度",
     "source": "来源", "last_check": "最后检测",
 }
 COL_WIDTH = {
-    "idx": 42, "status_dot": 26, "ip": 208, "port": 62, "protocol": 96, "https": 52,
-    "country": 62, "anonymity": 74, "latency": 72, "speed": 88,
-    "source": 150, "last_check": 112,
+    "idx": 42, "ip": 236, "port": 62, "protocol": 96, "https": 52,
+    "country": 62, "latency": 72, "speed": 88,
+    "source": 120, "last_check": 112,
 }
-# 只有「来源」列随窗口拉伸，其余固定宽度，避免长文本把别的列挤变形
+# 列宽是"权重 + 最小宽度"，实际宽度按窗口算（见 _fit_columns）：
+# 固定像素的后果是窗口一变就横向溢出，右侧列被挤出可视区，看起来像"错位"。
+COL_MIN = {
+    "idx": 34, "ip": 160, "port": 52, "protocol": 78, "https": 44,
+    "country": 50, "latency": 62, "speed": 66,
+    "source": 76, "last_check": 96,
+}
+COL_WEIGHT = {
+    "idx": 0.5, "ip": 3.6, "port": 0.8, "protocol": 1.3, "https": 0.7,
+    "country": 0.8, "latency": 1.0, "speed": 1.0,
+    "source": 1.4, "last_check": 1.4,
+}
+# 兼容旧配置：只作为"初始建议宽度"
 _PAGE_SIZE = 200          # 列表一页多少行：一次性插 3 万行 Treeview 会卡死
 COL_STRETCH = {"source"}
 
@@ -81,9 +95,13 @@ def _latency_text(p):
 
 
 def _speed_text(p):
+    """没测到就写「—」，不要拿 0.0 冒充一个测量结果。"""
     if not p.get("alive"):
-        return "-"
-    return f"{p.get('speed_kbps', 0)} KB/s"
+        return "—"
+    kbps = float(p.get("speed_kbps") or 0)
+    if kbps <= 0:
+        return "—"
+    return f"{kbps:.0f} KB/s"
 
 
 def _dot_char(p):
@@ -603,7 +621,7 @@ class MainWindow:
         ok, mid, bad = c["usable"], c["http_only"], c["dead"]
         unknown = c["unknown"]
         self.pool_counts_lbl.configure(
-            text=(f"共 {total} 个 · HTTPS 可用 {ok} · 仅 HTTP {mid}"
+            text=(f"共 {total} 个 · 达标 {ok} · 仅 HTTP {mid}"
                   f" · 不可用 {bad} · 未检测 {unknown}"))
 
         def width_of(count):
@@ -616,7 +634,7 @@ class MainWindow:
         if total == 0:
             note = "节点池为空：用「订阅导入」导入自己的订阅，或在控制台「节点」页抓取公开源"
         elif ok == 0:
-            note = "还没有 HTTPS 可用节点：先「验证全部」筛一遍，公开节点失效很快"
+            note = "还没有达标节点：先「验证全部」筛一遍，公开节点失效很快"
         else:
             own = sum(1 for p in self.proxies
                       if str(p.get("tier") or "").lower() == "own")
@@ -706,7 +724,7 @@ class MainWindow:
         tw.pack(fill="both", expand=True, padx=1, pady=(0, 1))
 
         self.tree = ttk.Treeview(tw, columns=COLUMNS, show="headings")
-        sortable = {"idx", "ip", "port", "protocol", "country", "anonymity",
+        sortable = {"idx", "ip", "port", "protocol", "country",
                     "latency", "speed", "source"}
         for c in COLUMNS:
             if c in sortable:
@@ -731,14 +749,10 @@ class MainWindow:
         tw.rowconfigure(0, weight=1)
         tw.columnconfigure(0, weight=1)
 
-        # 列宽：上次拖过的宽度原样回来（列宽是用户习惯，不该每次重设）
-        saved_cols = (session.load().get("columns") or {})
-        for c in COLUMNS:
-            if c in saved_cols:
-                try:
-                    self.tree.column(c, width=int(saved_cols[c]))
-                except Exception:
-                    pass
+        # 列宽：优先按窗口宽自适应；用户手动拖过的宽度只在放得下时沿用
+        self._col_user = dict(session.load().get("columns") or {})
+        self._fit_columns()
+        self.tree.bind("<Configure>", lambda e: self._fit_columns(e.width), add="+")
 
         # 列边界指引线：Treeview 自己不画列分隔线，拖列宽时等于盲拖
         self._col_guide = tk.Frame(tw, bg=theme.COLOR_PRIMARY, width=1)
@@ -769,6 +783,48 @@ class MainWindow:
         self.menu.add_separator()
         self.menu.add_command(label="删除", command=self._on_delete)
         return v
+
+    def _fit_columns(self, width: int | None = None):
+        """按可用宽度分配列宽：权重分剩余空间，保底用 COL_MIN。
+
+        旧实现是固定像素 + 只有「来源」可拉伸，窗口一窄就横向滚动，
+        右侧「延迟/速度」被挤出屏幕，用户看到的是"列错位"。
+        """
+        total = width or self.tree.winfo_width()
+        if not total or total <= 1:
+            total = 1080
+        avail = max(320, int(total) - 8)
+
+        user = getattr(self, "_col_user", {})
+        widths = {}
+        for c in COLUMNS:
+            try:
+                w = int(user.get(c) or COL_WIDTH.get(c, COL_MIN.get(c, 60)))
+            except (TypeError, ValueError):
+                w = COL_WIDTH.get(c, COL_MIN.get(c, 60))
+            widths[c] = max(COL_MIN.get(c, 40), w)
+
+        need = sum(widths.values())
+        if need <= avail:
+            # 有富余：按权重补给信息量最大的几列
+            extra = avail - need
+            weight = sum(COL_WEIGHT.get(c, 1.0) for c in COLUMNS) or 1.0
+            for c in COLUMNS:
+                widths[c] += int(extra * COL_WEIGHT.get(c, 1.0) / weight)
+        else:
+            # 放不下：先按最小宽度保命，再把剩余空间按权重分配
+            base = {c: COL_MIN.get(c, 40) for c in COLUMNS}
+            free = avail - sum(base.values())
+            weight = sum(COL_WEIGHT.get(c, 1.0) for c in COLUMNS) or 1.0
+            for c in COLUMNS:
+                widths[c] = base[c] + max(0, int(free * COL_WEIGHT.get(c, 1.0) / weight))
+
+        for c in COLUMNS:
+            try:
+                self.tree.column(c, width=widths[c], minwidth=COL_MIN.get(c, 40),
+                                 stretch=False)
+            except tk.TclError:
+                pass
 
     # ============ CONF 视图：设置入口 ============
     def _build_view_conf(self, parent):
@@ -860,7 +916,7 @@ class MainWindow:
             self._sort_desc = (col == "speed")  # 速度默认降序，其余升序
         # 更新表头箭头
         arrow = " ↓" if self._sort_desc else " ↑"
-        for c in ("idx", "ip", "port", "protocol", "country", "anonymity",
+        for c in ("idx", "ip", "port", "protocol", "country",
                   "latency", "speed", "source"):
             base = COL_HEADERS[c]
             if c == col:
@@ -931,8 +987,6 @@ class MainWindow:
                 out.sort(key=lambda x: x[1].get("protocol", ""), reverse=reverse)
             elif sk == "country":
                 out.sort(key=lambda x: (x[1].get("country") or "").lower(), reverse=reverse)
-            elif sk == "anonymity":
-                out.sort(key=lambda x: (x[1].get("anonymity") or "").lower(), reverse=reverse)
             elif sk == "source":
                 out.sort(key=lambda x: (x[1].get("source") or "").lower(), reverse=reverse)
             elif sk == "ip":
@@ -963,17 +1017,16 @@ class MainWindow:
                 tags.append("bad")
             if n % 2 == 1:
                 tags.append("alt")
-            dot = _dot_char(p)
             proto = p.get("protocol", "http")
             if p.get("alive") and (proto in ENCRYPTED_PROTOCOLS or p.get("https_ok")):
                 https_mark = "✓"
             else:
                 https_mark = ""
             self.tree.insert("", "end", iid=str(i), values=(
-                start + n + 1, dot, p["ip"], p["port"],
+                start + n + 1, p["ip"], p["port"],
                 proto_label(p.get("protocol", "http")), https_mark,
                 p.get("country", "") or "—",
-                p.get("anonymity", "") or "—", _latency_text(p), _speed_text(p),
+                _latency_text(p), _speed_text(p),
                 _source_text(p), (p.get("last_check") or "")[5:19],
             ), tags=tuple(tags))
         # 圆点列用彩色：直接改 tag 颜色不方便，这里用 image 不可行；
@@ -987,8 +1040,8 @@ class MainWindow:
             shown = len(self._filter())
         alive = sum(1 for p in self.proxies if store.usable(p))
         self.count_lbl.configure(
-            text=f"筛选 {shown} / 共 {len(self.proxies)}  ·  HTTPS 可用 {alive}")
-        self.status.set("count", f"节点 {len(self.proxies)} · HTTPS 可用 {alive}")
+            text=f"筛选 {shown} / 共 {len(self.proxies)} · 达标 {alive}")
+        self.status.set("count", f"达标 {alive} / {len(self.proxies)}")
 
     def _turn_page(self, delta):
         self._page = max(0, getattr(self, "_page", 0) + delta)
@@ -1275,7 +1328,7 @@ class MainWindow:
             self.prog_lbl.configure(
                 text=f"验证 {done}/{total} · 可用 {alive_now} · {rate:.1f} 个/秒"
                      + (f" · 剩余约 {eta}" if done < total else "") + tail)
-        self.stat_lbl.configure(text=f"已发现 HTTPS 可用 {alive}")
+        self.stat_lbl.configure(text=f"已发现达标 {alive}")
         if alive and getattr(self, "_busy", False):
             # 有可用节点就把主流程放开：不等全量验证跑完
             for btn in (getattr(self, "btn_quick", None),):
@@ -1296,12 +1349,12 @@ class MainWindow:
             self.prog_bar["value"] = 0
             if cancelled:
                 self.prog_lbl.configure(
-                    text=f"已取消 · 已验证 {done}/{total} · HTTPS 可用 {alive}" + (f" · {source_label}" if source_label else ""))
+                    text=f"已取消 · 已验证 {done}/{total} · 达标 {alive}" + (f" · {source_label}" if source_label else ""))
                 self.stat_lbl.configure(text=f"剩余 {max(0, total - done)} 未验证（标为未检测）")
             else:
                 self.prog_lbl.configure(
-                    text=f"完成 · HTTPS 可用 {alive}" + (f" · {source_label}" if source_label else ""))
-                self.stat_lbl.configure(text=f"本次新增 HTTPS 可用 {max(0, alive - alive0)}")
+                    text=f"完成 · 达标 {alive}" + (f" · {source_label}" if source_label else ""))
+                self.stat_lbl.configure(text=f"本次新增达标 {max(0, alive - alive0)}")
         except Exception as e:
             messagebox.showerror("处理出错", str(e))
         finally:
@@ -1587,7 +1640,7 @@ class MainWindow:
             self._refresh_table()
             alive = sum(1 for p in self.proxies if store.usable(p))
             store.save_snapshot(self.proxies)
-            self.prog_lbl.configure(text=f"验证完成 · HTTPS 可用 {alive}")
+            self.prog_lbl.configure(text=f"验证完成 · 达标 {alive}")
             cb()
         except Exception as e:
             self._set_busy(False)
@@ -1613,7 +1666,7 @@ class MainWindow:
         msg = "一键流程完成\n\n"
         if reused:
             msg += f"复用 {reused[1]} 的可用节点快照 {reused[0]} 个，未重新抓取\n"
-        msg += f"HTTPS 可用节点：{alive} 个\n本地代理："
+        msg += f"达标节点：{alive} 个\n本地代理："
         if self.server:
             msg += f"{self.settings['local_host']}:{self.settings['local_port']} 运行中\n浏览器代理设为该地址即可使用"
         else:
@@ -1784,7 +1837,7 @@ class MainWindow:
         write("3/6 可用节点检查", "h")
         alive_cnt = sum(1 for p in self.proxies if store.usable(p))
         if alive_cnt > 0:
-            ok(f"HTTPS 可用节点：{alive_cnt} / {len(self.proxies)}")
+            ok(f"达标节点：{alive_cnt} / {len(self.proxies)}")
             cur = self.rotator.current()
             if cur:
                 ok(f"当前上游：{cur['ip']}:{cur['port']} ({cur['protocol']}, {cur.get('latency_ms',0)}ms)"
@@ -2104,7 +2157,7 @@ class MainWindow:
             # 关闭
             self.sys_proxy_mgr.restore()
             self._update_sys_proxy_btn()
-            self.status.set("local", "系统代理已关闭 · 流量直连")
+            self.status.set("local", "代理已关闭 · 流量直连")
         else:
             # 开启：必须先有本地代理 + 可用上游
             if not self.server or not self.server._running:
@@ -2119,7 +2172,7 @@ class MainWindow:
             ok = self.sys_proxy_mgr.enable(host, port)
             if ok:
                 self._update_sys_proxy_btn()
-                self.status.set("local", f"系统代理已开启 · 浏览器流量走 {host}:{port}")
+                self.status.set("local", f"代理已开启 · 浏览器走 {host}:{port}")
             else:
                 messagebox.showerror("开启失败", f"无法连接 {host}:{port}，本地代理可能未就绪")
 
@@ -2130,7 +2183,7 @@ class MainWindow:
             "是否继续？"):
             self.sys_proxy_mgr.emergency_restore()
             self._update_sys_proxy_btn()
-            self.status.set("local", "系统代理已关闭 · 网络已恢复直连")
+            self.status.set("local", "代理已关闭 · 网络已恢复直连")
             messagebox.showinfo("已恢复", "系统代理已关闭，网络已恢复直连。\n如仍有问题请手动检查。")
 
     def _update_sys_proxy_btn(self):
@@ -2589,10 +2642,10 @@ class MainWindow:
         if self.server:
             st = self.server.stats
             text = (f"请求 {st['requests']} · 经代理 {st.get('proxy', 0)} · "
-                    f"直连 {st.get('direct', 0)} · 失败 {st['fail']} · HTTPS 可用 {alive}")
+                    f"直连 {st.get('direct', 0)} · 失败 {st['fail']}")
             rows["流量统计"][0].configure(text="●", fg=theme.COLOR_TEXT_MUTED)
         else:
-            text = f"节点 {len(self.proxies)} · HTTPS 可用 {alive} · 本地代理未运行"
+            text = f"节点 {len(self.proxies)} · 达标 {alive} · 本地代理未运行"
             rows["流量统计"][0].configure(text="○", fg=theme.COLOR_TEXT_FAINT)
         rows["流量统计"][1].configure(text=text, fg=theme.COLOR_TEXT_MUTED)
 

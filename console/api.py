@@ -607,11 +607,16 @@ def build_default_app(demo: bool = False, proxy_server=None,
         except Exception:
             pass
         proxies = store.load_proxies()
+        _st = store.load_settings()
+        # 两套键名历史上并存：store 用 auth_token/local_port，控制台用 token/port。
+        # 统一在这里对齐，否则"设了口令但接口不校验"或"没口令却按有口令校验"。
+        _st.setdefault("token", _st.get("auth_token") or "")
+        _st.setdefault("port", _st.get("local_port") or 8888)
         app = ConsoleApp(
             pool=Pool(lambda: proxies,
                       setter=lambda xs: proxies.__setitem__(slice(None), xs),
                       saver=_save_proxies_with_snapshot),
-            settings=store.load_settings(),
+            settings=_st,
             sources=store.load_sources,
         )
     app.demo = bool(demo)

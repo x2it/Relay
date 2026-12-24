@@ -97,7 +97,7 @@
           <div class="card stat"><div class="stat-label">节点总数</div><div class="stat-value" id="sTotal">—</div><div class="stat-foot" id="sTotalFoot">等待数据</div></div>
           <div class="card stat"><div class="stat-label">可用节点</div><div class="stat-value" id="sAlive">—</div><div class="stat-foot" id="sAliveFoot">—</div></div>
           <div class="card stat"><div class="stat-label">平均延迟</div><div class="stat-value" id="sLat">—</div><div class="stat-foot" id="sLatFoot">—</div></div>
-          <div class="card stat"><div class="stat-label">HTTPS 可用</div><div class="stat-value" id="sHttps">—</div><div class="stat-foot" id="sHttpsFoot">—</div></div>
+          <div class="card stat"><div class="stat-label">达标</div><div class="stat-value" id="sHttps">—</div><div class="stat-foot" id="sHttpsFoot">—</div></div>
         </div>
 
         <div class="card" id="egressCard">
@@ -205,12 +205,12 @@
         <div class="card">
           <div class="card-head">
             <h3>经节点访问受限站点</h3>
-            <span class="hint">由节点取回并改写链接，可直接点击</span>
+            <span class="hint">原样渲染：浏览器自己经 Relay 取回全部资源</span>
           </div>
           <div class="go-bar">
             <input class="input mono" id="goInput" placeholder="https://www.google.com/" spellcheck="false">
             <button class="btn primary" id="btnGo">打开</button>
-            <button class="btn ghost" id="btnGoRaw" title="不改写，原始响应">原始</button>
+            <button class="btn ghost" id="btnGoRaw" title="只取正文，样式与脚本会丢失">文本模式</button>
           </div>
           <div class="chips" id="presetChips"></div>
           <div class="go-foot">
@@ -225,10 +225,10 @@
           <div class="card">
             <div class="card-head"><h3>浏览器接入方式</h3><span class="hint">三种接入方式，按场景选择</span></div>
             <div class="migrate">
-              <div class="mig-item"><strong>方式一：单页访问</strong><span>将地址填入上方输入框，或在<span class="mono">/go?url=</span> 前缀后拼接任意网址</span></div>
+              <div class="mig-item"><strong>方式一：单页访问</strong><span>填入地址后点「打开」：地址栏仍是原站，页面由浏览器经 Relay 完整取回（样式、脚本、图片都在）；本机代理没在跑时会先提示你接通</span></div>
               <div class="mig-item"><strong>方式二：全局 PAC</strong><span>系统或浏览器代理设为「自动配置」，填入上方 PAC 地址：内网直连，其余经节点</span></div>
               <div class="mig-item"><strong>方式三：供 Agent 调用</strong><span>接口 <span class="mono">/api/agent/fetch?url=</span> 直接返回正文，调用方无需了解代理细节</span></div>
-              <div class="mig-item"><strong>限制</strong><span>依赖 XHR 渲染的站点内容可能不完整；登录态不会带入</span></div>
+              <div class="mig-item"><strong>限制</strong><span>「文本模式」只是把 HTML 抓回来重排，样式和脚本会丢，别拿它当正常浏览；登录态沿用浏览器自己的，不会替你携带</span></div>
             </div>
           </div>
           <div class="card">
@@ -247,7 +247,7 @@
             <div class="params">
               <label>只导出前 <input id="pTop" class="num-input" type="number" min="0" placeholder="不限"> 个</label>
               <label>延迟 ≤ <input id="pLat" class="num-input" type="number" min="0" placeholder="不限"> ms</label>
-              <label class="switch-row"><span>仅 HTTPS 可用</span><input type="checkbox" id="pHttps"><i class="switch"></i></label>
+              <label class="switch-row"><span>仅达标节点</span><input type="checkbox" id="pHttps"><i class="switch"></i></label>
               <label class="switch-row"><span>国内直连规则</span><input type="checkbox" id="pSmart" checked><i class="switch"></i></label>
             </div>
           </div>
@@ -276,10 +276,15 @@
             <div class="qr-box" id="qrBox"><span class="empty">选择格式后生成</span></div>
             <div class="qr-tip">
               <ol class="steps">
-                <li><b>复制订阅地址</b><span>或直接用左边二维码扫码</span></li>
+                <li><b>手机连同一个 Wi-Fi</b><span>扫描左边二维码，或在客户端里粘贴下面的地址</span></li>
                 <li><b>客户端里添加订阅</b><span>Clash Verge、Shadowrocket、Quantumult X 均可</span></li>
                 <li><b>设置自动更新</b><span>Relay 侧节点变化后，订阅内容随之变化</span></li>
               </ol>
+              <div class="qr-state">
+                <span class="badge" id="qrScanBadge">检测中</span>
+                <button class="btn ghost sm" id="btnLanShare">开启手机访问</button>
+                <span class="hint" id="qrScanHint">—</span>
+              </div>
               <p><strong>做不到的部分说清楚：</strong>第三方客户端会用自己的 url-test 重新测速，拿不到 Relay 的实时选优。这里通过「只导出已验证节点 + 按 Relay 评分排序 + 生成 url-test 组」把最优线路尽量固化进订阅。</p>
               <p class="mono dim" id="qrUrl">—</p>
             </div>

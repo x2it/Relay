@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 
 from core import capabilities as caps
+from console.api import json_res
 from core import defaults as core_defaults
 
 REGISTRY = caps.REGISTRY
@@ -27,6 +28,66 @@ def _payload(c) -> dict:
 
 def apply(ctx, config):
     mine = []
+    router = ctx.require("router")
+    app = ctx.require("app")
+
+    def _lan_share(c):
+        """开启/关闭局域网访问：让手机能真的连上订阅地址。
+
+        只改显示地址没用——必须真的把监听从 127.0.0.1 换到 0.0.0.0，
+        而且对外监听必须有口令，否则等于把代理和看板交给整个局域网。
+        """
+        from core import netinfo
+        from core import store as core_store
+
+        body = _payload(c)
+        enable = body.get("enable", True)
+        if isinstance(enable, str):
+            enable = enable not in ("0", "false", "no", "")
+
+        s = dict(core_store.load_settings())
+        srv = getattr(app, "proxy_server", None)
+        if enable:
+            token = s.get("auth_token") or ""
+            if not token:
+                import secrets
+                token = secrets.token_urlsafe(12)
+                s["auth_token"] = token
+            s["local_host"] = "0.0.0.0"
+        else:
+            s["local_host"] = "127.0.0.1"
+        s["token"] = s.get("auth_token") or ""
+        core_store.save_settings(s)
+        app.settings.update(s)
+
+        port = int(s.get("local_port") or 8888)
+        if srv is not None:
+            running = bool(getattr(srv, "_running", False))
+            try:
+                if running:
+                    srv.stop()
+                srv.host = s["local_host"]
+                srv.port = port
+                srv.auth_token = s.get("auth_token") or ""
+                srv.start()
+            except OSError as e:
+                return json_res({"error": "bind_failed",
+                                 "detail": f"端口 {port} 占用：{e}"}, 500)
+        host = netinfo.lan_ip()
+        ok = enable and bool(host)
+        return json_res({
+            "enabled": bool(enable),
+            "bound": s["local_host"],
+            "port": port,
+            "lan_ip": host,
+            "url_host": host if ok else "127.0.0.1",
+            "scan_ok": ok,
+            "has_token": bool(s.get("auth_token")),
+        })
+
+    router.add("POST", "/api/lan/share", _lan_share)
+    router.add("GET", "/api/lan/share", _lan_share)
+
 
     def _add(cap):
         REGISTRY.add(cap)
@@ -100,7 +161,7 @@ PLUGIN = {
     "name": "配置",
     "version": "1.0.0",
     "description": "出厂默认值的读取、修改与恢复默认（四个面共用同一份 profile）",
-    "inject": ["router"],
+    "inject": ["router", "app"],
     "provides": ["settings"],
     "apply": apply,
 }

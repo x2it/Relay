@@ -23,7 +23,7 @@ import sys
 
 # 应用基础信息
 APP_NAME = "Relay"
-APP_VERSION = "3.3.28"
+APP_VERSION = "3.3.30"
 APP_COPYRIGHT = "© 2026 知行工作室"
 
 # 数据目录：打包后放在 exe 同级，绿色版可携带
@@ -96,7 +96,7 @@ COLOR_TEXT = "#E7E9EC"            # 主文字：接近白
 COLOR_TEXT_MUTED = "#9AA2AC"      # 次文字：中性灰
 COLOR_TEXT_FAINT = "#6B7280"      # 更弱辅助
 COLOR_BORDER = "#2C323B"          # 描边：深灰
-COLOR_ROW_ALT = "#171B21"
+COLOR_ROW_ALT = "#1B2129"          # 斑马行：必须和卡片底拉开一档，否则整片黑看不出行
 COLOR_ROW_HOVER = "#1F242B"
 COLOR_GOOD = "#2BA47A"            # 可用绿（降饱和）
 COLOR_BAD = "#D64545"             # 不可用红
@@ -114,7 +114,7 @@ _THEMES = {
         "COLOR_DANGER_STRONG": "#E5484D", "COLOR_DANGER_STRONG_HOVER": "#C93A3F",
         "COLOR_TEXT": "#E7E9EC", "COLOR_TEXT_MUTED": "#9AA2AC",
         "COLOR_TEXT_FAINT": "#6B7280", "COLOR_BORDER": "#2C323B",
-        "COLOR_ROW_ALT": "#171B21", "COLOR_ROW_HOVER": "#1F242B",
+        "COLOR_ROW_ALT": "#1B2129", "COLOR_ROW_HOVER": "#232A33",
         # 滚动条：握把必须比轨道亮一档，否则等于"隐形滚动条"（数据量大时最要命）
         "COLOR_SCROLL": "#3E4653", "COLOR_SCROLL_TRACK": "#12161B",
         "COLOR_GOOD": "#2BA47A", "COLOR_BAD": "#D64545", "COLOR_WARN": "#D9822B",
