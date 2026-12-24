@@ -308,7 +308,7 @@ class WebProxy:
             f'<a href="{safe}" target="_blank" rel="noreferrer" '
             'style="color:#8ab4ff;text-decoration:none">原始页面</a>'
             '<span style="opacity:.35"> · </span>'
-            '<a href="/ui" style="color:#8ab4ff;text-decoration:none">控制台</a>'
+            '<a href="/" style="color:#8ab4ff;text-decoration:none">控制台</a>'
             '<span style="opacity:.35"> · JS 重的站点可能显示不全</span>'
             "</div>"
         )

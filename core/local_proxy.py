@@ -589,6 +589,50 @@ def _pipe(a: socket.socket, b: socket.socket):
 
 # ---------- 本地代理服务器 ----------
 
+def _is_self_host(target: str, srv) -> bool:
+    """绝对形式的请求是不是发给我们自己（控制台所在端口）。"""
+    try:
+        from urllib.parse import urlsplit
+
+        u = urlsplit(target)
+    except Exception:
+        return False
+    netloc = (u.netloc or "").lower().split("@")[-1]
+    has_port = netloc.count(":") == 1 and "]" not in netloc
+    host = netloc.rsplit(":", 1)[0].strip("[]") if has_port else netloc.strip("[]")
+    try:
+        port = int(netloc.rsplit(":", 1)[1]) if has_port else 80
+    except ValueError:
+        port = 0
+    local = {"127.0.0.1", "localhost", "::1", "0.0.0.0"}
+    own = {str(getattr(srv, "host", "") or "").lower(), "127.0.0.1", "localhost"}
+    return port == int(getattr(srv, "port", 0) or 0) and (host in local or host in own)
+
+
+def _console_path_of(target: str, srv) -> Optional[str]:
+    """把请求目标归一成控制台路径；不是发给控制台的请求返回 None。
+
+    控制台和代理共用同一个端口，所以必须分清「发给我们自己的」和「要我们
+    转出去的」：经代理去 example.com 的请求，Host 是 example.com，不能被
+    截成控制台首页。反过来，浏览器直接打开 127.0.0.1:8888/ 就该看到控制台，
+    而不是先撞一个 407/500。
+    """
+    raw = target or ""
+    if "://" in raw:
+        if not _is_self_host(raw, srv):
+            return None
+        from urllib.parse import urlsplit
+
+        path = urlsplit(raw).path or "/"
+    else:
+        path = raw.split("?")[0] or "/"
+    if path in ("/", "/index.html", "/app.js", "/style.css", "/favicon.ico", "/console"):
+        return path
+    if path.startswith(("/api/", "/ui", "/go", "/pac")):
+        return path
+    return None
+
+
 class LocalProxyServer:
     def __init__(self, rotator: ProxyRotator,
                  host: str = DEFAULT_LOCAL_HOST,
@@ -1098,8 +1142,7 @@ class LocalProxyServer:
             _req_line = first.split(b"\r\n", 1)[0].decode("latin-1", "ignore").split()
             _path0 = (_req_line[1].split("://")[-1].split("?")[0]) if len(_req_line) >= 2 else ""
             _is_sub_req = _path0.rstrip("/").endswith("/sub")
-            _is_console = (_path0.startswith(("/api/", "/ui", "/go", "/pac"))
-                           or _path0 in ("/console", "/pac"))
+            _is_console = _console_path_of(_req_line[1] if len(_req_line) >= 2 else "", self) is not None
             if not (_is_sub_req or _is_console) and not self._check_auth(first):
                 try:
                     client.sendall(b"HTTP/1.1 407 Proxy Authentication Required\r\n"
@@ -1127,10 +1170,10 @@ class LocalProxyServer:
                 from urllib.parse import urlsplit, parse_qs
                 c_url = urlsplit(target)
                 c_path = c_url.path if "://" in target else target.split("?")[0]
-                _is_console_path = (
-                    c_path.startswith(("/api/", "/go", "/pac"))
-                    or c_path == "/console"
-                    or c_path.rstrip("/") == "/ui" or c_path.startswith("/ui/"))
+                # 直接输 127.0.0.1:8888 就该见到控制台：根路径、首页与三件静态
+                # 资源同样归控制台。但只认「发给我们的」请求——经我们代理出去的
+                # 站点，其 Host 是远端域名，绝不能被截成控制台首页。
+                _is_console_path = _console_path_of(target, self) is not None
                 if c_path == "/console" or c_path.rstrip("/") == "/ui":
                     c_path = "/"
                 else:

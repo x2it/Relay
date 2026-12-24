@@ -41,3 +41,20 @@ def test_web_ui_adopts_token_from_url():
     js = (Path(__file__).resolve().parents[1] / "console/web/app.js").read_text(encoding="utf-8")
     assert "function adoptTokenFromUrl" in js
     assert js.index("adoptTokenFromUrl();") < js.index("loadUI();"), "必须先接管口令再发第一个请求"
+
+
+def test_root_serves_console_and_foreign_host_is_not_hijacked():
+    """127.0.0.1:8888/ 就该是控制台；经代理去 example.com 的请求不能被截。"""
+    from core.local_proxy import _console_path_of
+
+    class Srv:
+        host = "127.0.0.1"
+        port = 8888
+
+    s = Srv()
+    assert _console_path_of("/", s) == "/"
+    assert _console_path_of("/ui", s) == "/ui"
+    assert _console_path_of("/style.css", s) == "/style.css"
+    assert _console_path_of("http://127.0.0.1:8888/", s) == "/"
+    assert _console_path_of("http://example.com/", s) is None
+    assert _console_path_of("http://example.com/api/x", s) is None
