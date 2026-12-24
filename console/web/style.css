@@ -649,3 +649,11 @@ input[type="checkbox"]:checked::after { content: ""; width: 8px; height: 4px; bo
 .egress-verdict.ok { color: var(--ok); background: var(--ok-soft); }
 .egress-verdict.bad { color: var(--bad); background: var(--bad-soft); }
 .egress-verdict .hint { font-weight: 400; color: var(--fg-faint); font-family: var(--mono); }
+
+/* 出品方署名：全站唯一一处，弱化但对得起"谁做的"这件事；悬停变主色并画出下划线 */
+.brand-sign {
+  display: block; margin-top: 10px; font-size: 11.5px; line-height: 1.5;
+  color: var(--fg-faint); text-decoration: none; letter-spacing: .2px;
+  border-bottom: 1px solid transparent; width: fit-content;
+}
+.brand-sign:hover { color: var(--pri); border-bottom-color: var(--pri); }

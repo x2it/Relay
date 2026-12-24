@@ -23,7 +23,13 @@ import sys
 
 # 应用基础信息
 APP_NAME = "Relay"
-APP_VERSION = "3.3.30"
+APP_VERSION = "3.3.31"
+
+# ---------- 出品方身份（唯一来源：标题栏、顶栏署名、关于卡、Web 页脚都读这里） ----------
+BRAND_NAME = "知行工作室"
+BRAND_SITE = "w3b.pub"
+BRAND_URL = "https://w3b.pub/"
+BRAND_REPO = "github.com/x2it/Relay"
 APP_COPYRIGHT = "© 2026 知行工作室"
 
 # 数据目录：打包后放在 exe 同级，绿色版可携带

@@ -38,7 +38,7 @@ def _notify_already_running():
     ctypes.windll.user32.MessageBoxW(
         None, f"{APP_NAME} 已在运行，请勿重复打开。", APP_NAME, 0x40)
 def _find_app_window() -> int:
-    """找主窗口：标题只保证含「节点加速控制台」，不依赖品牌前缀怎么写。"""
+    """找主窗口：标题以「Relay」开头（3.3.31 起），旧标题「节点加速控制台」作兜底。"""
     user32 = ctypes.windll.user32
     hits = []
     WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
@@ -48,7 +48,7 @@ def _find_app_window() -> int:
         if n > 0:
             buf = ctypes.create_unicode_buffer(n + 1)
             user32.GetWindowTextW(hwnd, buf, n + 1)
-            if "节点加速控制台" in buf.value:
+            if buf.value.startswith("Relay") or "节点加速控制台" in buf.value:
                 hits.append(hwnd)
         return True
 

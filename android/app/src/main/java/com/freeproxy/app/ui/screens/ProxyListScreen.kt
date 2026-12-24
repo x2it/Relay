@@ -741,7 +741,9 @@ private fun FilterPanel(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TypeChip(state.type, onType)
-            AnonChip(state.anon, onAnon)
+            // 「匿名度」筛选已移除：自有订阅与分享链接里没有这个字段，
+            // 绝大多数节点是 UNKNOWN，留着只会让人以为筛了却什么都没变。
+            // （桌面端 3.3.30 同步删掉了同名列表列。）
             SpeedChip(state.speed, onSpeed)
             val cText = if (state.countries.isEmpty()) "国家"
             else "国家(${state.countries.size})"

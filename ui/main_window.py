@@ -7,10 +7,11 @@ import threading
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
-from config import (APP_VERSION, FONT_FAMILY, FONT_SIZE,
+from config import (APP_VERSION, BRAND_NAME, BRAND_REPO, BRAND_SITE, BRAND_URL,
+                    FONT_FAMILY, FONT_SIZE,
                     MODE_LABELS,
                     theme)
-from ui.style import (apply_style, RoundedButton, StatusBar, Card, Icon, NavItem,
+from ui.style import (LinkLabel, apply_style, RoundedButton, StatusBar, Card, Icon, NavItem,
                       TermLine, RelayEntry, BrandMark, SectionTitle)
 from ui import theme_service
 from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog,
@@ -135,8 +136,9 @@ class MainWindow:
     def __init__(self, root: tk.Tk):
         self.root = root
         apply_style(root)
-        # 标题栏只写产品定位：品牌名交给应用内 wordmark，避免同一个名字在一屏出现两次
-        root.title("节点加速控制台")
+        # 标题栏：产品名 + 出品方。旧标题「节点加速控制台」是功能描述不是身份，
+        # 看过就忘；这里给出可追踪的署名，应用内顶栏也提供同一个入口。
+        root.title(f"Relay · {BRAND_NAME}（{BRAND_SITE}）")
         # 会话状态先读：窗口几何要在建控件之前定好，否则首屏会在默认位置闪一下再跳。
         # 坐标可能来自已经拔掉的副屏（x=-1920），safe_geometry 会把它拉回可见范围。
         self._session = session.load()
@@ -232,9 +234,15 @@ class MainWindow:
         top.pack_propagate(False)
         TermLine(top).pack(fill="x", side="bottom")
 
-        # 品牌锚点：窗口标题已含「Relay」，这里只保留 wordmark + 当前视图名
-        self.brand = BrandMark(top)
-        self.brand.pack(side="left", padx=(18, 0))
+        # 品牌锚点：wordmark + 出品方（可点开官网），全应用只出现这一处署名
+        brand_row = tk.Frame(top, bg=theme.COLOR_BAR)
+        brand_row.pack(side="left", padx=(18, 0))
+        self.brand = BrandMark(brand_row)
+        self.brand.pack(side="left")
+        tk.Label(brand_row, text="·", bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT_FAINT,
+                 font=(FONT_FAMILY, FONT_SIZE - 1)).pack(side="left", padx=7)
+        LinkLabel(brand_row, f"{BRAND_NAME} · {BRAND_SITE}", BRAND_URL,
+                  bg=theme.COLOR_BAR).pack(side="left")
 
         # 导航：中文标签，与视图名共用同一行标题语义
         nav = tk.Frame(top, bg=theme.COLOR_BAR)
@@ -888,8 +896,15 @@ class MainWindow:
         tk.Label(ai, text="HTTP / HTTPS / SOCKS4 / SOCKS5 与 SS / VMess / VLESS / Trojan 统一调度",
                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(anchor="w", pady=(4, 0))
-        tk.Label(ai, text="© 2026 知行工作室", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
-                 font=(FONT_FAMILY, FONT_SIZE - 1)).pack(anchor="w", pady=(10, 0))
+        foot = tk.Frame(ai, bg=theme.COLOR_CARD)
+        foot.pack(anchor="w", pady=(10, 0))
+        tk.Label(foot, text="©", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
+                 font=(FONT_FAMILY, FONT_SIZE - 1)).pack(side="left", padx=(0, 6))
+        LinkLabel(foot, f"2026 {BRAND_NAME}", BRAND_URL,
+                  bg=theme.COLOR_CARD).pack(side="left")
+        tk.Label(foot, text=f"· GPL-3.0 · 源码 {BRAND_REPO}", bg=theme.COLOR_CARD,
+                 fg=theme.COLOR_TEXT_FAINT,
+                 font=(FONT_FAMILY, FONT_SIZE - 1)).pack(side="left", padx=(8, 0))
         return v
 
     def _conf_hover(self, row, on):

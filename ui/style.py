@@ -193,6 +193,31 @@ class BrandMark(tk.Frame):
         """保留接口：标题行不再展示视图名，避免与导航重复。"""
 
 
+class LinkLabel(tk.Label):
+    """可点击的外链文字：静默时是弱化文字，悬停变主色 + 手型光标。
+
+    版权署名不是装饰，它是"这东西谁做的、去哪找"的唯一入口，
+    所以必须在全应用只出现一次、并且真的能点开（不做死链）。
+    """
+
+    def __init__(self, master, text: str, url: str, bg: str | None = None,
+                 size: int | None = None, **kw):
+        self._url = url
+        self._bg = bg or theme.COLOR_BAR
+        super().__init__(master, text=text, bg=self._bg, fg=theme.COLOR_TEXT_FAINT,
+                         font=(FONT_FAMILY, size or FONT_SIZE - 1), cursor="hand2", **kw)
+        self.bind("<Enter>", lambda _e: self.configure(fg=theme.COLOR_PRIMARY))
+        self.bind("<Leave>", lambda _e: self.configure(fg=theme.COLOR_TEXT_FAINT))
+        self.bind("<Button-1>", lambda _e: self.open())
+
+    def open(self):
+        import webbrowser
+        try:
+            webbrowser.open(self._url)
+        except Exception:
+            pass
+
+
 class SectionTitle(tk.Frame):
     """区块标题：主色竖条 + 中文标题 + 可选说明。
 

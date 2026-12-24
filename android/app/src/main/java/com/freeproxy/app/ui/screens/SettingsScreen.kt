@@ -53,6 +53,7 @@ import com.freeproxy.app.ui.theme.OnSurfaceDim
 import com.freeproxy.app.ui.theme.OnSurfaceMute
 import com.freeproxy.app.ui.theme.Outline
 import com.freeproxy.app.ui.theme.Seed
+import com.freeproxy.app.ui.theme.SeedText
 import com.freeproxy.app.ui.theme.Surface2
 import com.freeproxy.app.ui.theme.Surface3
 import com.freeproxy.app.ui.theme.Warn
@@ -78,6 +79,7 @@ fun SettingsScreen(
     onOpenSources: () -> Unit,
     onOpenSubscriptions: () -> Unit,
 ) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     // 对话框所需状态提升到函数顶层（两个 AlertDialog 渲染在 Column 之外）
     val excluded by vm.excludedApps.collectAsState(initial = emptySet())
     var showAppPicker by remember { mutableStateOf(false) }
@@ -365,7 +367,26 @@ fun SettingsScreen(
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 color = OnSurfaceDim,
-                modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 40.dp),
+                modifier = Modifier.padding(start = 4.dp, top = 2.dp),
+            )
+            // 出品方署名：与桌面标题栏、Web 页脚同一处身份，点开就是官网
+            Text(
+                "© 2026 知行工作室（w3b.pub）",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                color = SeedText,
+                modifier = Modifier
+                    .padding(start = 4.dp, top = 4.dp, bottom = 40.dp)
+                    .clickable {
+                        runCatching {
+                            ctx.startActivity(
+                                android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse("https://w3b.pub/"),
+                                ),
+                            )
+                        }
+                    },
             )
         }
     }
