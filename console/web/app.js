@@ -57,7 +57,20 @@ function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 function uiToken() {
-  try { return sessionStorage.getItem('relay-token') || ''; } catch (e) { return ''; }
+  let t = '';
+  try { t = sessionStorage.getItem('relay-token') || ''; } catch (e) {}
+  return t;
+}
+/* 局域网访问链接里直接带了 ?token=xxx：接过来存进本标签页，再把地址栏还原干净，
+   这样手机点链接就是登录态，不用弹窗猜口令。 */
+function adoptTokenFromUrl() {
+  const u = new URL(location.href);
+  const t = u.searchParams.get('token');
+  if (!t) return;
+  try { sessionStorage.setItem('relay-token', t.trim()); } catch (e) {}
+  u.searchParams.delete('token');
+  const q = u.searchParams.toString();
+  history.replaceState(null, '', u.pathname + (q ? '?' + q : '') + u.hash);
 }
 function withToken(path) {
   const t = uiToken();
@@ -76,7 +89,7 @@ async function api(path, opts = {}, retried = false) {
   if (ct.includes('json')) data = await res.json();
   else data = await res.text();
   if (res.status === 401 && !retried) {
-    const t = window.prompt('这台机器对局域网开放了控制台，请输入访问口令（设置里的 auth_token）');
+    const t = window.prompt('这是另一台设备在访问本机控制台，需要访问口令。\n口令在电脑端「设置 → 局域网访问」里，也可以用手机扫订阅二维码那张卡片上的链接直接进来。');
     if (t) {
       try { sessionStorage.setItem('relay-token', t.trim()); } catch (e) {}
       return api(path, opts, true);
@@ -467,7 +480,13 @@ async function toggleLanShare() {
   btn.textContent = '开启中…';
   try {
     const d = await api('/ui/api/lan/share', { method: 'POST', body: { enable: true } });
-    if (d.scan_ok) toast(`已开启：手机用 ${d.lan_ip}:${d.port} 导入`, 'ok');
+    if (d.scan_ok) {
+      toast(`已开启：手机访问 ${d.lan_ip}:${d.port}`, 'ok');
+      if (d.ui_url) {
+        await copy(d.ui_url);
+        toast('手机端控制台链接已复制', 'ok');
+      }
+    }
     else toast(d.detail || '没取到局域网 IP，请检查网卡', 'bad');
     await refreshPreview();
   } catch (e) {
@@ -870,7 +889,7 @@ function renderHistory() {
   const box = $('#goHistory');
   if (!box) return;
   box.innerHTML = list.length ? list.map(u => `
-    <a class="go-row" href="/go?url=${encodeURIComponent(u)}" target="_blank" rel="noreferrer">
+    <a class="go-row" href="/ui/go?url=${encodeURIComponent(u)}" target="_blank" rel="noreferrer">
       <span class="go-host">${esc(u.replace(/^https?:\/\//, '').split('/')[0])}</span>
       <span class="go-url">${esc(u)}</span>
     </a>`).join('') : '<div class="empty">还没有记录</div>';
@@ -1065,6 +1084,7 @@ async function loadMeta() {
 
 /* ---------------- 启动 ---------------- */
 (function boot() {
+  adoptTokenFromUrl();   // 必须在第一个请求之前：否则带 ?token 的链接仍会先吃一个 401
   loadUI();
   bind();
   setView(location.hash.slice(1) || 'overview', false);

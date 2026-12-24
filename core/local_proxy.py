@@ -1159,9 +1159,14 @@ class LocalProxyServer:
                         if b":" in ln:
                             _k, _v = ln.split(b":", 1)
                             _hdrs[_k.decode("latin-1").lower()] = _v.decode("latin-1").strip()
+                    try:
+                        _peer = client.getpeername()[0]
+                    except Exception:
+                        _peer = ""
                     _resp = self.console.handle(
                         method_upper, c_path,
-                        parse_qs(c_url.query, keep_blank_values=True), _body, _hdrs)
+                        parse_qs(c_url.query, keep_blank_values=True), _body, _hdrs,
+                        peer=_peer)
                     try:
                         _resp.send(client)
                     except Exception:

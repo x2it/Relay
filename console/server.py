@@ -29,7 +29,8 @@ def make_handler(app: ConsoleApp):
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else b""
             headers = {k.lower(): v for k, v in self.headers.items()}
-            resp = app.handle(method, path, query, body, headers)
+            resp = app.handle(method, path, query, body, headers,
+                              peer=self.client_address[0] if self.client_address else None)
             if isinstance(resp, StreamResponse):
                 # SSE / 流式：不设 Content-Length，逐块写并 flush
                 self.send_response(resp.status)

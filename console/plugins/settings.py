@@ -75,6 +75,11 @@ def apply(ctx, config):
                                  "detail": f"端口 {port} 占用：{e}"}, 500)
         host = netinfo.lan_ip()
         ok = enable and bool(host)
+        tok = s.get("auth_token") or ""
+        ui_url = ""
+        if ok:
+            # 直接把口令带进链接：手机打开就是登录态，不用再猜口令
+            ui_url = "http://%s:%d/ui" % (host, port) + ("?token=" + tok if tok else "")
         return json_res({
             "enabled": bool(enable),
             "bound": s["local_host"],
@@ -82,7 +87,8 @@ def apply(ctx, config):
             "lan_ip": host,
             "url_host": host if ok else "127.0.0.1",
             "scan_ok": ok,
-            "has_token": bool(s.get("auth_token")),
+            "has_token": bool(tok),
+            "ui_url": ui_url,
         })
 
     router.add("POST", "/api/lan/share", _lan_share)

@@ -459,6 +459,14 @@ class Tasks:
 
 # ---------------------------------------------------------------- Console 应用
 
+def _is_loopback(peer: Optional[str]) -> bool:
+    """请求是否来自本机。取不到来源就按「不是本机」处理，宁可多要一次口令。"""
+    if not peer:
+        return False
+    p = str(peer).strip("[]")
+    return p in ("127.0.0.1", "::1", "localhost") or p.startswith("127.")
+
+
 class ConsoleApp:
     """把内核 + 内置服务 + 插件 + 静态资源组装成一个可直接 serve 的应用。"""
 
@@ -516,7 +524,8 @@ class ConsoleApp:
         return {"ok": True, "enabled": False, "state": "unmounted"}
 
     # ---- 请求分发 ----
-    def _auth_ok(self, query: Dict[str, List[str]], headers: Dict[str, str]) -> bool:
+    def _auth_ok(self, query: Dict[str, List[str]], headers: Dict[str, str],
+                 peer: Optional[str] = None) -> bool:
         """配了 token 就校验；没配 token 只允许本机访问（见 server.serve 的绑定约束）。"""
         token = str(self.settings.get("token") or "")
         if not token:
@@ -525,18 +534,22 @@ class ConsoleApp:
                  or headers.get("authorization", "").removeprefix("Bearer ").strip()
                  or headers.get("x-relay-token", "").strip())
         if not given:
-            return False
+            # 本机自己开的控制台不需要口令：127.0.0.1 只有这台机器上的人能连，
+            # 之前一律要口令，用户开了「手机访问」后连自己的控制台都被拦在
+            # 一个猜口令的弹窗外面（口令存在设置里，界面上根本没处看）。
+            return _is_loopback(peer)
         import hmac
         return hmac.compare_digest(given, token)
 
     def handle(self, method: str, path: str, query: Dict[str, List[str]],
-               body: bytes = b"", headers: Optional[Dict[str, str]] = None) -> Response:
+               body: bytes = b"", headers: Optional[Dict[str, str]] = None,
+               peer: Optional[str] = None) -> Response:
         headers = headers or {}
         # 统一挂载前缀：无论经桌面 local_proxy 还是独立 console 启动，
         # 前端一律使用 /ui/...，此处剥离前缀后路由到同一份静态资源与能力接口。
         while path == "/ui" or path.startswith("/ui/"):
             path = path[3:] or "/"
-        if path.startswith("/api/") and not self._auth_ok(query, headers):
+        if path.startswith("/api/") and not self._auth_ok(query, headers, peer):
             return json_res({"error": "unauthorized",
                              "hint": "带上 ?token= 或 Authorization: Bearer <token>"}, 401)
         hit = self.router.match(method, path)
@@ -545,7 +558,7 @@ class ConsoleApp:
         if hit is not None:
             handler, params = hit
             ctx = {
-                "app": self, "method": method, "path": path, "params": params,
+                "app": self, "method": method, "path": path, "params": params, "peer": peer,
                 "query": {k: (v[0] if v else "") for k, v in (query or {}).items()},
                 "body": body, "headers": headers,
             }
