@@ -37,3 +37,15 @@ def test_no_hardcoded_colors_in_table_tags():
     mw = (UI / "main_window.py").read_text(encoding="utf-8")
     hits = re.findall(r'tag_configure\("[a-z]+",[^)]*"#[0-9A-Fa-f]{6}"', mw)
     assert not hits, f"表格/日志 tag 里仍有硬编码颜色：{hits}"
+
+
+def test_web_light_theme_declares_every_color_token():
+    """Web 端浅色主题漏声明变量时，会悄悄沿用深色值（发灰、看不清）。"""
+    css = (Path(__file__).resolve().parents[1] / "console/web/style.css").read_text(encoding="utf-8")
+    root = re.search(r":root\s*\{(.*?)\}", css, re.S).group(1)
+    light = re.search(r'\[data-theme="light"\]\s*\{(.*?)\}', css, re.S).group(1)
+    rv = set(re.findall(r"(--[\w-]+)\s*:", root))
+    lv = set(re.findall(r"(--[\w-]+)\s*:", light))
+    structural = {"--font", "--mono", "--r-sm", "--r-md", "--r-lg", "--r-xl"}
+    missing = {v for v in rv - lv if v not in structural}
+    assert not missing, f"浅色主题缺颜色变量：{sorted(missing)}"
