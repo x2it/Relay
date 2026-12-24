@@ -147,6 +147,7 @@ function setView(name, push = true) {
   if (name === 'nodes') loadNodes(true);
   if (name === 'distribute' && !state.formats.length) initDistribute();
   if (name === 'plugins') loadPlugins();
+  if (name === 'import') { loadFeeds(); loadSources(); }
   if (name === 'web') loadWeb();
   if (name === 'agent') loadAgent();
   if (name === 'extensions') loadExtensions();
@@ -203,9 +204,11 @@ async function loadState() {
   $('#sLat').innerHTML = c.avg_latency ? `${c.avg_latency}<small>ms</small>` : '—';
   $('#sLatFoot').textContent = c.alive ? '可用节点平均延迟' : '先验证一批节点';
   $('#sHttps').innerHTML = `${c.https ?? '—'}<small>个</small>`;
+  // 「达标」是内部口径：能对 www.google.com:443 建 CONNECT 隧道。
+  // 用户两次追问过它是不是「能打开任意指定网页」，所以脚下的解释常驻，不再只在有数时才出现。
   $('#sHttpsFoot').textContent = c.https
-    ? '可访问 HTTPS 站点'
-    : c.total && c.untested < c.total ? '没有节点能开 HTTPS 站点' : '还没有验证结果';
+    ? '能建 HTTPS 隧道（以 Google 为例）'
+    : c.total && c.untested < c.total ? '没有节点能开 HTTPS 站点' : '能建 HTTPS 隧道才算达标';
   const snapBtn = $('#btnSnapshot');
   if (snapBtn) {
     snapBtn.hidden = !(c.snapshot_count > 0);
@@ -495,6 +498,128 @@ async function toggleLanShare() {
     btn.disabled = false;
     btn.textContent = '开启手机访问';
   }
+}
+
+
+/* ---------------- 来源管理：订阅源 + 抓取源 ---------------- */
+function srcRow(o) {
+  return `<div class="src-row${o.on ? '' : ' off'}">
+    <span class="dot${o.bad ? ' bad' : (o.on ? ' on' : '')}"></span>
+    <span class="nm" title="${esc(o.name)}">${esc(o.name)}</span>
+    <span class="meta" title="${esc(o.meta)}">${esc(o.meta)}</span>
+    <span class="acts">${o.actions}</span>
+  </div>`;
+}
+
+async function loadFeeds() {
+  const box = $('#feedList');
+  try {
+    const d = await api('/ui/api/feeds');
+    const items = d.feeds || [];
+    if (!items.length) { box.innerHTML = '<div class="src-empty">还没有订阅，点右上角「添加」</div>'; return; }
+    box.innerHTML = items.map(f => srcRow({
+      on: f.enabled !== false,
+      bad: !!f.error,
+      name: f.name || '未命名订阅',
+      meta: [f.url || '', f.count ? `${f.count} 个节点` : '未刷新',
+             f.error || f.updated_at || ''].filter(Boolean).join(' · '),
+      actions: `<button class="btn ghost sm" data-feed-toggle="${esc(f.id)}">${f.enabled === false ? '启用' : '停用'}</button>
+                <button class="btn ghost sm" data-feed-edit="${esc(f.id)}">编辑</button>
+                <button class="btn ghost sm" data-feed-del="${esc(f.id)}">删除</button>`,
+    })).join('');
+  } catch (e) {
+    box.innerHTML = `<div class="src-empty">${esc(e.message)}</div>`;
+  }
+}
+
+async function loadSources() {
+  const box = $('#sourceList');
+  try {
+    const d = await api('/ui/api/sources');
+    const items = d.items || [];
+    box.innerHTML = items.length ? items.map(s => srcRow({
+      on: s.enabled !== false,
+      bad: !!(s.last_status && s.last_status !== 'N' && s.last_status !== 'OK'),
+      name: s.name || s.url,
+      meta: [s.protocol, s.parser,
+             s.last_count ? `${s.last_count} 条` : '未抓取'].filter(Boolean).join(' · '),
+      actions: `<button class="btn ghost sm" data-src-toggle="${s.index}">${s.enabled ? '停用' : '启用'}</button>
+                <button class="btn ghost sm" data-src-edit="${s.index}">编辑</button>
+                <button class="btn ghost sm" data-src-del="${s.index}">删除</button>`,
+    })).join('') : '<div class="src-empty">没有抓取源，点右上角「添加」</div>';
+  } catch (e) {
+    box.innerHTML = `<div class="src-empty">${esc(e.message)}</div>`;
+  }
+}
+
+async function addFeed() {
+  const url = window.prompt('订阅地址（Clash / V2Ray / sing-box 等订阅链接）');
+  if (!url) return;
+  const name = window.prompt('给它起个名字（可留空）') || '';
+  try {
+    await api('/ui/api/feeds', { method: 'POST', body: { url, name, refresh: true } });
+    toast('已添加，正在刷新', 'ok');
+    await loadFeeds();
+  } catch (e) { toast(e.message, 'bad'); }
+}
+
+async function addSource() {
+  const url = window.prompt('抓取源地址（纯文本 / JSON / Clash 订阅都行）');
+  if (!url) return;
+  const name = window.prompt('名称（可留空）') || '';
+  try {
+    await api('/ui/api/sources', { method: 'POST', body: { url, name, parser: 'auto', protocol: 'http' } });
+    toast('已添加', 'ok');
+    await loadSources();
+  } catch (e) { toast(e.message, 'bad'); }
+}
+
+function bindSourceActions() {
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest('button');
+    if (!t || !t.dataset) return;
+    const run = (fn) => { fn().catch(err => toast(err.message, 'bad')); };
+    if (t.dataset.feedToggle) return run(async () => {
+      await api('/ui/api/feeds/toggle', { method: 'POST', body: { id: t.dataset.feedToggle } });
+      await loadFeeds();
+    });
+    if (t.dataset.feedEdit) return run(async () => {
+      const d = await api('/ui/api/feeds');
+      const f = (d.feeds || []).find(x => x.id === t.dataset.feedEdit) || {};
+      const name = window.prompt('订阅名称', f.name || '');
+      if (name === null) return;
+      await api('/ui/api/feeds', { method: 'PATCH', body: { id: t.dataset.feedEdit, name } });
+      toast('已改名', 'ok');
+      await loadFeeds();
+    });
+    if (t.dataset.feedDel) return run(async () => {
+      if (!window.confirm('移除这条订阅？由它导入的节点会从池里清掉。')) return;
+      await api('/ui/api/feeds?id=' + encodeURIComponent(t.dataset.feedDel), { method: 'DELETE' });
+      await loadFeeds();
+    });
+    if (t.dataset.srcToggle) return run(async () => {
+      await api('/ui/api/sources/toggle', { method: 'POST', body: { index: Number(t.dataset.srcToggle) } });
+      await loadSources();
+    });
+    if (t.dataset.srcEdit) return run(async () => {
+      const d = await api('/ui/api/sources');
+      const s = (d.items || []).find(x => String(x.index) === t.dataset.srcEdit);
+      if (!s) return;
+      const name = window.prompt('名称', s.name || '');
+      if (name === null) return;
+      const url = window.prompt('来源地址（http / https）');
+      if (!url) return;
+      await api('/ui/api/sources', { method: 'PATCH', body: {
+        index: Number(s.index), name: name || s.name, url, parser: s.parser, protocol: s.protocol } });
+      toast('已保存', 'ok');
+      await loadSources();
+    });
+    if (t.dataset.srcDel) return run(async () => {
+      if (!window.confirm('删除这条抓取源？')) return;
+      await api('/ui/api/sources?index=' + t.dataset.srcDel, { method: 'DELETE' });
+      await loadSources();
+    });
+  });
 }
 
 /* ---------------- 导入 ---------------- */
@@ -1087,6 +1212,9 @@ async function loadMeta() {
   adoptTokenFromUrl();   // 必须在第一个请求之前：否则带 ?token 的链接仍会先吃一个 401
   loadUI();
   bind();
+  bindSourceActions();
+  $('#btnFeedAdd').onclick = addFeed;
+  $('#btnSourceAdd').onclick = addSource;
   setView(location.hash.slice(1) || 'overview', false);
   loadMeta();
   loadState().catch(e => toast('无法连接控制台服务：' + e.message, 'bad'));

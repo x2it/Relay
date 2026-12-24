@@ -658,3 +658,19 @@ input[type="checkbox"]:checked::after { content: ""; width: 8px; height: 4px; bo
   border-bottom: 1px solid transparent; width: fit-content;
 }
 .brand-sign:hover { color: var(--pri); border-bottom-color: var(--pri); }
+
+/* 来源清单（订阅源 / 抓取源）：一行一件事，右侧动作，够窄时换行不挤压 */
+.src-list { display: flex; flex-direction: column; }
+.src-row { display: flex; align-items: center; gap: 10px; padding: 9px 0;
+  border-bottom: 1px dashed var(--line-soft); font-size: 12.5px; }
+.src-row:last-child { border-bottom: none; }
+.src-row .dot { width: 6px; height: 6px; border-radius: 99px; background: var(--fg-faint); flex: none; }
+.src-row .dot.on { background: var(--ok); }
+.src-row .dot.bad { background: var(--bad); }
+.src-row .nm { font-weight: 550; min-width: 96px; max-width: 40%; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.src-row .meta { color: var(--fg-faint); font-size: 12px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.src-row .acts { display: flex; gap: 4px; flex: none; }
+.src-row.off .nm, .src-row.off .meta { opacity: .55; }
+.src-empty { color: var(--fg-faint); font-size: 12.5px; padding: 14px 0; }

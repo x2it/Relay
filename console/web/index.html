@@ -287,7 +287,7 @@
                 <button class="btn ghost sm" id="btnLanShare">开启手机访问</button>
                 <span class="hint" id="qrScanHint">—</span>
               </div>
-              <p><strong>做不到的部分说清楚：</strong>第三方客户端会用自己的 url-test 重新测速，拿不到 Relay 的实时选优。这里通过「只导出已验证节点 + 按 Relay 评分排序 + 生成 url-test 组」把最优线路尽量固化进订阅。</p>
+              <p class="dim">订阅里能固化的是：只导出已验证节点、按 Relay 评分排序、生成 url-test 组。第三方客户端仍会用自己的 url-test 重新测速，拿不到 Relay 的实时选优——这点先说明，免得到了客户端里对不上。</p>
               <p class="mono dim" id="qrUrl">—</p>
             </div>
           </div>
@@ -296,6 +296,25 @@
 
       <!-- ================= 导入 ================= -->
       <section class="view" id="view-import" hidden>
+        <div class="cols">
+          <div class="card">
+            <div class="card-head">
+              <h3>订阅源</h3>
+              <span class="hint">你自己买的机场订阅，地址只落本机</span>
+              <div class="head-actions"><button class="btn ghost sm" id="btnFeedAdd">添加</button></div>
+            </div>
+            <div id="feedList" class="src-list"><div class="empty">还没有订阅，点右上角「添加」</div></div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h3>抓取源</h3>
+              <span class="hint">公开节点来源，与桌面端同一份配置</span>
+              <div class="head-actions"><button class="btn ghost sm" id="btnSourceAdd">添加</button></div>
+            </div>
+            <div id="sourceList" class="src-list"><div class="empty">加载中…</div></div>
+          </div>
+        </div>
+
         <div class="card">
           <div class="card-head">
             <h3>粘贴或拖入内容</h3>

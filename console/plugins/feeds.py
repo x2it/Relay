@@ -125,8 +125,14 @@ def apply(ctx, config):
         return json_res(core_feeds.public_feed(feed))
 
     def toggle_route(c):
-        fid = c["query"].get("id") or ""
-        enabled = c["query"].get("enabled") in ("1", "true")
+        # 兼容两种入口：`?id=&enabled=` 的查询串，和 {"id":..,"enabled":..} 的 JSON 体。
+        # Web 控制台按 JSON 体调（与抓取源一致），脚本/CLI 走查询串更省事。
+        p = _payload(c)
+        fid = p.get("id") or c["query"].get("id") or ""
+        if "enabled" in p:
+            enabled = bool(p.get("enabled"))
+        else:
+            enabled = c["query"].get("enabled") in ("1", "true")
         ok = core_feeds.set_enabled(fid, enabled)
         return json_res({"updated": ok}) if ok else error_res("not_found", "订阅不存在", 404)
 

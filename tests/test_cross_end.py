@@ -93,6 +93,10 @@ def test_web_calls_match_backend_routes():
         src = io.open(path, encoding="utf-8").read()
         for m, p in re.findall(r'router\.add\(\s*["\'](GET|POST|PUT|DELETE)["\']\s*,\s*["\']([^"\']+)["\']', src):
             routes.add((m, p))
+        # 插件里成批注册写的是 ("GET", "/api/x", fn) 元组表，上面的字面量正则抓不到，
+        # 会把正常的路由误报成「前端调用未注册」。
+        for _m, _p in re.findall(r"\(\s*['\"](GET|POST|PUT|DELETE)['\"]\s*,\s*['\"](/api/[^'\"]+)['\"]", src):
+            routes.add((_m, _p))
 
     js = _read(WEB, "app.js")
     paths = {m.group(1) for m in re.finditer(r"['\"`](/ui/api/[^'\"`?$]+)['\"`]", js)

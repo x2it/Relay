@@ -910,6 +910,12 @@ class MainWindow:
         tk.Label(ai, text="HTTP / HTTPS / SOCKS4 / SOCKS5 与 SS / VMess / VLESS / Trojan 统一调度",
                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(anchor="w", pady=(4, 0))
+        # 「达标」这个口径被问过两次：不是 ping 通，也不是「什么网页都能开」。
+        # 与其让人猜，不如在关于里写死一句话。
+        tk.Label(ai, text="「达标」= 能对 www.google.com:443 建立 HTTPS 隧道；具体某个网站能否打开，看「出口自检」",
+                 bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
+                 font=(FONT_FAMILY, FONT_SIZE - 1), justify="left",
+                 wraplength=560).pack(anchor="w", pady=(2, 0))
         foot = tk.Frame(ai, bg=theme.COLOR_CARD)
         foot.pack(anchor="w", pady=(10, 0))
         tk.Label(foot, text="©", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,

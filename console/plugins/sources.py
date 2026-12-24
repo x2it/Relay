@@ -1,0 +1,196 @@
+# -*- coding: utf-8 -*-
+"""sources：公开抓取源的管理接口（增 / 改 / 删 / 启停 / 单源刷新状态）。
+
+桌面端一直有「抓取源管理」，Web 控制台没有——同一个产品，换个入口就少一种
+能力。这里把桌面那份数据结构（config.DEFAULT_SOURCES + store.load_sources）
+原样暴露出来：字段、默认值、脱敏口径都保持一致，不加第二套模型。
+"""
+from __future__ import annotations
+
+import json
+from urllib.parse import urlsplit, urlunsplit
+
+from console.api import error_res, json_res
+from core import capabilities as caps
+from core import store as core_store
+
+REGISTRY = caps.REGISTRY
+
+PARSERS = ("auto", "plain", "clash", "v2ray", "surge", "quantumult", "json")
+PROTOCOLS = ("http", "https", "socks4", "socks5", "vmess", "vless", "trojan", "ss", "ssr", "hysteria2", "tuic")
+
+
+def _payload(c) -> dict:
+    if not c.get("body"):
+        return {}
+    try:
+        return json.loads(c["body"].decode("utf-8", "ignore") or "{}")
+    except (json.JSONDecodeError, AttributeError):
+        return {}
+
+
+def _mask(url: str) -> str:
+    """带账号或 token 的来源在界面上只显示到主机名，路径一律打码。"""
+    try:
+        u = urlsplit(url or "")
+    except Exception:
+        return url or ""
+    if u.username or u.password or "@" in (u.netloc or ""):
+        netloc = u.netloc.split("@")[-1]
+        return urlunsplit((u.scheme, netloc, "/***", "", ""))
+    q = u.query
+    if q and any(k in q.lower() for k in ("token", "key=", "sub=", "auth")):
+        return urlunsplit((u.scheme, u.netloc, u.path, "***", ""))
+    return url
+
+
+def _public(s: dict, idx: int) -> dict:
+    return {
+        "index": idx,
+        "name": s.get("name") or "",
+        "url": _mask(s.get("url") or ""),
+        "parser": s.get("parser") or "auto",
+        "protocol": s.get("protocol") or "http",
+        "enabled": bool(s.get("enabled", True)),
+        "mirrors": len(s.get("mirrors") or []),
+        "last_status": s.get("last_status") or "N",
+        "last_count": int(s.get("last_count") or 0),
+        "last_fetched_at": s.get("last_fetched_at") or 0,
+    }
+
+
+def _clean(body: dict) -> dict:
+    """校验一条抓取源；错就抛 CapabilityError，让前端拿到可读原因。"""
+    name = str(body.get("name") or "").strip()
+    url = str(body.get("url") or "").strip()
+    if not url:
+        raise caps.CapabilityError("invalid_source", "地址不能为空", 400)
+    if not url.lower().startswith(("http://", "https://")):
+        raise caps.CapabilityError("invalid_source", "地址必须是 http(s)", 400)
+    parser = str(body.get("parser") or "auto").strip().lower()
+    if parser not in PARSERS:
+        raise caps.CapabilityError("invalid_source", f"解析器只能是 {'/'.join(PARSERS)}", 400)
+    protocol = str(body.get("protocol") or "http").strip().lower()
+    if protocol not in PROTOCOLS:
+        raise caps.CapabilityError("invalid_source", f"协议只能是 {'/'.join(PROTOCOLS)}", 400)
+    return {"name": name or urlsplit(url).netloc or url, "url": url,
+            "parser": parser, "protocol": protocol}
+
+
+def apply(ctx, config):
+    router = ctx.require("router")
+    mine = []
+
+    def _add(cap):
+        REGISTRY.add(cap)
+        mine.append(cap.id)
+        return cap
+
+    def _list():
+        return core_store.load_sources()
+
+    def _save(items):
+        core_store.save_sources(items)
+
+    def list_route(c):
+        items = _list()
+        return json_res({"items": [_public(s, i) for i, s in enumerate(items)],
+                         "total": len(items),
+                         "enabled": sum(1 for s in items if s.get("enabled", True)),
+                         "parsers": list(PARSERS), "protocols": list(PROTOCOLS)})
+
+    def add_route(c):
+        try:
+            return _add_route(c)
+        except caps.CapabilityError as exc:
+            return error_res(exc.code, exc.message, status=exc.status)
+
+    def _add_route(c):
+        body = _payload(c)
+        src = _clean(body)
+        items = _list()
+        if any((s.get("url") or "") == src["url"] for s in items):
+            return error_res("duplicate_source", "这个地址已经在列表里了", 409)
+        src.update({"mirrors": [], "timeout": 20_000, "enabled": True,
+                    "last_status": "N", "last_count": 0, "last_fetched_at": 0})
+        items.append(src)
+        _save(items)
+        return json_res({"ok": True, "total": len(items),
+                         "items": [_public(s, i) for i, s in enumerate(items)]}, 200)
+
+    def update_route(c):
+        try:
+            return _update_route(c)
+        except caps.CapabilityError as exc:
+            return error_res(exc.code, exc.message, status=exc.status)
+
+    def _update_route(c):
+        body = _payload(c)
+        items = _list()
+        idx = body.get("index")
+        if not isinstance(idx, int) or not (0 <= idx < len(items)):
+            return error_res("not_found", "没有这一条抓取源", 404)
+        src = _clean(body)
+        if any(i != idx and (s.get("url") or "") == src["url"] for i, s in enumerate(items)):
+            return error_res("duplicate_source", "这个地址已经在列表里了", 409)
+        items[idx].update(src)
+        if "enabled" in body:
+            items[idx]["enabled"] = bool(body["enabled"])
+        _save(items)
+        return json_res({"ok": True, "items": [_public(s, i) for i, s in enumerate(items)]}, 200)
+
+    def toggle_route(c):
+        body = _payload(c)
+        items = _list()
+        idx = body.get("index")
+        if not isinstance(idx, int) or not (0 <= idx < len(items)):
+            return error_res("not_found", "没有这一条抓取源", 404)
+        items[idx]["enabled"] = bool(body.get("enabled", not items[idx].get("enabled", True)))
+        _save(items)
+        return json_res({"ok": True, "enabled": items[idx]["enabled"]}, 200)
+
+    def remove_route(c):
+        q = c.get("query") or {}
+        raw = q.get("index")
+        try:
+            idx = int(raw)
+        except (TypeError, ValueError):
+            return error_res("invalid_source", "缺少 index", 400)
+        items = _list()
+        if not (0 <= idx < len(items)):
+            return error_res("not_found", "没有这一条抓取源", 404)
+        gone = items.pop(idx)
+        _save(items)
+        return json_res({"ok": True, "removed": gone.get("name"), "total": len(items)}, 200)
+
+    # ---------------- 能力（给 Agent / CLI / MCP 用） ----------------
+    def cap_sources(args, c):
+        items = _list()
+        return {"total": len(items),
+                "enabled": sum(1 for s in items if s.get("enabled", True)),
+                "items": [_public(s, i) for i, s in enumerate(items)]}
+
+    _add(caps.Capability(
+        id="relay.sources", title="抓取源",
+        desc="公开节点来源清单：名称、地址（脱敏）、解析器、协议、启用状态与上次抓取结果",
+        kind="query", handler=cap_sources, surfaces=("http", "cli", "mcp", "ui"),
+        annotations={"readOnlyHint": True, "openWorldHint": False},
+        schema={"type": "object", "properties": {}},
+    ))
+
+    ctx.effect(lambda: router.add("GET", "/api/sources", list_route), lambda _=None: None)
+    ctx.effect(lambda: router.add("POST", "/api/sources", add_route), lambda _=None: None)
+    ctx.effect(lambda: router.add("PATCH", "/api/sources", update_route), lambda _=None: None)
+    ctx.effect(lambda: router.add("POST", "/api/sources/toggle", toggle_route), lambda _=None: None)
+    ctx.effect(lambda: router.add("DELETE", "/api/sources", remove_route), lambda _=None: None)
+
+
+PLUGIN = {
+    "id": "sources",
+    "name": "抓取源",
+    "version": "1.0.0",
+    "description": "管理公开节点来源：新增、编辑、启停、删除，与桌面端共用一份配置",
+    "inject": ["router"],
+    "provides": ["sources"],
+    "apply": apply,
+}
