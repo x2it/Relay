@@ -5,6 +5,27 @@ from __future__ import annotations
 from console.api import Response, json_res
 
 
+def _fit(svg: str) -> str:
+    """给 SVG 补 viewBox，让它能被 CSS 等比缩放而不是被裁掉。
+
+    这一条是「二维码显示不全、手机扫不出来」的根因：segno 输出的是
+    `width=328 height=328` 的固定尺寸 SVG，没有 viewBox。前端把它塞进
+    248px 的白卡片，浏览器按「无 viewBox = 不缩放」处理，右下角直接被裁掉；
+    手机上看到的就是缺一角的码，自然扫不动。补上 viewBox 后 100% 宽高
+    才是等比缩放，同时加 crispEdges 避免缩放出灰边。
+    """
+    import re
+
+    m = re.search(r'<svg[^>]*width="(\d+)"[^>]*height="(\d+)"', svg)
+    if not m:
+        return svg.replace("<svg ", '<svg shape-rendering="crispEdges" ', 1)
+    w, h = m.group(1), m.group(2)
+    head = svg[:m.start()]
+    rest = svg[m.start():]
+    rest = rest.replace("<svg ", '<svg viewBox="0 0 %s %s" shape-rendering="crispEdges" ' % (w, h), 1)
+    return head + rest
+
+
 class QRService:
     def __init__(self):
         self.available = True
@@ -25,7 +46,7 @@ class QRService:
         # border=4 是规范的静区宽度，缺了它很多手机扫不出来
         qr.save(buf, kind="svg", scale=scale, dark=dark, light=light, border=4,
                 xmldecl=False, svgns=True, nl=False)
-        return buf.getvalue().decode("utf-8")
+        return _fit(svg=buf.getvalue().decode("utf-8"))
 
 
 def apply(ctx, config):

@@ -418,12 +418,18 @@ function loadQr() {
   const qs = new URLSearchParams(params).toString();
   const box = $('#qrBox');
   box.innerHTML = '<span class="empty">生成中…</span>';
-  const img = new Image();
-  img.alt = '订阅二维码';
-  fetch(withToken('/ui/api/sub/qr?' + qs)).then(r => {
-    if (!r.ok) throw new Error('二维码不可用');
-    return r.text();
-  }).then(svg => { box.innerHTML = svg; }).catch(err => {
+  // 先确认「手机到底能不能连上」再决定画不画码：地址是 127.0.0.1 时，
+  // 画一个再漂亮的二维码手机也只会打不开——那不是能力，是假象。
+  fetch(withToken('/ui/api/sub/url?' + qs)).then(r => r.json()).then(ep => {
+    if (!ep.scan_ok) {
+      box.innerHTML = '<span class="empty">手机暂时连不上<br>先点右侧「开启手机访问」</span>';
+      return;
+    }
+    return fetch(withToken('/ui/api/sub/qr?' + qs)).then(r => {
+      if (!r.ok) throw new Error('二维码不可用');
+      return r.text();
+    }).then(svg => { box.innerHTML = svg; });
+  }).catch(err => {
     box.innerHTML = `<span class="empty">${esc(err.message)}</span>`;
   });
   loadQrState(params);
@@ -864,7 +870,7 @@ function renderHistory() {
   const box = $('#goHistory');
   if (!box) return;
   box.innerHTML = list.length ? list.map(u => `
-    <a class="go-row" href="/ui/go?url=${encodeURIComponent(u)}" target="_blank" rel="noreferrer">
+    <a class="go-row" href="/go?url=${encodeURIComponent(u)}" target="_blank" rel="noreferrer">
       <span class="go-host">${esc(u.replace(/^https?:\/\//, '').split('/')[0])}</span>
       <span class="go-url">${esc(u)}</span>
     </a>`).join('') : '<div class="empty">还没有记录</div>';
@@ -879,7 +885,7 @@ function openGo(textMode) {
   const url = normalizeUrl($('#goInput').value);
   if (!url) { toast('先填一个网址', 'bad'); return; }
   pushHistory(url);
-  const base = textMode ? '/ui/go?url=' : '/ui/go?url=';
+  const base = '/go?url=';
   const suffix = textMode ? '&mode=text' : '';
   window.open(base + encodeURIComponent(url) + suffix, '_blank', 'noopener');
 }
