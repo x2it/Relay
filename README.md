@@ -26,13 +26,21 @@
 | 版本 | 平台 | 路径 | 当前版本 |
 |------|------|------|------|
 | Relay Desktop | Windows 桌面 | 根目录 | v3.3.32 |
-| Relay Android | Android | `android/` | v3.3.24 |
+| Relay Android | Android | `android/` | v3.3.32（源码版本） |
 
 ---
 
 ## Relay Desktop（Windows 桌面版）
 
 Python + tkinter 的桌面代理工具，与 Android 版功能对齐。
+
+### 下载（Windows）
+
+到 [Releases](../../releases/latest) 取 `Relay-<版本>-win64.zip`：解压后直接运行 `Relay.exe`，
+压缩包内已带 `bin\sing-box.exe` 内核，无需另装 Python 或依赖。
+
+> 首次启动会自己监听 `127.0.0.1:8888`；点「一键流程」抓取并验证节点后，
+> 浏览器代理指向该地址即可使用，或点顶栏「系统代理」让整机生效。
 
 ### 功能
 
