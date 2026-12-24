@@ -106,6 +106,24 @@ def apply(ctx, config):
         ok = core_feeds.remove(fid)
         return json_res({"removed": ok}) if ok else error_res("not_found", "订阅不存在", 404)
 
+    def update_route(c):
+        """就地改名称/地址：机场换域名、token 重置时不必删了重加。"""
+        fid = c["query"].get("id") or ""
+        if not fid:
+            return error_res("bad_request", "缺少 id", status=400)
+        p = _payload(c)
+        name = p.get("name") if "name" in p else None
+        url = p.get("url") if "url" in p else None
+        if name is None and url is None:
+            return error_res("bad_request", "name / url 至少要给一个", status=400)
+        try:
+            feed = core_feeds.update(fid, name=name, url=url)
+        except ValueError as exc:
+            return error_res("bad_request", str(exc), status=400)
+        except KeyError:
+            return error_res("not_found", "订阅不存在", status=404)
+        return json_res(core_feeds.public_feed(feed))
+
     def toggle_route(c):
         fid = c["query"].get("id") or ""
         enabled = c["query"].get("enabled") in ("1", "true")
@@ -118,6 +136,7 @@ def apply(ctx, config):
         ("POST", "/api/feeds/refresh", refresh_route),
         ("DELETE", "/api/feeds", remove_route),
         ("POST", "/api/feeds/toggle", toggle_route),
+        ("PATCH", "/api/feeds", update_route),
     ):
         ctx.effect(lambda m=method, p=path, f=fn: router.add(m, p, f), lambda off: off())
 

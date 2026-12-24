@@ -200,6 +200,43 @@ def add(url: str, name: str = "", tier: str = TIER_OWN) -> Dict[str, Any]:
         return feed
 
 
+def update(fid: str, *, name: Optional[str] = None,
+           url: Optional[str] = None) -> Dict[str, Any]:
+    """改一条已登记订阅的名称/地址。
+
+    为什么要有它：登记之后订阅地址会变（机场换域名、token 重置），
+    以前只能「移除再添加」——节点会按新来源重算，用户的启用状态和命名全丢。
+    这里就地改：id 跟着新地址重算，且拒绝把两条订阅改成同一个地址。
+    """
+    with _lock:
+        feeds = load()
+        cur = next((f for f in feeds if f.get("id") == fid), None)
+        if cur is None:
+            raise KeyError(f"没有这条订阅：{fid}")
+        new_url = (url or "").strip() or cur.get("url", "")
+        if not new_url.startswith(("http://", "https://")):
+            raise ValueError("订阅地址需以 http:// 或 https:// 开头")
+        new_id = feed_id(new_url)
+        if new_id != fid and any(f.get("id") == new_id for f in feeds):
+            raise ValueError("这个地址已经登记过了，不要重复添加")
+        changed_url = new_url != cur.get("url")
+        cur["url"] = new_url
+        cur["id"] = new_id
+        if name is not None:
+            cur["name"] = (name or "").strip() or mask_url(new_url)
+        elif changed_url and cur.get("name") in ("", None, mask_url(fid)):
+            cur["name"] = mask_url(new_url)
+        if changed_url:
+            # 换地址等于换了内容：旧的解析结果不再代表这条订阅
+            cur["count"] = 0
+            cur["format"] = ""
+            cur["error"] = ""
+            cur["updated_at"] = ""
+            cur["userinfo"] = {}
+        save(feeds)
+        return cur
+
+
 def remove(fid: str) -> bool:
     with _lock:
         feeds = load()

@@ -16,7 +16,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -78,6 +83,7 @@ fun SubscriptionsScreen(
     val snack = remember { SnackbarHostState() }
 
     var removing by remember { mutableStateOf<SubscriptionEntity?>(null) }
+    var editing by remember { mutableStateOf<SubscriptionEntity?>(null) }
 
     LaunchedEffect(toast) {
         val m = toast ?: return@LaunchedEffect
@@ -182,12 +188,24 @@ fun SubscriptionsScreen(
                             busy = refreshing,
                             onToggle = { on -> vm.toggle(sub, on) },
                             onRefresh = { vm.refreshOne(sub) },
+                            onEdit = { editing = sub },
                             onRemove = { removing = sub },
                         )
                     }
                 }
             }
         }
+    }
+
+    editing?.let { sub ->
+        EditSubscriptionDialog(
+            sub = sub,
+            onDismiss = { editing = null },
+            onSave = { name, url ->
+                vm.edit(sub, name, url)
+                editing = null
+            },
+        )
     }
 
     removing?.let { sub ->
@@ -234,6 +252,80 @@ fun SubscriptionsScreen(
     }
 }
 
+/**
+ * 改一条已登记订阅：名称 + 地址。
+ * 换地址不会丢停用状态与命名——那正是「删了重加」最烦的地方。
+ */
+@Composable
+private fun EditSubscriptionDialog(
+    sub: SubscriptionEntity,
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit,
+) {
+    var name by remember { mutableStateOf(sub.name) }
+    var url by remember { mutableStateOf(sub.url) }
+    AlertDialog(
+        containerColor = Surface2,
+        shape = RoundedCornerShape(14.dp),
+        onDismissRequest = onDismiss,
+        title = { Text("编辑订阅", color = OnSurface, fontFamily = FontFamily.Monospace) },
+        text = {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("名称", color = OnSurfaceDim, fontSize = 12.sp) },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        fontFamily = FontFamily.Monospace, fontSize = 12.sp,
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Seed, unfocusedBorderColor = Outline,
+                        focusedTextColor = OnSurface, unfocusedTextColor = OnSurface,
+                    ),
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("订阅地址", color = OnSurfaceDim, fontSize = 12.sp) },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        fontFamily = FontFamily.Monospace, fontSize = 12.sp,
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Seed, unfocusedBorderColor = Outline,
+                        focusedTextColor = OnSurface, unfocusedTextColor = OnSurface,
+                    ),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "改地址会重新解析：节点按新来源记账，点「刷新」才会拉到新内容。",
+                    color = OnSurfaceMute,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    lineHeight = 15.sp,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(name, url) }) {
+                Text("保存", color = Seed, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消", color = OnSurfaceDim, fontFamily = FontFamily.Monospace)
+            }
+        },
+    )
+}
+
 @Composable
 private fun BulkAction(
     label: String,
@@ -260,6 +352,7 @@ private fun SubscriptionRow(
     busy: Boolean,
     onToggle: (Boolean) -> Unit,
     onRefresh: () -> Unit,
+    onEdit: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val statusText: String
@@ -352,6 +445,16 @@ private fun SubscriptionRow(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(enabled = !busy && sub.enabled, onClick = onRefresh)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+                Text(
+                    "编辑",
+                    color = if (busy) OnSurfaceMute else OnSurfaceDim,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(enabled = !busy, onClick = onEdit)
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                 )
                 Text(

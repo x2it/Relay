@@ -626,6 +626,57 @@ class RulesDialog(tk.Toplevel):
         self.destroy()
 
 
+class FeedEditDialog(tk.Toplevel):
+    """改一条已登记订阅：名称 + 地址。
+
+    地址是本机自己的凭据，编辑时按原文显示（列表里脱敏是为了截图/共享时不外泄）。
+    """
+
+    def __init__(self, master, feed):
+        super().__init__(master)
+        self.title("编辑订阅")
+        self.configure(bg=theme.COLOR_BG)
+        self.result = None
+        self.transient(master)
+        self.grab_set()
+
+        body = tk.Frame(self, bg=theme.COLOR_BG, padx=22, pady=20)
+        body.pack(fill="both", expand=True)
+        DialogTitle(body, "· 编辑订阅", "改名不影响节点；改地址会重新解析，节点按新来源记账").pack(
+            anchor="w", pady=(0, 12))
+
+        tk.Label(body, text="名称", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
+                 font=(FONT_FAMILY, FONT_SIZE)).pack(anchor="w")
+        self.e_name = RelayEntry(body, width=52)
+        self.e_name.insert(0, feed.get("name") or "")
+        self.e_name.pack(fill="x", pady=(4, 12))
+
+        tk.Label(body, text="订阅地址", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
+                 font=(FONT_FAMILY, FONT_SIZE)).pack(anchor="w")
+        self.e_url = RelayEntry(body, width=52)
+        self.e_url.insert(0, feed.get("url") or "")
+        self.e_url.pack(fill="x", pady=(4, 6))
+        tk.Label(body, text="只支持 http:// 或 https://；改完点「刷新选中」才会拉到新内容",
+                 bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+                 font=(FONT_FAMILY, FONT_SIZE - 1)).pack(anchor="w")
+
+        btns = tk.Frame(body, bg=theme.COLOR_BG)
+        btns.pack(fill="x", pady=(16, 0))
+        RoundedButton(btns, "取消", command=self.destroy, kind="ghost").pack(side="right", padx=(8, 0))
+        RoundedButton(btns, "保存", command=self._save).pack(side="right")
+        self.geometry("560x300")
+        self.update_idletasks()
+        self.geometry(f"+{master.winfo_rootx()+80}+{master.winfo_rooty()+70}")
+
+    def _save(self):
+        url = self.e_url.get().strip()
+        if not url.startswith(("http://", "https://")):
+            messagebox.showerror("地址不对", "订阅地址需以 http:// 或 https:// 开头", parent=self)
+            return
+        self.result = {"name": self.e_name.get().strip(), "url": url}
+        self.destroy()
+
+
 class SubscriptionsDialog(tk.Toplevel):
     """订阅源：已登记的自备订阅清单（配置域，不是导入动作）。
 
@@ -689,6 +740,7 @@ class SubscriptionsDialog(tk.Toplevel):
                       kind="soft").pack(side="left", padx=(0, 6))
         RoundedButton(btns, "刷新全部", command=lambda: self._refresh(only_selected=False),
                       kind="soft").pack(side="left", padx=6)
+        RoundedButton(btns, "编辑选中", command=self._edit, kind="soft").pack(side="left", padx=6)
         RoundedButton(btns, "启用或停用", command=self._toggle, kind="ghost").pack(side="left", padx=6)
         RoundedButton(btns, "移除选中", command=self._remove, kind="danger").pack(side="left", padx=6)
         RoundedButton(btns, "添加订阅…", command=self._add, kind="ghost").pack(side="right", padx=(8, 0))
@@ -754,6 +806,33 @@ class SubscriptionsDialog(tk.Toplevel):
             if cur:
                 core_feeds.set_enabled(fid, not cur[0].get("enabled", True))
         self._render()
+
+    def _edit(self):
+        """改名称或地址（机场换域名、token 重置时不必删了重加，启用状态不丢）。"""
+        from core import feeds as core_feeds
+        ids = self._selected()
+        if not ids:
+            self.hint.configure(text="先选中一行，再编辑")
+            return
+        if len(ids) > 1:
+            self.hint.configure(text="编辑一次只处理一行")
+            return
+        fid = ids[0]
+        cur = next((f for f in self._feeds() if f.get("id") == fid), None)
+        if cur is None:
+            self._render()
+            return
+        dlg = FeedEditDialog(self, cur)
+        self.wait_window(dlg)
+        if not dlg.result:
+            return
+        try:
+            core_feeds.update(fid, name=dlg.result["name"], url=dlg.result["url"])
+        except (ValueError, KeyError) as exc:
+            self.hint.configure(text=f"没有保存：{exc}")
+            return
+        self._render()
+        self.hint.configure(text="已保存 · 地址变了就点「刷新选中」重新拉一次")
 
     def _remove(self):
         from core import feeds as core_feeds

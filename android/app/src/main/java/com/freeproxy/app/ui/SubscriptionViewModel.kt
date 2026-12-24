@@ -96,6 +96,12 @@ class SubscriptionViewModel(app: Application) : AndroidViewModel(app) {
         repo.setSubscriptionEnabled(sub.id, enabled)
     }
 
+    /** 改名称/地址；被拒绝时把原因原样给用户看（不静默失败）。 */
+    fun edit(sub: SubscriptionEntity, name: String, url: String) = guarded("编辑订阅") {
+        val err = repo.updateSubscription(sub.id, name, url)
+        toast = err ?: "已保存 · 地址变了就点「刷新」重新拉一次"
+    }
+
     fun remove(sub: SubscriptionEntity) = guarded("移除订阅") {
         repo.removeSubscription(sub.id)
         _toast.value = "已移除 ${sub.name}"

@@ -14,6 +14,7 @@ from config import (APP_VERSION, BRAND_NAME, BRAND_REPO, BRAND_SITE, BRAND_TAGLI
 from ui.style import (LinkLabel, apply_style, RoundedButton, StatusBar, Card, Icon, NavItem,
                       TermLine, RelayEntry, BrandMark, SectionTitle)
 from ui import theme_service
+from ui import notify as ui_notify
 from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog, ShortcutDialog,
                         SourcesDialog, SubscriptionsDialog, SubscriptionDialog, HelpDialog)
 from core import shortcuts as core_shortcuts
@@ -1222,7 +1223,7 @@ class MainWindow:
 
     def _on_fetch(self):
         if not self.sources:
-            messagebox.showwarning("提示", "未配置抓取源")
+            ui_notify.warn("提示", "未配置抓取源")
             return
         self._set_busy(True)
         self.prog_bar["maximum"] = len(self.sources)
@@ -1271,7 +1272,7 @@ class MainWindow:
             self.stat_lbl.configure(text="")
             self._quick_scan_async()          # 抓完先给结论：这批到底有没有戏
         except Exception as e:
-            messagebox.showerror("处理出错", str(e))
+            ui_notify.error("处理出错", str(e))
         finally:
             self._set_busy(False)
 
@@ -1279,7 +1280,7 @@ class MainWindow:
         self._set_busy(False)
         self.prog_bar["value"] = 0
         self.prog_lbl.configure(text="抓取出错")
-        messagebox.showerror("抓取异常", str(e))
+        ui_notify.error("抓取异常", str(e))
 
     # ---------------- 验证 ----------------
     def _on_check_btn_click(self):
@@ -1303,15 +1304,23 @@ class MainWindow:
         self._check(self.proxies[:], source_label="全部")
 
     def _on_check_selected(self):
+        if getattr(self, "_check_running", False):
+            self.prog_lbl.configure(text="正在验证，等这一轮结束或点「取消」")
+            return
         idxs = self._selected_indices()
         if not idxs:
-            messagebox.showinfo("提示", "请先选中要验证的节点")
+            ui_notify.info("提示", "请先选中要验证的节点")
             return
         self._check([self.proxies[i] for i in idxs], source_label="选中")
 
     def _check(self, targets, source_label=""):
         if not targets:
             return
+        if getattr(self, "_check_running", False):
+            # 已经有验证在跑：再来一轮只会让两块进度互相覆盖、错误提示排队弹窗
+            self.prog_lbl.configure(text="正在验证，等这一轮结束或点「取消」")
+            return
+        self._check_running = True
         self._check_cancel.clear()
         self._check_t0 = time.time()
         self._set_busy(True, for_check=True)
@@ -1390,16 +1399,18 @@ class MainWindow:
                     text=f"完成 · 达标 {alive}" + (f" · {source_label}" if source_label else ""))
                 self.stat_lbl.configure(text=f"本次新增达标 {max(0, alive - alive0)}")
         except Exception as e:
-            messagebox.showerror("处理出错", str(e))
+            ui_notify.error("处理出错", str(e))
         finally:
             self._check_cancel.clear()
+            self._check_running = False
             self._set_busy(False)
 
     def _check_error(self, e):
+        self._check_running = False
         self._set_busy(False)
         self.prog_bar["value"] = 0
         self.prog_lbl.configure(text="验证出错")
-        messagebox.showerror("验证异常", str(e))
+        ui_notify.error("验证异常", str(e))
 
     # ---------------- 一键流程 ----------------
     def _show_oneshot_menu(self):
@@ -1466,7 +1477,7 @@ class MainWindow:
         self.status.set("keepalive", f"正在自检出口 {_host_of(url)}")
         ok, detail = self._ensure_egress(_host_of(url))
         if not ok:
-            messagebox.showwarning(
+            ui_notify.warn(
                 "出口不通",
                 "当前上游建不起 HTTPS 隧道，浏览器打不开网站。\n\n"
                 f"自检结果：{detail}\n\n"
@@ -1555,7 +1566,7 @@ class MainWindow:
 
     def _on_fetch_with_callback(self, cb):
         if not self.sources:
-            messagebox.showwarning("提示", "未配置抓取源")
+            ui_notify.warn("提示", "未配置抓取源")
             return
         self._set_busy(True)
         self.prog_bar["maximum"] = len(self.sources)
@@ -1597,7 +1608,7 @@ class MainWindow:
             cb()
         except Exception as e:
             self._set_busy(False)
-            messagebox.showerror("处理出错", str(e))
+            ui_notify.error("处理出错", str(e))
 
     def _oneshot_after_fetch(self):
         """抓完先快筛：60 秒内定性，没戏就直说，不让用户白等 40 分钟全量验证。"""
@@ -1644,7 +1655,7 @@ class MainWindow:
             # 池子里本来就有可用节点（之前的订阅/存量），不用重验也能直接用
             self._oneshot_after_check()
             return
-        messagebox.showwarning(
+        ui_notify.warn(
             "免费池当前不可用",
             rep.get("advice", "") +
             "\n\n下一步（二选一）：\n"
@@ -1690,7 +1701,7 @@ class MainWindow:
             cb()
         except Exception as e:
             self._set_busy(False)
-            messagebox.showerror("处理出错", str(e))
+            ui_notify.error("处理出错", str(e))
 
     def _oneshot_after_check(self, reused=None):
         alive = sum(1 for p in self.proxies if store.usable(p))
@@ -1728,7 +1739,7 @@ class MainWindow:
             msg += f"{self.settings['local_host']}:{self.settings['local_port']} 运行中\n浏览器代理设为该地址即可使用"
         else:
             msg += "未启动（无可用节点）"
-        messagebox.showinfo("一键流程", msg)
+        ui_notify.info("一键流程", msg)
 
     # ---------------- 诊断面板 ----------------
     def _open_diagnostic(self):
@@ -1784,7 +1795,7 @@ class MainWindow:
         """把出口自检结果落成 JSON：用户能拿它去反馈「到底哪一步不通」。"""
         rep = getattr(self, "_last_egress", None)
         if rep is None:
-            messagebox.showinfo("还没有结果", "先点「开始诊断」，跑完再保存。", parent=dlg)
+            ui_notify.info("还没有结果", "先点「开始诊断」，跑完再保存。", parent=dlg)
             return
         import json
         path = filedialog.asksaveasfilename(
@@ -1797,9 +1808,9 @@ class MainWindow:
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(rep.to_dict(), f, ensure_ascii=False, indent=2)
         except OSError as exc:
-            messagebox.showerror("保存失败", str(exc), parent=dlg)
+            ui_notify.error("保存失败", str(exc), parent=dlg)
             return
-        messagebox.showinfo("已保存", path, parent=dlg)
+        ui_notify.info("已保存", path, parent=dlg)
 
     def _run_diagnostic(self, dlg, btn, tip_lbl):
         """诊断全部在后台线程跑，主线程只负责把结果贴到日志里。
@@ -2057,7 +2068,7 @@ class MainWindow:
             self.server.on_egress_fail = self._on_egress_fail
             self.server.start()
         except OSError as e:
-            messagebox.showerror("启动失败", f"端口 {port} 可能被占用\n{e}")
+            ui_notify.error("启动失败", f"端口 {port} 可能被占用\n{e}")
             self.server = None
             return
         # 上次锁定的节点：启动时只恢复了 rotator 指针，内核还停在别处。
@@ -2111,7 +2122,7 @@ class MainWindow:
         """在浏览器打开本地控制台（与代理共用端口，无需另开服务）。"""
         import webbrowser
         if not self.server:
-            messagebox.showinfo("控制台", "先启动本地代理，控制台挂在同一端口上。")
+            ui_notify.info("控制台", "先启动本地代理，控制台挂在同一端口上。")
             return
         host = self.settings["local_host"] if self.settings["local_host"] != "0.0.0.0" else "127.0.0.1"
         url = f"http://{host}:{self.server.port}/ui"
@@ -2185,11 +2196,11 @@ class MainWindow:
         else:
             # 开启：必须先有本地代理 + 可用上游
             if not self.server or not self.server._running:
-                messagebox.showwarning("无法开启", "请先启动本地代理（点「启动本地代理」）")
+                ui_notify.warn("无法开启", "请先启动本地代理（点「启动本地代理」）")
                 return
             alive = sum(1 for p in self.proxies if store.usable(p))
             if alive == 0:
-                messagebox.showwarning("无法开启", "没有可用代理，请先「抓取节点」再「验证全部」")
+                ui_notify.warn("无法开启", "没有可用代理，请先「抓取节点」再「验证全部」")
                 return
             host = self.settings["local_host"]
             port = self.settings["local_port"]
@@ -2198,7 +2209,7 @@ class MainWindow:
                 self._update_sys_proxy_btn()
                 self.status.set("local", f"代理已开启 · 浏览器走 {host}:{port}")
             else:
-                messagebox.showerror("开启失败", f"无法连接 {host}:{port}，本地代理可能未就绪")
+                ui_notify.error("开启失败", f"无法连接 {host}:{port}，本地代理可能未就绪")
 
     def _on_emergency_restore(self):
         """紧急恢复网络：关闭系统代理 + 恢复原值 + 重置所有相关状态。"""
@@ -2208,7 +2219,7 @@ class MainWindow:
             self.sys_proxy_mgr.emergency_restore()
             self._update_sys_proxy_btn()
             self.status.set("local", "代理已关闭 · 网络已恢复直连")
-            messagebox.showinfo("已恢复", "系统代理已关闭，网络已恢复直连。\n如仍有问题请手动检查。")
+            ui_notify.info("已恢复", "系统代理已关闭，网络已恢复直连。\n如仍有问题请手动检查。")
 
     def _update_sys_proxy_btn(self):
         """系统代理按钮：配色全部来自 token，只按状态换 kind。"""
@@ -2299,7 +2310,7 @@ class MainWindow:
         if dlg.result is not None:
             self.sources = dlg.result
             store.save_sources(self.sources)
-            messagebox.showinfo("已保存", f"共 {len(self.sources)} 个抓取源")
+            ui_notify.info("已保存", f"共 {len(self.sources)} 个抓取源")
 
     def _open_help(self):
         """打开帮助 & 用法对话框（常驻入口）。"""
@@ -2363,7 +2374,7 @@ class MainWindow:
         """锁定选中节点 = 让浏览器走它。验证、切内核、自检一次做完（后台线程）。"""
         idxs = self._selected_indices()
         if not idxs:
-            messagebox.showinfo("提示", "请先选中要锁定的节点")
+            ui_notify.info("提示", "请先选中要锁定的节点")
             return
         p = self.proxies[idxs[0]]
         addr = f"{p.get('ip')}:{p.get('port')}"
@@ -2384,7 +2395,7 @@ class MainWindow:
                 if ok:
                     self.status.set("keepalive", detail.split("\n")[0])
                 else:
-                    messagebox.showwarning("没有锁定", detail)
+                    ui_notify.warn("没有锁定", detail)
             try:
                 self.root.after(0, back)
             except Exception:
@@ -2410,7 +2421,7 @@ class MainWindow:
             store.save_settings(self.settings)
             self.rule_engine.update(direct_domains=dlg.result["direct_domains"],
                                     proxy_domains=dlg.result["proxy_domains"])
-            messagebox.showinfo("已保存",
+            ui_notify.info("已保存",
                                 f"直连 {len(dlg.result['direct_domains'])} 条 / "
                                 f"代理 {len(dlg.result['proxy_domains'])} 条\n"
                                 f"当前模式：{self.mode_var.get()}")
@@ -2443,12 +2454,12 @@ class MainWindow:
         try:
             items = store.import_file(path)
         except Exception as e:
-            messagebox.showerror("导入失败", str(e))
+            ui_notify.error("导入失败", str(e))
             return
         self.proxies, added = store.merge_proxies(self.proxies, items)
         self._force_save()
         self._refresh_table()
-        messagebox.showinfo("导入完成", f"导入 {len(items)} 个，新增 {added} 个")
+        ui_notify.info("导入完成", f"导入 {len(items)} 个，新增 {added} 个")
 
     def _on_import_subscription(self):
         """订阅导入：粘贴订阅地址或分享链接 / Base64 订阅内容。
@@ -2495,7 +2506,7 @@ class MainWindow:
             self.prog_lbl.configure(text="订阅导入失败")
             self._set_busy(False)
             detail = "\n".join(notes[-3:]) if notes else "订阅内容里没有可识别的协议。"
-            messagebox.showinfo("订阅导入", "没有取到节点。\n\n" + detail)
+            ui_notify.info("订阅导入", "没有取到节点。\n\n" + detail)
             return
         self.proxies, added = store.merge_proxies(self.proxies, items)
         self._force_save()
@@ -2510,7 +2521,7 @@ class MainWindow:
             tail = ("已并入节点池（已落盘）。粘贴的内容没有地址，无法登记为订阅源；"
                     "要能刷新，请用订阅地址导入")
         total = len(self.proxies)
-        messagebox.showinfo("订阅导入",
+        ui_notify.info("订阅导入",
                             f"可识别 {len(items)} 条 · 本次新增 {added} 条 · 节点池合计 {total} 条\n"
                             "（订阅里协议不支持或字段不全的条目已跳过）\n"
                             + ("\n".join(notes[:3]) + "\n" if notes else "")
@@ -2539,9 +2550,9 @@ class MainWindow:
                 store.export_csv(data, path)
             else:
                 store.export_txt(data, path)
-            messagebox.showinfo("完成", f"已导出 {len(data)} 个到:\n{path}")
+            ui_notify.info("完成", f"已导出 {len(data)} 个到:\n{path}")
         except Exception as e:
-            messagebox.showerror("导出失败", str(e))
+            ui_notify.error("导出失败", str(e))
 
     def _on_export_alive(self):
         # 兼容旧调用（如果还有地方用）
@@ -2549,7 +2560,7 @@ class MainWindow:
 
     def _export(self, proxies, title):
         if not proxies:
-            messagebox.showinfo("提示", "没有代理可导出")
+            ui_notify.info("提示", "没有代理可导出")
             return
         path = filedialog.asksaveasfilename(
             title=title,
@@ -2566,9 +2577,9 @@ class MainWindow:
             else:
                 store.export_txt(proxies, path)
         except Exception as e:
-            messagebox.showerror("导出失败", str(e))
+            ui_notify.error("导出失败", str(e))
             return
-        messagebox.showinfo("导出完成", f"已导出 {len(proxies)} 个节点\n{path}")
+        ui_notify.info("导出完成", f"已导出 {len(proxies)} 个节点\n{path}")
 
     # ---------------- 删除 ----------------
     def _on_delete(self):
@@ -2590,7 +2601,7 @@ class MainWindow:
                         if store.usable(p) or not p.get("last_check")]
         self._force_save()
         self._refresh_table()
-        messagebox.showinfo("清理完成", f"删除不可用 {before - len(self.proxies)} 个")
+        ui_notify.info("清理完成", f"删除不可用 {before - len(self.proxies)} 个")
 
     # ---------------- 右键 / 双击 ----------------
     def _on_right_click(self, event):
@@ -2600,26 +2611,13 @@ class MainWindow:
                 self.tree.selection_set(row)
             # 按锁定状态启停菜单项：未锁定时「解除锁定」置灰
             locked = self.rotator.is_locked()
-            self.menu.entryconfigure("解除锁定",
+            self.menu.entryconfigure("解除锁定（回到自动）",
                                      state="normal" if locked else "disabled")
             self.menu.tk_popup(event.x_root, event.y_root)
 
     def _on_double_click(self, event):
-        self._set_current_upstream()
-
-    def _set_current_upstream(self):
-        idxs = self._selected_indices()
-        if not idxs:
-            return
-        p = self.proxies[idxs[0]]
-        if not p.get("alive"):
-            if not messagebox.askyesno("提示", "该代理未验证为可用，仍设为当前上游？"):
-                return
-            p["alive"] = True
-        self.rotator._current = p
-        self.rotator._idx = 0
-        self._update_status_bar()
-        messagebox.showinfo("已设置", f"当前上游：{p['ip']}:{p['port']} ({p['protocol']})")
+        # 双击与右键「锁定此节点」同义：都用它上网，别留第二套行为
+        self._lock_selected()
 
     def _copy_selected(self):
         idxs = self._selected_indices()

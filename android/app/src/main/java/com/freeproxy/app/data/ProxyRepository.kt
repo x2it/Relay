@@ -313,6 +313,36 @@ class ProxyRepository(ctx: Context) {
 
     suspend fun setSubscriptionEnabled(id: Long, enabled: Boolean) = subDao.setEnabled(id, enabled)
 
+    /**
+     * 改名称/地址：机场换域名、token 重置时不必删了重加（删了启用状态和命名都会丢）。
+     * 返回 null 表示成功，否则是可读的拒绝原因；换地址会清掉旧的刷新结论。
+     */
+    suspend fun updateSubscription(id: Long, name: String?, url: String?): String? {
+        val cur = subDao.getById(id) ?: return "这条订阅已经不在了"
+        val newUrl = url?.trim().takeUnless { it.isNullOrBlank() } ?: cur.url
+        if (!newUrl.startsWith("http://") && !newUrl.startsWith("https://")) {
+            return "订阅地址需以 http:// 或 https:// 开头"
+        }
+        if (newUrl != cur.url) {
+            val other = subDao.getByUrl(newUrl)
+            if (other != null && other.id != id) return "这个地址已经登记过了"
+        }
+        val changedUrl = newUrl != cur.url
+        subDao.update(
+            cur.copy(
+                name = name?.trim().takeUnless { it.isNullOrBlank() }
+                    ?: if (changedUrl) SubscriptionEntity.guessName(newUrl) else cur.name,
+                url = newUrl,
+                nodeCount = if (changedUrl) 0 else cur.nodeCount,
+                format = if (changedUrl) "" else cur.format,
+                lastStatus = if (changedUrl) "" else cur.lastStatus,
+                lastError = if (changedUrl) "" else cur.lastError,
+                lastRefreshAt = if (changedUrl) 0L else cur.lastRefreshAt,
+            )
+        )
+        return null
+    }
+
     suspend fun removeSubscription(id: Long) = subDao.deleteById(id)
 
     /** 一次刷新的结果：成功给出新增条数，失败给出可读原因（不猜补） */
