@@ -11,7 +11,7 @@ from .links import parse_link, parse_subscription, to_share_link
 __all__ = ["TunnelStream", "connect_proxy", "tls_over_stream",
            "parse_link", "parse_subscription", "to_share_link",
            "ENCRYPTED_PROTOCOLS", "TUNNEL_PROTOCOLS", "ALL_PROTOCOLS",
-           "PROTOCOL_LABELS"]
+           "PROTOCOL_LABELS", "proto_label"]
 
 # 加密隧道协议（连上服务器后即直达目标站点）
 ENCRYPTED_PROTOCOLS = ("ss", "vmess", "vless", "trojan")
@@ -23,6 +23,22 @@ ALL_PROTOCOLS = ("http", "https", "socks4", "socks5") + ENCRYPTED_PROTOCOLS
 
 # 协议展示名唯一事实源在 config.py；此处仅转出口，避免双套定义
 from config import PROTOCOL_LABELS as PROTOCOL_LABELS  # noqa: E402
+
+
+def proto_label(proto: str) -> str:
+    """协议展示名：已注册的用注册名，未注册的（例如订阅里的 hysteria2/tuic/ssr）
+    规范成首字母大写，不再把 raw 小写标识直接甩到界面上。"""
+    key = (proto or "").strip().lower()
+    if not key:
+        return "—"
+    known = PROTOCOL_LABELS.get(key)
+    if known:
+        return known
+    special = {"hysteria2": "Hysteria2", "hy2": "Hysteria2", "tuic": "TUIC",
+               "ssr": "SSR", "wireguard": "WireGuard", "socks": "SOCKS5"}
+    if key in special:
+        return special[key]
+    return key[:1].upper() + key[1:]
 
 
 def connect_proxy(proxy, target_host, target_port, timeout=15):

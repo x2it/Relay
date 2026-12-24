@@ -17,7 +17,8 @@ from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog,
                         SourcesDialog, SubscriptionsDialog, SubscriptionDialog, HelpDialog)
 from core import store, fetcher, checker, session
 from core.local_proxy import LocalProxyServer, ProxyRotator, SystemProxyManager
-from core.protocols import ALL_PROTOCOLS, PROTOCOL_LABELS, ENCRYPTED_PROTOCOLS
+from core.protocols import (ALL_PROTOCOLS, PROTOCOL_LABELS, ENCRYPTED_PROTOCOLS,
+                            proto_label)
 from config import STATUS_LABELS, STATUS_HINT
 
 
@@ -970,7 +971,7 @@ class MainWindow:
                 https_mark = ""
             self.tree.insert("", "end", iid=str(i), values=(
                 start + n + 1, dot, p["ip"], p["port"],
-                PROTOCOL_LABELS.get(p["protocol"], p["protocol"]), https_mark,
+                proto_label(p.get("protocol", "http")), https_mark,
                 p.get("country", "") or "—",
                 p.get("anonymity", "") or "—", _latency_text(p), _speed_text(p),
                 _source_text(p), (p.get("last_check") or "")[5:19],
@@ -1776,8 +1777,7 @@ class MainWindow:
         if not cur:
             bad("无上游节点可测")
         else:
-            from core.protocols import PROTOCOL_LABELS
-            proto_lbl = PROTOCOL_LABELS.get(cur.get("protocol", "http"), cur.get("protocol", "http"))
+            proto_lbl = proto_label(cur.get("protocol", "http"))
             write(f"  目标：{cur['ip']}:{cur['port']} ({proto_lbl})")
             # 复用 LocalProxyServer 的建立隧道逻辑
             from core.local_proxy import LocalProxyServer

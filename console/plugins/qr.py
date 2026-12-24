@@ -13,14 +13,16 @@ class QRService:
         except Exception:
             self.available = False
 
-    def svg(self, text: str, scale: int = 5, dark: str = "#0f1117") -> str:
+    def svg(self, text: str, scale: int = 5, dark: str = "#000000",
+            light: str = "#ffffff") -> str:
         if not self.available:
             raise RuntimeError("缺少 segno，无法生成二维码")
         import io
         import segno
         qr = segno.make(text, error="m")
         buf = io.BytesIO()
-        qr.save(buf, kind="svg", scale=scale, dark=dark, border=2,
+        # 深色主题下二维码必须是「白底黑块」才扫得出来；透明底会在深色卡片上糊成一片
+        qr.save(buf, kind="svg", scale=scale, dark=dark, light=light, border=2,
                 xmldecl=False, svgns=True, nl=False)
         return buf.getvalue().decode("utf-8")
 
