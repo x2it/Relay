@@ -502,6 +502,11 @@ async function toggleLanShare() {
 
 
 /* ---------------- 来源管理：订阅源 + 抓取源 ---------------- */
+/* 交互约定：清单常驻，改动在清单正下方的内联表单里完成，不用浏览器弹窗。
+   弹窗（prompt）看着省事，实际有两个硬伤：一是地址是脱敏的，编辑时拿不到原值，
+   只能逼人重打；二是出错后要重新走一遍弹窗，填过的东西全丢。 */
+const srcState = { feed: null, source: null };   // 正在编辑的条目；null 表示新增
+
 function srcRow(o) {
   return `<div class="src-row${o.on ? '' : ' off'}">
     <span class="dot${o.bad ? ' bad' : (o.on ? ' on' : '')}"></span>
@@ -541,8 +546,8 @@ async function loadSources() {
       on: s.enabled !== false,
       bad: !!(s.last_status && s.last_status !== 'N' && s.last_status !== 'OK'),
       name: s.name || s.url,
-      meta: [s.protocol, s.parser,
-             s.last_count ? `${s.last_count} 条` : '未抓取'].filter(Boolean).join(' · '),
+      meta: [s.protocol, s.parser, s.last_count ? `${s.last_count} 条` : '未抓取']
+        .filter(Boolean).join(' · '),
       actions: `<button class="btn ghost sm" data-src-toggle="${s.index}">${s.enabled ? '停用' : '启用'}</button>
                 <button class="btn ghost sm" data-src-edit="${s.index}">编辑</button>
                 <button class="btn ghost sm" data-src-del="${s.index}">删除</button>`,
@@ -552,26 +557,75 @@ async function loadSources() {
   }
 }
 
-async function addFeed() {
-  const url = window.prompt('订阅地址（Clash / V2Ray / sing-box 等订阅链接）');
-  if (!url) return;
-  const name = window.prompt('给它起个名字（可留空）') || '';
-  try {
-    await api('/ui/api/feeds', { method: 'POST', body: { url, name, refresh: true } });
-    toast('已添加，正在刷新', 'ok');
-    await loadFeeds();
-  } catch (e) { toast(e.message, 'bad'); }
+/* 打开内联表单。item 为 null 是新增；编辑时地址是脱敏的，所以留空即「不改地址」。 */
+function openSrcForm(kind, item) {
+  const isFeed = kind === 'feed';
+  const form = $(isFeed ? '#feedForm' : '#sourceForm');
+  // 两个表单互斥：打开一个就收起另一个，免得同时挂两条半成品
+  $(isFeed ? '#sourceForm' : '#feedForm').hidden = true;
+  srcState[isFeed ? 'source' : 'feed'] = null;
+  srcState[kind] = item || {};
+  form.hidden = false;
+  const url = form.querySelector('input[name=url]');
+  const name = form.querySelector('input[name=name]');
+  name.value = item ? (item.name || '') : '';
+  url.value = '';
+  url.placeholder = item ? '留空表示不改地址' : (isFeed
+    ? 'https://…（Clash / V2Ray / sing-box 订阅链接）'
+    : 'https://…（纯文本、JSON 或订阅地址）');
+  const err = form.querySelector('.form-err');
+  err.textContent = '';
+  (item ? name : url).focus();
 }
 
-async function addSource() {
-  const url = window.prompt('抓取源地址（纯文本 / JSON / Clash 订阅都行）');
-  if (!url) return;
-  const name = window.prompt('名称（可留空）') || '';
+function closeSrcForm(kind) {
+  const form = $(kind === 'feed' ? '#feedForm' : '#sourceForm');
+  form.hidden = true;
+  srcState[kind] = null;
+}
+
+async function submitSrcForm(kind) {
+  const isFeed = kind === 'feed';
+  const form = $(isFeed ? '#feedForm' : '#sourceForm');
+  const err = form.querySelector('.form-err');
+  const name = form.querySelector('input[name=name]').value.trim();
+  const url = form.querySelector('input[name=url]').value.trim();
+  const editing = srcState[kind];
+  err.textContent = '';
+  if (!editing && !url) { err.textContent = '先填地址'; return; }
+  if (url && !/^https?:\/\//i.test(url)) { err.textContent = '地址要以 http:// 或 https:// 开头'; return; }
   try {
-    await api('/ui/api/sources', { method: 'POST', body: { url, name, parser: 'auto', protocol: 'http' } });
-    toast('已添加', 'ok');
-    await loadSources();
-  } catch (e) { toast(e.message, 'bad'); }
+    if (isFeed) {
+      if (editing) {
+        const body = { id: editing.id };
+        if (name) body.name = name;
+        if (url) body.url = url;
+        if (!body.name && !body.url) { err.textContent = '名称和地址都没改'; return; }
+        await api('/ui/api/feeds', { method: 'PATCH', body });
+        toast('已保存', 'ok');
+      } else {
+        await api('/ui/api/feeds', { method: 'POST', body: { url, name, refresh: true } });
+        toast('已添加，正在刷新节点', 'ok');
+      }
+      closeSrcForm('feed');
+      await loadFeeds();
+    } else {
+      const body = { name, url };
+      if (editing) {
+        body.index = editing.index;
+        if (!url) delete body.url;          // 不改地址就别传，服务端沿用原值
+      } else {
+        body.parser = 'auto';
+        body.protocol = 'http';
+      }
+      await api('/ui/api/sources', { method: editing ? 'PATCH' : 'POST', body });
+      toast('已保存', 'ok');
+      closeSrcForm('source');
+      await loadSources();
+    }
+  } catch (e) {
+    err.textContent = e.message;
+  }
 }
 
 function bindSourceActions() {
@@ -585,12 +639,8 @@ function bindSourceActions() {
     });
     if (t.dataset.feedEdit) return run(async () => {
       const d = await api('/ui/api/feeds');
-      const f = (d.feeds || []).find(x => x.id === t.dataset.feedEdit) || {};
-      const name = window.prompt('订阅名称', f.name || '');
-      if (name === null) return;
-      await api('/ui/api/feeds', { method: 'PATCH', body: { id: t.dataset.feedEdit, name } });
-      toast('已改名', 'ok');
-      await loadFeeds();
+      const f = (d.feeds || []).find(x => x.id === t.dataset.feedEdit);
+      if (f) openSrcForm('feed', f);
     });
     if (t.dataset.feedDel) return run(async () => {
       if (!window.confirm('移除这条订阅？由它导入的节点会从池里清掉。')) return;
@@ -604,23 +654,26 @@ function bindSourceActions() {
     if (t.dataset.srcEdit) return run(async () => {
       const d = await api('/ui/api/sources');
       const s = (d.items || []).find(x => String(x.index) === t.dataset.srcEdit);
-      if (!s) return;
-      const name = window.prompt('名称', s.name || '');
-      if (name === null) return;
-      const url = window.prompt('来源地址（http / https）');
-      if (!url) return;
-      await api('/ui/api/sources', { method: 'PATCH', body: {
-        index: Number(s.index), name: name || s.name, url, parser: s.parser, protocol: s.protocol } });
-      toast('已保存', 'ok');
-      await loadSources();
+      if (s) openSrcForm('source', s);
     });
     if (t.dataset.srcDel) return run(async () => {
       if (!window.confirm('删除这条抓取源？')) return;
       await api('/ui/api/sources?index=' + t.dataset.srcDel, { method: 'DELETE' });
       await loadSources();
     });
+    if (t.dataset.cancelForm) {
+      e.preventDefault();
+      closeSrcForm(t.dataset.cancelForm);
+    }
+  });
+  $('#btnFeedAdd').onclick = () => openSrcForm('feed', null);
+  $('#btnSourceAdd').onclick = () => openSrcForm('source', null);
+  ['feed', 'source'].forEach(kind => {
+    const form = $(kind === 'feed' ? '#feedForm' : '#sourceForm');
+    form.addEventListener('submit', (e) => { e.preventDefault(); submitSrcForm(kind); });
   });
 }
+
 
 /* ---------------- 导入 ---------------- */
 async function detectImport() {

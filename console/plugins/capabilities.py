@@ -25,7 +25,9 @@ from core import state as runtime_state
 from core import store
 from core import webproxy as core_web
 
-REGISTRY = caps.REGISTRY
+# 动态取注册表：注册表是进程级的，测试里会换成全新的实例，别名会指向旧对象
+def _registry():
+    return caps.REGISTRY
 
 
 def _rows(pool, limit=20, protocol="", country="", alive="", sort="score"):
@@ -63,7 +65,7 @@ def apply(ctx, config):
     mine = []
 
     def _add(cap):
-        mine.append(REGISTRY.add(cap).id)
+        mine.append(_registry().add(cap).id)
         return cap
 
     def cap_status(args, _ctx):
@@ -311,7 +313,7 @@ def apply(ctx, config):
     # 插件卸载时把注册过的能力一并摘掉（与路由同生命周期）
     def _unregister(_=None):
         for cid in mine:
-            REGISTRY.remove(cid)
+            _registry().remove(cid)
 
     ctx.effect(lambda: None, _unregister)
 
@@ -319,8 +321,8 @@ def apply(ctx, config):
     def list_caps(c):
         surface = c["query"].get("surface") or ""
         return json_res({"schema": "relay.capabilities.v1",
-                         "items": [x.to_dict() for x in REGISTRY.list(surface=surface or None)],
-                         "stats": REGISTRY.stats})
+                         "items": [x.to_dict() for x in _registry().list(surface=surface or None)],
+                         "stats": _registry().stats})
 
     def call_cap(c):
         cap_id = c["params"]["id"]
@@ -336,13 +338,13 @@ def apply(ctx, config):
                 return error_res("bad_json", "请求体必须是对象")
             args.update({k: v for k, v in c["query"].items() if k not in args})
         try:
-            data = REGISTRY.call(cap_id, args, {"app": app, "surface": "http"})
+            data = _registry().call(cap_id, args, {"app": app, "surface": "http"})
         except caps.CapabilityError as e:
             return error_res(e.code, e.message, status=e.status)
         return json_res({"ok": True, "capability": cap_id, "data": data})
 
     def ui_manifest(c):
-        body = REGISTRY.manifest("ui")
+        body = _registry().manifest("ui")
         if isinstance(body, dict):
             from config import APP_VERSION
             body.setdefault("version", APP_VERSION)
@@ -395,7 +397,7 @@ def apply(ctx, config):
     ctx.effect(lambda: router.add("GET", "/api/v1/ui/manifest", ui_manifest), lambda off: off())
     ctx.effect(lambda: router.add("GET", "/api/v1/events", events), lambda off: off())
 
-    ctx.set_service("capabilities", REGISTRY)
+    ctx.set_service("capabilities", _registry())
 
 
 PLUGIN = {

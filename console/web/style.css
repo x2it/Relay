@@ -674,3 +674,16 @@ input[type="checkbox"]:checked::after { content: ""; width: 8px; height: 4px; bo
 .src-row .acts { display: flex; gap: 4px; flex: none; }
 .src-row.off .nm, .src-row.off .meta { opacity: .55; }
 .src-empty { color: var(--fg-faint); font-size: 12.5px; padding: 14px 0; }
+
+/* 来源清单的内联表单：紧贴清单出现，两行放得下（窄屏自动折行），错误就地提示 */
+.src-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  padding: 10px 0 2px; border-top: 1px solid var(--line); margin-top: 8px; }
+.src-form input {
+  flex: 1 1 150px; min-width: 0; height: 32px; padding: 0 10px; font-size: 12.5px;
+  background: var(--card-2); border: 1px solid var(--line-soft); border-radius: 8px;
+  color: var(--fg); transition: border-color .15s;
+}
+.src-form input::placeholder { color: var(--fg-faint); }
+.src-form input:focus { outline: none; border-color: color-mix(in srgb, var(--pri) 55%, transparent); }
+.src-form .form-err { flex: 1 1 100%; margin: 2px 0 0; color: var(--bad); font-size: 12px; min-height: 0; }
+.src-form .form-err:empty { display: none; }

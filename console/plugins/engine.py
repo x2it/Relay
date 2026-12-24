@@ -18,7 +18,9 @@ from console.api import error_res, json_res
 from core import capabilities as caps
 from core.engine import ENGINE
 
-REGISTRY = caps.REGISTRY
+# 动态取注册表：注册表是进程级的，测试里会换成全新的实例，别名会指向旧对象
+def _registry():
+    return caps.REGISTRY
 
 
 def apply(ctx, config):
@@ -70,7 +72,7 @@ def apply(ctx, config):
     mine = []
 
     def _add(cap):
-        REGISTRY.add(cap)
+        _registry().add(cap)
         mine.append(cap.id)
         return cap
 
@@ -115,7 +117,7 @@ def apply(ctx, config):
 
     def _unregister(_=None):
         for cid in mine:
-            REGISTRY.remove(cid)
+            _registry().remove(cid)
 
     ctx.effect(lambda: None, _unregister)
 

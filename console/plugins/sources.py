@@ -14,7 +14,9 @@ from console.api import error_res, json_res
 from core import capabilities as caps
 from core import store as core_store
 
-REGISTRY = caps.REGISTRY
+# 动态取注册表：注册表是进程级的，测试里会换成全新的实例，别名会指向旧对象
+def _registry():
+    return caps.REGISTRY
 
 PARSERS = ("auto", "plain", "clash", "v2ray", "surge", "quantumult", "json")
 PROTOCOLS = ("http", "https", "socks4", "socks5", "vmess", "vless", "trojan", "ss", "ssr", "hysteria2", "tuic")
@@ -82,7 +84,7 @@ def apply(ctx, config):
     mine = []
 
     def _add(cap):
-        REGISTRY.add(cap)
+        _registry().add(cap)
         mine.append(cap.id)
         return cap
 
@@ -110,7 +112,7 @@ def apply(ctx, config):
         src = _clean(body)
         items = _list()
         if any((s.get("url") or "") == src["url"] for s in items):
-            return error_res("duplicate_source", "这个地址已经在列表里了", 409)
+            return error_res("duplicate_source", "这个地址已经在列表里了", status=409)
         src.update({"mirrors": [], "timeout": 20_000, "enabled": True,
                     "last_status": "N", "last_count": 0, "last_fetched_at": 0})
         items.append(src)
@@ -129,10 +131,17 @@ def apply(ctx, config):
         items = _list()
         idx = body.get("index")
         if not isinstance(idx, int) or not (0 <= idx < len(items)):
-            return error_res("not_found", "没有这一条抓取源", 404)
-        src = _clean(body)
+            return error_res("not_found", "没有这一条抓取源", status=404)
+        # 部分更新：界面上的地址是脱敏的，改个名字不该逼人把地址重打一遍。
+        # 缺省字段一律沿用原值，只有显式传了才校验。
+        cur = items[idx]
+        merged = {"name": body.get("name", cur.get("name")),
+                  "url": body.get("url", cur.get("url")),
+                  "parser": body.get("parser", cur.get("parser")),
+                  "protocol": body.get("protocol", cur.get("protocol"))}
+        src = _clean(merged)
         if any(i != idx and (s.get("url") or "") == src["url"] for i, s in enumerate(items)):
-            return error_res("duplicate_source", "这个地址已经在列表里了", 409)
+            return error_res("duplicate_source", "这个地址已经在列表里了", status=409)
         items[idx].update(src)
         if "enabled" in body:
             items[idx]["enabled"] = bool(body["enabled"])
@@ -144,7 +153,7 @@ def apply(ctx, config):
         items = _list()
         idx = body.get("index")
         if not isinstance(idx, int) or not (0 <= idx < len(items)):
-            return error_res("not_found", "没有这一条抓取源", 404)
+            return error_res("not_found", "没有这一条抓取源", status=404)
         items[idx]["enabled"] = bool(body.get("enabled", not items[idx].get("enabled", True)))
         _save(items)
         return json_res({"ok": True, "enabled": items[idx]["enabled"]}, 200)
@@ -155,10 +164,10 @@ def apply(ctx, config):
         try:
             idx = int(raw)
         except (TypeError, ValueError):
-            return error_res("invalid_source", "缺少 index", 400)
+            return error_res("invalid_source", "缺少 index", status=400)
         items = _list()
         if not (0 <= idx < len(items)):
-            return error_res("not_found", "没有这一条抓取源", 404)
+            return error_res("not_found", "没有这一条抓取源", status=404)
         gone = items.pop(idx)
         _save(items)
         return json_res({"ok": True, "removed": gone.get("name"), "total": len(items)}, 200)

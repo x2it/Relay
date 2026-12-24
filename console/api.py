@@ -115,7 +115,14 @@ def _reason(code: int) -> str:
 
 
 def error_res(code: str, message: str, detail: str = "", status: int = 400) -> Response:
-    """v1 统一错误信封：{error:{code,message,detail}}。"""
+    """v1 统一错误信封：{error:{code,message,detail}}。
+
+    注意第三个位置是 detail（给人看的补充），状态码必须用 `status=` 传。
+    这两者都是「一串数字长相」的东西，历史上真被传错成一堆 400，
+    响应里还多出一个 `"detail": 409`——所以这里直接挡死。
+    """
+    if isinstance(detail, int):
+        raise TypeError("error_res: 状态码请用 status= 传，第三个位置是 detail")
     body = {"error": {"code": code, "message": message}}
     if detail:
         body["error"]["detail"] = detail

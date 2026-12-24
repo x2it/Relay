@@ -12,7 +12,9 @@ from console.api import error_res, json_res
 from core import capabilities as caps
 from core import feeds as core_feeds
 
-REGISTRY = caps.REGISTRY
+# 动态取注册表：注册表是进程级的，测试里会换成全新的实例，别名会指向旧对象
+def _registry():
+    return caps.REGISTRY
 
 
 def _payload(c) -> dict:
@@ -30,7 +32,7 @@ def apply(ctx, config):
     mine = []
 
     def _add(cap):
-        REGISTRY.add(cap)
+        _registry().add(cap)
         mine.append(cap.id)
         return cap
 
@@ -104,7 +106,7 @@ def apply(ctx, config):
         if not fid:
             return error_res("bad_request", "缺少 id", status=400)
         ok = core_feeds.remove(fid)
-        return json_res({"removed": ok}) if ok else error_res("not_found", "订阅不存在", 404)
+        return json_res({"removed": ok}) if ok else error_res("not_found", "订阅不存在", status=404)
 
     def update_route(c):
         """就地改名称/地址：机场换域名、token 重置时不必删了重加。"""
@@ -134,7 +136,7 @@ def apply(ctx, config):
         else:
             enabled = c["query"].get("enabled") in ("1", "true")
         ok = core_feeds.set_enabled(fid, enabled)
-        return json_res({"updated": ok}) if ok else error_res("not_found", "订阅不存在", 404)
+        return json_res({"updated": ok}) if ok else error_res("not_found", "订阅不存在", status=404)
 
     for method, path, fn in (
         ("GET", "/api/feeds", list_route),
@@ -148,7 +150,7 @@ def apply(ctx, config):
 
     def _unregister(_=None):
         for cid in mine:
-            REGISTRY.remove(cid)
+            _registry().remove(cid)
 
     ctx.effect(lambda: None, _unregister)
 

@@ -303,7 +303,14 @@
               <span class="hint">导入你自己的订阅，地址只留本机</span>
               <div class="head-actions"><button class="btn ghost sm" id="btnFeedAdd">添加</button></div>
             </div>
-            <div id="feedList" class="src-list"><div class="empty">还没有订阅，点右上角「添加」</div></div>
+                        <div id="feedList" class="src-list"><div class="empty">还没有订阅，点右上角「添加」</div></div>
+            <form class="src-form" id="feedForm" hidden>
+              <input name="name" type="text" placeholder="名称（可留空）" autocomplete="off">
+              <input name="url" type="text" placeholder="https://…" autocomplete="off" spellcheck="false">
+              <button class="btn primary sm" type="submit">保存</button>
+              <button class="btn ghost sm" type="button" data-cancel-form="feed">取消</button>
+              <p class="form-err"></p>
+            </form>
           </div>
           <div class="card">
             <div class="card-head">
@@ -311,7 +318,14 @@
               <span class="hint">公开节点来源台账，与桌面端同一份</span>
               <div class="head-actions"><button class="btn ghost sm" id="btnSourceAdd">添加</button></div>
             </div>
-            <div id="sourceList" class="src-list"><div class="empty">加载中…</div></div>
+                        <div id="sourceList" class="src-list"><div class="empty">加载中…</div></div>
+            <form class="src-form" id="sourceForm" hidden>
+              <input name="name" type="text" placeholder="名称（可留空）" autocomplete="off">
+              <input name="url" type="text" placeholder="https://…" autocomplete="off" spellcheck="false">
+              <button class="btn primary sm" type="submit">保存</button>
+              <button class="btn ghost sm" type="button" data-cancel-form="source">取消</button>
+              <p class="form-err"></p>
+            </form>
           </div>
         </div>
 
