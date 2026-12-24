@@ -131,6 +131,9 @@ class ProxyRepository(ctx: Context) {
             if (r.okL3 || r.targetKey == "google") add("google")
             if (r.okGithub || r.targetKey == "github") add("github")
             if (r.okFb || r.targetKey == "facebook") add("facebook")
+            // X 走站点键而不是布尔列：验证过一次就把 "x" 留在 lastSitesOk 里，
+            // 下次选路复用结果，不必重复探测。
+            if (r.targetKey == "x") add("x")
             if (r.targetKey?.startsWith("custom:") == true) add(r.targetKey)
             p.lastSitesOk.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { add(it) }
         }
@@ -181,6 +184,7 @@ class ProxyRepository(ctx: Context) {
             it.selected ||
                 it.workCount > 0 ||
                 it.validGoogle || it.validGithub || it.validFacebook ||
+                it.lastSitesOk.split(',').any { k -> k.trim() == "x" } ||
                 it.source?.let { s -> s.contains("sub", true) || s.contains("own", true) } == true
         }
         val protectedIds = protected.map { it.id }.toSet()

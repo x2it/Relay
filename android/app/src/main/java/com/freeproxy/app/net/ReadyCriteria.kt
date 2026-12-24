@@ -82,6 +82,9 @@ fun ProxyInfo.reaches(bar: ReadyBar): Boolean {
         TargetSite.GOOGLE -> validGoogle || "google" in keys
         TargetSite.GITHUB -> validGithub || "github" in keys
         TargetSite.FACEBOOK -> validFacebook || "facebook" in keys
+        // X 没有独立的布尔列（库表只留了 google/youtube/facebook 三个常用位），
+        // 只看实测写入的站点键：targetKey 对预设站就是 site.id，所以是 "x"。
+        TargetSite.X -> "x" in keys
         TargetSite.CUSTOM -> bar.targetKey.isNotBlank() && bar.targetKey in keys
     }
 }

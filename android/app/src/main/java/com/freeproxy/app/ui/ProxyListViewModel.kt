@@ -477,6 +477,8 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 TargetSite.GITHUB -> setOf(QuickChip.GITHUB)
                 TargetSite.CUSTOM -> emptySet()
                 TargetSite.FACEBOOK -> setOf(QuickChip.FACEBOOK)
+                // X 还没有对应的快捷筛选芯片：不自动选中任何芯片，也不假装筛过
+                TargetSite.X -> emptySet()
             }
             scanNotice.value = "已就绪：${best.display()}（${best.latencyMs ?: 0}ms）· 回首页点连接即可"
         } else {
