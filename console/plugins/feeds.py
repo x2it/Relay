@@ -157,7 +157,7 @@ PLUGIN = {
     "id": "feeds",
     "name": "订阅源",
     "version": "1.0.0",
-    "description": "接入自备订阅：脱敏管理、按来源刷新，自备节点优先选路",
+    "description": "导入你自己的订阅，按来源刷新，可选路时优先用",
     "inject": ["router", "pool"],
     "provides": ["feeds"],
     "apply": apply,

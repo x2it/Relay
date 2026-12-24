@@ -118,7 +118,7 @@ PLUGIN = {
     "id": "qr",
     "name": "订阅二维码",
     "version": "1.0.0",
-    "description": "把订阅地址生成二维码，手机客户端扫码导入；依赖订阅服务",
+    "description": "订阅地址转成二维码，手机扫码即导入",
     "inject": ["router", "subs", "app"],
     "provides": ["qr"],
     "apply": apply,

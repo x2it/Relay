@@ -44,7 +44,7 @@ PLUGIN = {
     "id": "quickscan",
     "name": "免费池快筛",
     "version": "1.0.0",
-    "description": "抽样开 HTTPS 隧道，用几十秒判断免费池今天能不能用",
+    "description": "抽样建隧道，几十秒判断今天这批节点能不能用",
     "inject": ["router", "app"],
     "apply": apply,
 }

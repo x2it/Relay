@@ -189,7 +189,7 @@ PLUGIN = {
     "id": "sources",
     "name": "抓取源",
     "version": "1.0.0",
-    "description": "管理公开节点来源：新增、编辑、启停、删除，与桌面端共用一份配置",
+    "description": "公开节点来源台账，可增删改与启停，与桌面端同一份",
     "inject": ["router"],
     "provides": ["sources"],
     "apply": apply,

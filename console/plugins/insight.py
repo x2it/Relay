@@ -149,7 +149,7 @@ PLUGIN = {
     "id": "insight",
     "name": "节点总览",
     "version": "1.0.0",
-    "description": "统计、筛选、评分排序、锁定与删除节点",
+    "description": "节点的统计、筛选、评分排序、锁定与删除",
     "inject": ["router", "pool", "tasks", "app"],
     "provides": ["insight"],
     "apply": apply,

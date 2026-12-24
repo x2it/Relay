@@ -85,7 +85,7 @@ PLUGIN = {
     "id": "probe",
     "name": "抓取与验证",
     "version": "1.0.0",
-    "description": "后台抓取 44 个源、批量验证节点，任务进度可轮询",
+    "description": "批量抓取公开源并验证节点，进度实时可查",
     "inject": ["router", "pool", "tasks", "app"],
     "provides": ["probe"],
     "apply": apply,

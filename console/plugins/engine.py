@@ -124,7 +124,7 @@ PLUGIN = {
     "id": "engine",
     "name": "外接内核",
     "version": "1.0.0",
-    "description": "sing-box 子进程：协议覆盖 REALITY/Hysteria2/TUIC/gRPC，崩溃自动重启",
+    "description": "sing-box 子进程，覆盖 REALITY、Hysteria2、TUIC 与 gRPC，崩溃后自动重启",
     "inject": ["router", "pool", "app"],
     "provides": ["engine"],
     "apply": apply,

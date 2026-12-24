@@ -261,7 +261,7 @@ PLUGIN = {
     "id": "agent",
     "name": "Agent 接口",
     "version": "1.0.0",
-    "description": "能力清单、可验签节点包、联邦交换、MCP 配置",
+    "description": "能力清单、可验签节点包、联邦交换与 MCP 配置",
     "inject": ["router", "pool", "app"],
     "provides": ["identity"],
     "apply": apply,

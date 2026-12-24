@@ -402,7 +402,7 @@ PLUGIN = {
     "id": "capabilities",
     "name": "能力注册表",
     "version": "1.0.0",
-    "description": "一个模块注册一次，HTTP / CLI / MCP / 控制台四处自动生效",
+    "description": "模块注册一次，HTTP、CLI、MCP 与控制台同时生效",
     "inject": ["router", "pool", "tasks", "app"],
     "provides": ["capabilities"],
     "apply": apply,

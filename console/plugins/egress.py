@@ -60,7 +60,7 @@ PLUGIN = {
     "id": "egress",
     "name": "出口自检",
     "version": "1.0.0",
-    "description": "经本软件真实访问目标网站，给出可复核的「能不能上网」结论",
+    "description": "用当前出口真实打开网站，结论可复核",
     "inject": ["router", "app"],
     "apply": apply,
 }

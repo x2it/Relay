@@ -180,7 +180,7 @@ PLUGIN = {
     "id": "subscription",
     "name": "订阅导出",
     "version": "1.1.0",
-    "description": "Clash / Surge / Surfboard / QuantumultX / Shadowrocket / v2rayN / Hiddify / 纯链接",
+    "description": "导出成客户端可直接导入的订阅：Clash、Surge、QuantumultX、v2rayN",
     "inject": ["router", "pool", "app"],
     "provides": ["subs"],
     "apply": apply,

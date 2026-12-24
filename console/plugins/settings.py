@@ -166,7 +166,7 @@ PLUGIN = {
     "id": "settings",
     "name": "配置",
     "version": "1.0.0",
-    "description": "出厂默认值的读取、修改与恢复默认（四个面共用同一份 profile）",
+    "description": "默认值的读取、修改与恢复，四处共用同一份配置",
     "inject": ["router", "app"],
     "provides": ["settings"],
     "apply": apply,

@@ -61,7 +61,7 @@ PLUGIN = {
     "id": "importer",
     "name": "一键导入",
     "version": "1.0.0",
-    "description": "自动识别 Clash / sing-box / Surge / QuantumultX / 链接 / base64 / CSV / 纯 IP 列表",
+    "description": "粘贴什么都能认：Clash、sing-box、Surge、QuantumultX、分享链接、base64",
     "inject": ["router", "pool"],
     "provides": ["importer"],
     "apply": apply,
