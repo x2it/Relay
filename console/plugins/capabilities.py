@@ -93,19 +93,18 @@ def apply(ctx, config):
                 "node_not_usable",
                 "该节点没通过 HTTPS 隧道验证，锁定后浏览器打不开网站；请先「一键连通」或选一个可用节点",
                 409)
-        pool.lock(nid or None)
-        # 落盘：下次启动仍用同一个节点（用户手动指定优先于自动策略）
-        if node is not None:
-            runtime_state.set_selection("locked", runtime_state.node_key(node))
-        else:
-            runtime_state.set_selection("auto")
         srv = getattr(app, "proxy_server", None)
-        if srv is not None:
-            if node is not None:
-                srv.rotator.lock(node)
-            else:
-                srv.rotator.unlock()
-        return {"locked": pool.locked()}
+        from core import selection
+        if node is None:
+            selection.unlock(srv)
+            pool.lock(None)
+            return {"locked": pool.locked()}
+        # 与桌面右键同一套语义：真测隧道 → 锁 → 切内核 → 本地端口自检，失败即回滚
+        ok, detail = selection.lock_to(srv, node)
+        if not ok:
+            raise caps.CapabilityError("node_not_locked", detail, 409)
+        pool.lock(nid)
+        return {"locked": pool.locked(), "detail": detail}
 
     def cap_selection(args, _ctx):
         return runtime_state.summary(pool.all())
@@ -119,17 +118,22 @@ def apply(ctx, config):
             node = pool.find(args.get("id") or "")
             if node is None:
                 raise caps.CapabilityError("not_found", "locked 需要有效的节点 id", 404)
-        sel = runtime_state.set_selection(mode, runtime_state.node_key(node) if node else "")
         srv = getattr(app, "proxy_server", None)
-        if srv is not None:
-            if mode == "locked" and node is not None:
-                srv.rotator.lock(node)
-            elif mode == "fastest":
-                fastest = runtime_state.resolve_fastest(pool.all())
-                if fastest:
-                    srv.rotator.lock(fastest)
+        from core import selection
+        if mode == "locked" and node is not None:
+            # 选路也要落到真实出口：只改指针的话界面说 A、流量还走 B
+            ok, detail = selection.lock_to(srv, node)
+            if not ok:
+                raise caps.CapabilityError("node_not_locked", detail, 409)
+        elif mode == "fastest":
+            fastest = runtime_state.resolve_fastest(pool.all())
+            if fastest:
+                selection.lock_to(srv, fastest, verify=False)
             else:
-                srv.rotator.unlock()
+                selection.unlock(srv)
+        else:
+            selection.unlock(srv)
+        sel = runtime_state.set_selection(mode, runtime_state.node_key(node) if node else "")
         return {"selection": sel, "summary": runtime_state.summary(pool.all())}
 
     def cap_fetch(args, _ctx):

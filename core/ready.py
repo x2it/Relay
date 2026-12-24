@@ -220,16 +220,14 @@ def _probe_encrypted(p: Dict, host: str, timeout: int):
 
 
 def _measure_speed(p: Dict, timeout: int) -> float:
-    """实测吞吐（KB/s）。加密节点走隧道真实下载；明文代理走 requests。"""
-    proto = (p.get("protocol") or "http").lower()
-    if proto in _ENCRYPTED:
-        try:
-            return checker._measure_throughput(p, timeout=timeout)
-        except Exception:
-            return 0.0
-    # 明文代理：复用 checker 的测速能力（它内部用 requests 走代理下载）
+    """实测吞吐（KB/s）。加密与明文共用一份实现：真下载数据，多源轮换。
+
+    以前明文代理走的是 204 探针页（响应体为空），永远得 0，
+    于是「达标」里带速度门槛的判定对明文代理形同虚设。
+    """
+    from core import speedtest
     try:
-        return checker._measure_plain_speed(p, timeout=timeout)
+        return speedtest.measure(p, timeout=max(timeout, 8.0))
     except Exception:
         return 0.0
 

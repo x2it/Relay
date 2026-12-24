@@ -49,7 +49,9 @@ def test_desktop_wires_auto_heal_and_locks_best():
     src = _src("ui", "main_window.py")
     assert "self.server.on_egress_fail = self._on_egress_fail" in src
     assert "self._auto_heal_async" in src and "self._auto_heal_done" in src
-    assert "self.rotator.lock(best)" in src
+    # 自动换出口也要落到真实出口上：走统一的 selection.lock_to（带内核切换），
+    # 而不是只改 rotator 指针——那正是「锁了却打不开」的老问题。
+    assert "selection.lock_to(self.server, best" in src
     assert "ready.find_ready" in src
 
 

@@ -107,12 +107,15 @@ def _latency_text(p):
 
 
 def _speed_text(p):
-    """没测到就写「—」，不要拿 0.0 冒充一个测量结果。"""
-    if not p.get("alive"):
+    """三态：没测过/不可用 → 「—」；测过但所有下载源都失败 → 「未测得」；测到就给数。
+
+    以前两种情况都写「—」，用户看到整列空白只会当成假能力。
+    """
+    if not p.get("last_check") or not p.get("alive"):
         return "—"
     kbps = float(p.get("speed_kbps") or 0)
     if kbps <= 0:
-        return "—"
+        return "未测得"
     return f"{kbps:.0f} KB/s"
 
 
@@ -796,9 +799,10 @@ class MainWindow:
                             activebackground=theme.COLOR_PRIMARY, activeforeground="#ffffff",
                             bd=0, relief="flat", font=(FONT_FAMILY, FONT_SIZE),
                             borderwidth=0, selectcolor=theme.COLOR_PRIMARY)
-        self.menu.add_command(label="锁定此节点", command=self._lock_selected)
-        self.menu.add_command(label="解除锁定", command=self._unlock)
-        self.menu.add_command(label="设为当前上游", command=self._set_current_upstream)
+        # 「锁定此节点」= 让浏览器走这个 IP：真测隧道 + 立刻切内核，
+        # 与旧菜单里那个只改指针的「设为当前上游」是同一条语义，所以合并成一个。
+        self.menu.add_command(label="锁定此节点（用它上网）", command=self._lock_selected)
+        self.menu.add_command(label="解除锁定（回到自动）", command=self._unlock)
         self.menu.add_command(label="单独验证", command=self._on_check_selected)
         self.menu.add_command(label="复制 ip:port", command=self._copy_selected)
         self.menu.add_separator()
@@ -1452,11 +1456,13 @@ class MainWindow:
             self._on_toggle_system_proxy()
         if self.server:
             cur = self.server.rotator.current()
-            if not cur or not store.usable(cur):
-                # 没有出口或出口不达标：直接挑一条已达标的
-                cur = self.server.rotator.lock_best_https()
-            if cur:
+            if self.server.rotator.is_locked() and cur:
+                # 用户锁了节点就是"要用它"：先按它试，不偷偷换人
                 self._engine_apply_blocking(cur)
+            elif not cur or not store.usable(cur):
+                cur = self.server.rotator.lock_best_https()
+                if cur:
+                    self._engine_apply_blocking(cur)
         self.status.set("keepalive", f"正在自检出口 {_host_of(url)}")
         ok, detail = self._ensure_egress(_host_of(url))
         if not ok:
@@ -1695,9 +1701,20 @@ class MainWindow:
             self._start_server()
         pending = getattr(self, "_pending_open", "")
         if alive and self.server:
-            node = self.server.rotator.lock_best_https()
-            if node:
-                self._engine_apply_blocking(node)
+            from core import selection
+            locked = self.server.rotator.locked_proxy()
+            if locked is not None and store.usable(locked):
+                # 显式锁定优先：一键流程只把出口真正切过去，不替用户改主意
+                selection.lock_to(self.server, locked, verify=False)
+            else:
+                node = self.server.rotator.lock_best_https()
+                if node:
+                    self._engine_apply_blocking(node)
+                    if locked is not None:
+                        self.status.set(
+                            "keepalive",
+                            f"锁定的 {locked.get('ip')}:{locked.get('port')} 已不达标，"
+                            f"改用 {node.get('ip')}:{node.get('port')}")
         if pending:
             self._pending_open = ""
             if alive:
@@ -2043,6 +2060,25 @@ class MainWindow:
             messagebox.showerror("启动失败", f"端口 {port} 可能被占用\n{e}")
             self.server = None
             return
+        # 上次锁定的节点：启动时只恢复了 rotator 指针，内核还停在别处。
+        # 这里补上"锁了就走它"——不可用则自动解除，绝不让用户顶着死节点以为在加速。
+        if self.rotator.is_locked():
+            def _adopt():
+                from core import selection
+                try:
+                    _, detail = selection.adopt_existing_lock(self.server)
+                except Exception as exc:  # noqa: BLE001
+                    detail = f"恢复锁定失败：{exc.__class__.__name__}"
+                def back():
+                    self._update_status_bar()
+                    self._update_home_overview()
+                    if detail:
+                        self.status.set("keepalive", detail)
+                try:
+                    self.root.after(0, back)
+                except Exception:
+                    pass
+            threading.Thread(target=_adopt, daemon=True, name="adopt-lock").start()
         # 控制台：同一端口挂 /ui（页面）与 /api/*（接口），无需额外监听
         try:
             from console.api import build_default_app
@@ -2125,58 +2161,6 @@ class MainWindow:
                 return True
             time.sleep(0.15)
         return False
-
-    def _engine_sync(self, force: bool = False):
-        """把出站切到 sing-box 内核，并跟随上游变化重启；无内核则回内置协议栈。
-
-        桌面前端此前只跑内置 Python 协议栈，与 CLI/控制台（走 sing-box）能力不一致：
-        同一台机器、同一个节点，命令行能通、界面不通。这里统一成"协议交内核"。
-        """
-        if not self.server:
-            return
-        try:
-            from core.engine import ENGINE
-        except Exception as e:  # 内核模块坏了不影响代理主功能
-            import logging
-            logging.getLogger(__name__).warning("内核模块加载失败，回退内置协议栈: %s", e)
-            self.status.set("engine", "内核未就绪，已用内置协议栈")
-            return
-        if not getattr(ENGINE, "binary", ""):
-            self.server.set_engine(None)
-            self._engine_key = "native"
-            self.status.set("engine", "内核未安装 · 内置协议栈（仅常见组合）")
-            return
-        cur = self.rotator.current()
-        if not cur:
-            self.server.set_engine(None)
-            self._engine_key = ""
-            return
-        key = "%s://%s:%s" % (cur.get("protocol"), cur.get("ip"), cur.get("port"))
-        if not force and key == getattr(self, "_engine_key", ""):
-            return
-        self._engine_key = key
-        self.status.set("engine", f"内核 sing-box 协商中 · {key}")
-
-        def work(node=cur, k=key):
-            st = ENGINE.start(node)
-
-            def apply():
-                if not self.server or getattr(self, "_engine_key", "") != k:
-                    return
-                if st.running and st.socks:
-                    host, port = st.socks.split(":")
-                    self.server.set_engine((host, int(port)))
-                    self.status.set(
-                        "engine", f"内核 sing-box {st.version or ''} · 出站 {k}".replace("  ", " "))
-                else:
-                    self.server.set_engine(None)
-                    self.status.set("engine", f"内核启动失败，回退内置协议栈：{st.last_error}")
-            try:
-                self.root.after(0, apply)
-            except Exception:
-                pass
-
-        threading.Thread(target=work, daemon=True, name="engine-start").start()
 
     def _stop_server(self):
         self._stop_watchdog()
@@ -2366,9 +2350,8 @@ class MainWindow:
         if not best:
             self.prog_lbl.configure(text=rep.get("message") or f"没有能打开 {host} 的节点")
             return
-        self.rotator.lock(best)
-        from core import state as runtime_state
-        runtime_state.set_selection("locked", runtime_state.node_key(best))
+        from core import selection
+        selection.lock_to(self.server, best, verify=False)
         self.prog_lbl.configure(
             text=f"已自动换出口：{best.get('ip')}:{best.get('port')}"
                  f"（{host} 实测 {int(best.get('latency_ms') or 0)}ms）· 刷新页面即可")
@@ -2377,23 +2360,43 @@ class MainWindow:
         self._force_save()
 
     def _lock_selected(self):
-        sel = self.tree.selection()
-        if not sel:
+        """锁定选中节点 = 让浏览器走它。验证、切内核、自检一次做完（后台线程）。"""
+        idxs = self._selected_indices()
+        if not idxs:
+            messagebox.showinfo("提示", "请先选中要锁定的节点")
             return
-        idx = int(sel[0])
-        if 0 <= idx < len(self.proxies):
-            p = self.proxies[idx]
-            self.rotator.lock(p)
-            from core import state as runtime_state
-            runtime_state.set_selection("locked", runtime_state.node_key(p))
-            self._update_status_bar()
-            self.prog_lbl.configure(text=f"已锁定 {p['ip']}:{p['port']}")
+        p = self.proxies[idxs[0]]
+        addr = f"{p.get('ip')}:{p.get('port')}"
+        self.prog_lbl.configure(text=f"正在确认 {addr} 能不能打开网站…")
+
+        def work():
+            from core import selection
+            try:
+                ok, detail = selection.lock_to(self.server, p)
+            except Exception as exc:  # noqa: BLE001 - 任何异常都要给用户一句人话
+                ok, detail = False, f"锁定失败：{exc.__class__.__name__}: {exc}"
+
+            def back():
+                self._update_status_bar()
+                self._update_home_overview()
+                self.prog_lbl.configure(
+                    text=(f"已锁定 {addr}" if ok else f"未锁定 {addr}"))
+                if ok:
+                    self.status.set("keepalive", detail.split("\n")[0])
+                else:
+                    messagebox.showwarning("没有锁定", detail)
+            try:
+                self.root.after(0, back)
+            except Exception:
+                pass
+
+        threading.Thread(target=work, daemon=True, name="lock-node").start()
 
     def _unlock(self):
-        self.rotator.unlock()
-        from core import state as runtime_state
-        runtime_state.set_selection("auto")
+        from core import selection
+        selection.unlock(self.server)
         self._update_status_bar()
+        self._update_home_overview()
         self.prog_lbl.configure(text="已解除锁定，恢复自动切换")
 
     def _open_rules(self):
