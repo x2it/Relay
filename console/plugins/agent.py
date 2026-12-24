@@ -89,7 +89,10 @@ def apply(ctx, config):
             "generated_at": int(time.time()),
         }
         body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
-        tag = etag_for(body)
+        # ETag 不能算进 generated_at：那是"这一秒"的时间戳，等于每次请求都换指纹，
+        # 条件请求永远命不中 304，缓存形同虚设。
+        stable = {k: v for k, v in payload.items() if k != "generated_at"}
+        tag = etag_for(json.dumps(stable, ensure_ascii=False, default=str).encode("utf-8"))
         if (c["headers"].get("if-none-match") or "") == tag:
             return Response(b"", 304, "application/json", [("ETag", tag)])
         return Response(body, 200, "application/json; charset=utf-8", [("ETag", tag)])
