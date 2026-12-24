@@ -163,6 +163,20 @@ class ThemeService:
                             w.itemconfigure(item, **{opt: pal[role]})
             except Exception:
                 pass
+        # Treeview 的行 tag 是实例级颜色，不跟 ttk style 走，必须单独重设，
+        # 否则浅色主题下会留下深色斑马纹（黑条白字）。
+        if isinstance(w, tk.Text):
+            try:
+                from ui.style import apply_text_tags
+                apply_text_tags(w)
+            except Exception as exc:
+                print(f"[theme] text tags failed: {exc}")
+        if isinstance(w, ttk.Treeview):
+            try:
+                from ui.style import apply_tree_tags
+                apply_tree_tags(w)
+            except Exception as exc:
+                print(f"[theme] tree tags failed: {exc}")
         # 普通 tk 控件：迁移颜色选项（ttk 控件没有实例颜色选项，由 style 负责）
         if isinstance(w, ttk.Widget):
             return

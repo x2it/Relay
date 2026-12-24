@@ -11,7 +11,7 @@ from config import (APP_VERSION, BRAND_NAME, BRAND_REPO, BRAND_SITE, BRAND_TAGLI
                     BRAND_URL, FONT_FAMILY, FONT_SIZE,
                     MODE_LABELS,
                     theme)
-from ui.style import (LinkLabel, apply_style, RoundedButton, StatusBar, Card, Icon, NavItem,
+from ui.style import (LinkLabel, apply_style, apply_tree_tags, apply_text_tags, RoundedButton, StatusBar, Card, Icon, NavItem,
                       TermLine, RelayEntry, BrandMark, SectionTitle)
 from ui import theme_service
 from ui import notify as ui_notify
@@ -380,10 +380,7 @@ class MainWindow:
                         foreground=theme.COLOR_TEXT,
                         fieldbackground=theme.COLOR_CARD,
                     )
-                    w.tag_configure("odd", background=theme.COLOR_ROW_ALT)
-                    w.tag_configure("selected",
-                                    background=theme.COLOR_PRIMARY_SOFT,
-                                    foreground=theme.COLOR_PRIMARY)
+                    apply_tree_tags(w)
                 except Exception:
                     pass
             elif cls == "TCombobox":
@@ -760,10 +757,7 @@ class MainWindow:
             anchor = "e" if c in ("idx", "port", "latency", "speed") else "w"
             self.tree.column(c, width=COL_WIDTH[c], minwidth=COL_WIDTH[c] - 18,
                              anchor=anchor, stretch=(c in COL_STRETCH))
-        self.tree.tag_configure("ok", foreground=theme.COLOR_GOOD)
-        self.tree.tag_configure("bad", foreground=theme.COLOR_BAD)
-        self.tree.tag_configure("alt", background=theme.COLOR_ROW_ALT)
-        self.tree.tag_configure("hover", background=theme.COLOR_ROW_HOVER)
+        apply_tree_tags(self.tree)
 
         vsb = ttk.Scrollbar(tw, orient="vertical", command=self.tree.yview)
         hsb = ttk.Scrollbar(tw, orient="horizontal", command=self.tree.xview)
@@ -797,7 +791,7 @@ class MainWindow:
 
         # 右键菜单
         self.menu = tk.Menu(self.root, tearoff=0, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
-                            activebackground=theme.COLOR_PRIMARY, activeforeground="#ffffff",
+                            activebackground=theme.COLOR_PRIMARY, activeforeground=theme.COLOR_ON_PRIMARY,
                             bd=0, relief="flat", font=(FONT_FAMILY, FONT_SIZE),
                             borderwidth=0, selectcolor=theme.COLOR_PRIMARY)
         # 「锁定此节点」= 让浏览器走这个 IP：真测隧道 + 立刻切内核，
@@ -1765,12 +1759,7 @@ class MainWindow:
                       relief="flat", wrap="word", padx=14, pady=12,
                       spacing1=3, spacing3=3)
         log.pack(side="left", fill="both", expand=True)
-        # 彩色 tag
-        log.tag_configure("pass", foreground=theme.COLOR_PRIMARY)
-        log.tag_configure("fail", foreground="#e74c3c")
-        log.tag_configure("warn", foreground="#f39c12")
-        log.tag_configure("dim", foreground=theme.COLOR_TEXT_MUTED)
-        log.tag_configure("h", foreground=theme.COLOR_TEXT, font=(FONT_FAMILY, FONT_SIZE, "bold"))
+        apply_text_tags(log)
         vsb = ttk.Scrollbar(log_wrap, orient="vertical", command=log.yview)
         log.configure(yscrollcommand=vsb.set, state="disabled")
         vsb.pack(side="right", fill="y")
@@ -2111,9 +2100,9 @@ class MainWindow:
             print(f"[console] attach failed: {e}")
         self.btn_toggle.rebuild("停止本地代理", kind="danger")
         self.btn_toggle.kind = "danger"
-        self.btn_toggle._fill = "#e5484d"
-        self.btn_toggle._fill_hover = "#c93a3f"
-        self.btn_toggle.itemconfigure(self.btn_toggle._shape, fill="#e5484d")
+        self.btn_toggle._fill = theme.COLOR_DANGER_STRONG
+        self.btn_toggle._fill_hover = theme.COLOR_DANGER_STRONG_HOVER
+        self.btn_toggle.itemconfigure(self.btn_toggle._shape, fill=theme.COLOR_DANGER_STRONG)
         self.status.set_dot(theme.COLOR_GOOD)
         self.status.set("local", f"本地代理 {host}:{port} 运行中")
         self._start_watchdog()

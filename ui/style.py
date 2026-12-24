@@ -269,6 +269,66 @@ class DialogTitle(tk.Frame):
             self._sub.configure(bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED)
 
 
+# Treeview 的「行 tag」颜色是**实例级**配置，不归 ttk style 管：
+# 换主题时 style 全刷了，行 tag 还是旧theme里的深色，于是浅色主题下出现
+# 一条条黑底白字的斑马纹。所以这里给出一份「tag -> 语义色」的唯一映射，
+# 建表时和换肤时都调同一个函数，不允许各处手写颜色。
+TREE_TAG_ROLES = {
+    "alt": {"background": "COLOR_ROW_ALT"},
+    "odd": {"background": "COLOR_ROW_ALT"},
+    "hover": {"background": "COLOR_ROW_HOVER"},
+    "ok": {"foreground": "COLOR_GOOD"},
+    "bad": {"foreground": "COLOR_BAD"},
+    "warn": {"foreground": "COLOR_WARN"},
+    "selected": {"background": "COLOR_PRIMARY_SOFT",
+                 "foreground": "COLOR_PRIMARY"},
+}
+
+
+def apply_tree_tags(tree) -> None:
+    """把行 tag 的颜色按当前主题重设一遍（建表后、每次换肤后都调）。"""
+    for tag, opts in TREE_TAG_ROLES.items():
+        conf = {}
+        for opt, role in opts.items():
+            val = getattr(theme, role, None)
+            if val:
+                conf[opt] = val
+        if conf:
+            try:
+                tree.tag_configure(tag, **conf)
+            except Exception:
+                pass
+
+
+# Text 的彩色 tag 同样是实例级的，换肤后不会自动跟着变（诊断日志会留着
+# 旧主题的深色文字）。与 Treeview 一样，集中一份映射、建好和换肤都调它。
+TEXT_TAG_ROLES = {
+    "pass": {"foreground": "COLOR_PRIMARY"},
+    "fail": {"foreground": "COLOR_BAD"},
+    "warn": {"foreground": "COLOR_WARN"},
+    "dim": {"foreground": "COLOR_TEXT_MUTED"},
+    "h": {"foreground": "COLOR_TEXT"},
+}
+
+
+def apply_text_tags(widget) -> None:
+    for tag, opts in TEXT_TAG_ROLES.items():
+        conf = {}
+        for opt, role in opts.items():
+            val = getattr(theme, role, None)
+            if val:
+                conf[opt] = val
+        if conf:
+            try:
+                widget.tag_configure(tag, **conf)
+            except Exception:
+                pass
+    try:                                   # 粗体是结构，不是颜色，单独设一次
+        widget.tag_configure("h", font=(FONT_FAMILY, FONT_SIZE, "bold"))
+    except Exception:
+        pass
+
+
 def apply_style(root: tk.Tk):
     root.configure(bg=theme.COLOR_BG)
     s = ttk.Style(root)
