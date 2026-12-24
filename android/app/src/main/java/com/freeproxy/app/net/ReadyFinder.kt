@@ -81,8 +81,14 @@ class ReadyFinder(
 
         // 2) 探测：只测还没验证或已过期的，按「更可能可用」排序
         val candidates = withContext(Dispatchers.IO) {
-            repo.getPendingValidation(retestIntervalMs)
-                .asSequence()
+            val pending = repo.getPendingValidation(retestIntervalMs)
+            // 加密节点（订阅导入的付费节点）**强制重测**，不受 TTL 限制。
+            // 原因：历史一次误判 + 30 分钟 TTL 跳过 = 有效节点永久失联。
+            // 真机证据：31 个 SS 节点因历史失败记录被 TTL 跳过，从未真正测过 L2，
+            // 于是「打标 0 / 可用 0」被固化成了历史结论，而不是当前事实。
+            val encrypted = repo.getAll().filter { it.type.isEncryptedNode }
+            val merged = (pending + encrypted).distinctBy { it.id }
+            merged.asSequence()
                 .filter { !it.meetsBar(bar) }
                 .sortedWith(
                     compareByDescending<ProxyInfo> { it.type.isEncryptedNode }
@@ -115,7 +121,10 @@ class ReadyFinder(
         // 才能直接指出问题在哪一层。
         val failReasons = java.util.Collections.synchronizedList(mutableListOf<String>())
 
-        for (chunk in candidates.chunked(minOf(concurrency.coerceIn(1, 32), com.freeproxy.app.vpn.SingBoxManager.MAX_FLEET_NODES))) {
+        // 批次大小 = 内核 fleet 上限：一次把全部候选常驻进同一个内核。
+        // 旧实现按并发数（8）分批 → 每批都要 reload 内核 → 反复重启，
+        // 既打断用户正在用的 VPN 出口，又把前几批的内核日志抹掉。
+        for (chunk in candidates.chunked(com.freeproxy.app.vpn.SingBoxManager.MAX_FLEET_NODES)) {
             scope.ensureActive()
             // 一次性把本批节点常驻内核，探测全程不切换、不打断 VPN
             if (chunk.any { it.type.isEncryptedNode } && !fleetGuard(chunk)) {

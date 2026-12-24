@@ -21,12 +21,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _paths import find_singbox  # noqa: E402
 
 SB = find_singbox() or "/workspace/sing-box-1.14.3-linux-amd64/sing-box"
-NODE = {
-    "type": "shadowsocks", "tag": "node",
-    "server": "waic.normal.main.sys-metric-report.com", "server_port": 21553,
-    "method": "chacha20-ietf-poly1305",
-    "password": "3a7874a3-164b-465e-b595-481c5fdfa1c7",
-}
+# 实测节点从环境变量注入（含凭据，绝不入库）：
+#   RELAY_LAB_NODE='{"server":"...","server_port":8388,"method":"...","password":"..."}'
+_lab_node = os.environ.get("RELAY_LAB_NODE", "")
+if not _lab_node:
+    raise SystemExit("需要 RELAY_LAB_NODE：把一条真实 SS 节点的 JSON 放进环境变量后再跑（凭据不要写进仓库）")
+NODE = dict(type="shadowsocks", tag="node", **json.loads(_lab_node))
 POISON_IP = "203.0.113.9"
 UPSTREAM = ("183.60.83.19", 53)
 POLLUTED = ("google.com", "gstatic.com", "googleapis.com", "httpbin.org",

@@ -287,8 +287,31 @@ class ProxyVpnService : VpnService() {
         val byteArr = ByteArray(1500)
 
         while (!Thread.interrupted()) {
-            val n = fis.read(byteArr)
-            if (n <= 0) continue
+            val n = try {
+                fis.read(byteArr)
+            } catch (e: java.io.IOException) {
+                // stopVpn() 会先 vpnJob.cancel()（异步）再 tun.close()，
+                // 正在阻塞的 read 因此经常被系统以 EBADF 打断——这是**正常停止**，
+                // 不能当成 "VPN start failed" 报给用户，更不能触发 stopSelf 抖动状态。
+                val fdValid = runCatching { tunFd.fileDescriptor.valid() }.getOrDefault(false)
+                val msg = e.message.orEmpty()
+                val expectedStop = !fdValid || msg.contains("EBADF", true) ||
+                    msg.contains("Bad file descriptor", true) ||
+                    msg.contains("Stream closed", true) ||
+                    e is java.nio.channels.ClosedChannelException
+                if (expectedStop) {
+                    VpnStateManager.appendLog(LogLevel.DEBUG, "TUN 读取结束（fd 已关闭）: $msg")
+                    break
+                }
+                VpnStateManager.appendLog(
+                    LogLevel.ERROR,
+                    "TUN 读取失败: ${e.javaClass.simpleName}: $msg (valid=$fdValid)",
+                )
+                throw e
+            }
+            // EOF（-1）说明 fd 已关闭；若 continue 会演化成 100% CPU 忙等循环
+            if (n < 0) break
+            if (n == 0) continue
             bytesIn.addAndGet(n.toLong())
             buf.clear()
             buf.put(byteArr, 0, n)

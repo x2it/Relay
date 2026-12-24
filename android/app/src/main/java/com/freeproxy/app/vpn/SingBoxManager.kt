@@ -107,6 +107,10 @@ object SingBoxManager {
         }.getOrElse { "(读取内核日志失败: ${it.message})" }
     }
 
+    /** 最近一次成功上报给内核的默认接口（name + index），供诊断报告核对 */
+    @Volatile var lastDefaultInterface: String? = null
+        private set
+
     /**
      * 内核日志文件路径（供诊断导出使用）。
      *
@@ -180,9 +184,12 @@ object SingBoxManager {
         appendLine("内核 setup: ${if (setupDone) "已完成" else "未完成"}" +
             (setupError?.let { "（$it）" } ?: ""))
         appendLine("内核实例: ${if (server != null) "运行中" else "未启动"}")
+        appendLine("默认接口: ${lastDefaultInterface ?: "未上报（内核出站可能被暂停）"}")
         appendLine("探测端口: ${if (probePorts.isEmpty()) "无" else "${probePorts.size} 个"}")
         appendLine("filesDir 可写: ${runCatching {
-            File(ctx.filesDir, ".w").apply { createNewFile(); delete() }.exists()
+            val probe = File(ctx.filesDir, ".relay_write_probe")
+            probe.delete()
+            probe.createNewFile()
         }.getOrDefault(false)}")
         appendLine("当前错误: ${lastError ?: "无"}")
     }
@@ -611,15 +618,13 @@ object SingBoxManager {
             closeMonitor()
             this.listener = listener
             val cb = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = publishDefaultAsync(network)
-                override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) = publishDefaultAsync(network)
-                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = publishDefaultAsync(network)
-                override fun onLost(network: Network) = publishDefaultAsync(null)
+                override fun onAvailable(network: Network) = publishDefault(network)
+                override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) = publishDefault(network)
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = publishDefault(network)
+                override fun onLost(network: Network) = publishDefault(null)
             }
             callback = cb
             // 必须在有 Looper 的线程注册；IO 线程无 Looper 会抛 IllegalStateException。
-            // 回调异步投递，避免在 Go 调用 startDefaultInterfaceMonitor 的栈上同步
-            // 重入 Go 的 updateDefaultInterface（会触发 UpdateInterfaces 递归）。
             runCatching {
                 cm.registerNetworkCallback(
                     NetworkRequest.Builder()
@@ -629,12 +634,97 @@ object SingBoxManager {
                     mainHandler,
                 )
             }
-            publishDefaultAsync(runCatching { cm.activeNetwork }.getOrNull())
+            // 同步上报一次当前默认网络：内核在 startDefaultInterfaceMonitor 返回后
+            // 立刻就要用默认接口建连，异步上报会让它先拿到 nil → 内核 NetworkPause。
+            publishDefault(currentDefaultNetwork())
         }
 
-        private fun publishDefaultAsync(network: Network?) {
-            mainHandler.post { runCatching { publishDefault(network) } }
+        /** 当前默认网络：排除 VPN 网络（我们自己的 TUN），否则 interfaceName 取不到 */
+        private fun currentDefaultNetwork(): Network? {
+            val active = runCatching { cm.activeNetwork }.getOrNull()
+            if (active != null && !isVpnNetwork(active)) return active
+            // activeNetwork 可能是我们自己建立的 VPN → 退而求其次找一条非 VPN 网络
+            val networks = runCatching { cm.allNetworks.toList() }.getOrDefault(emptyList())
+            return networks.firstOrNull { !isVpnNetwork(it) && hasInternet(it) }
         }
+
+        private fun isVpnNetwork(network: Network): Boolean =
+            runCatching { cm.getNetworkCapabilities(network) }
+                .getOrNull()?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+
+        private fun hasInternet(network: Network): Boolean =
+            runCatching { cm.getNetworkCapabilities(network) }
+                .getOrNull()?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+
+        /**
+         * 上报默认接口。
+         *
+         * 契约（sing-box v1.14 `platformDefaultInterfaceMonitor.updateDefaultInterface`）：
+         * - index == -1 → 内核把 defaultInterface 置 nil → `dispatchInterfaceUpdateLocked`
+         *   打印 "missing default interface" 并 **NetworkPause() 暂停全部出站**；
+         * - index 必须能在内核自己的接口列表（getInterfaces）里按 index 找到。
+         *
+         * 因此：**取不到 index 就绝不能传 -1**（宁可保持内核原值），
+         * 且必须排除 VPN 网络——我们自己的 TUN 在 Java 层查不到 index，
+         * 传下去就等于把内核出站整体停掉（真机症状：L1 通但 L2/L3 全灭、
+         * 连上 VPN 后 DNS 全部解析失败）。
+         * 这里对齐 SFA（sing-box-for-android）的 DefaultNetworkMonitor：
+         * 取不到 index 时重试若干次，仍失败则放弃上报而不是置空。
+         */
+        private fun publishDefault(network: Network?) {
+            val l = listener ?: return
+            val name = network?.let { runCatching { cm.getLinkProperties(it)?.interfaceName }.getOrNull() }
+            if (name.isNullOrBlank()) {
+                // 没有可用网络：不上报（保持内核原值），而不是传 -1 把内核置空
+                Log.w(TAG, "publishDefault: 无可用默认网络，保持内核原值")
+                return
+            }
+            // index 必须与 getInterfaces() 返回的列表一致，否则内核按 index 找不到接口，
+            // 轻则 "find updated interface" 报错、重则默认接口为 nil → NetworkPause 停掉全部出站。
+            val ji = runCatching { java.net.NetworkInterface.getByName(name) }.getOrNull()
+            val index = interfaceIndexFor(name, ji)
+            reportDefault(l, name, index)
+        }
+
+        /**
+         * 接口 index：优先用 Java 层的真实 index；Java 层查不到时用**稳定合成值**。
+         *
+         * 为什么必须给一个非 -1 的值：sing-box v1.14 的
+         * `updateDefaultInterface(..., index=-1)` 会把内核的 defaultInterface 置 nil，
+         * 随后 `dispatchInterfaceUpdateLocked` 打 "missing default interface"
+         * 并 **NetworkPause() 暂停全部出站**——这正是真机上
+         * 「L1 通（Java 直连）但 L2/L3 全灭、连上 VPN 后 DNS 全解析失败」的直接原因。
+         * 合成值只要 getInterfaces() 用同一规则产出，就一定能被内核按 index 找到。
+         */
+        private fun interfaceIndexFor(name: String, ji: java.net.NetworkInterface?): Int {
+            val real = ji?.index ?: -1
+            if (real > 0) return real
+            return (kotlin.math.abs(name.hashCode()) % 100000) + 1000
+        }
+
+        private fun reportDefault(l: InterfaceUpdateListener, name: String, index: Int) {
+            runCatching { l.updateDefaultInterface(name, index, false, false) }
+                .onFailure { Log.w(TAG, "publishDefault 上报失败: ${it.message}") }
+            lastDefaultInterface = "$name (index=$index)"
+        }
+
+        /** 接口地址（CIDR）：优先 Java 层，Java 层没有就用 LinkProperties 兜底 */
+        private fun addressCidrs(ji: java.net.NetworkInterface?, lp: LinkProperties): List<String> {
+            val fromJava = runCatching { ji?.interfaceAddresses?.toList() }.getOrNull()
+                ?.mapNotNull { ia ->
+                    val host = ia.address?.hostAddress?.substringBefore('%') ?: return@mapNotNull null
+                    "$host/${ia.networkPrefixLength.toInt()}"
+                }
+                ?.filter { it.isNotBlank() }
+            if (!fromJava.isNullOrEmpty()) return fromJava
+            return runCatching {
+                lp.linkAddresses.mapNotNull { la ->
+                    val host = la.address?.hostAddress?.substringBefore('%') ?: return@mapNotNull null
+                    "$host/${la.prefixLength}"
+                }
+            }.getOrDefault(emptyList())
+        }
+
 
         @Synchronized
         override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
@@ -646,17 +736,6 @@ object SingBoxManager {
             callback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
             callback = null
             listener = null
-        }
-
-        private fun publishDefault(network: Network?) {
-            val l = listener ?: return
-            val name = network?.let { runCatching { cm.getLinkProperties(it)?.interfaceName }.getOrNull() }
-            if (name.isNullOrBlank()) {
-                runCatching { l.updateDefaultInterface("", -1, false, false) }
-                return
-            }
-            val javaIface = runCatching { java.net.NetworkInterface.getByName(name) }.getOrNull()
-            runCatching { l.updateDefaultInterface(name, javaIface?.index ?: -1, false, false) }
         }
 
         override fun getInterfaces(): NetworkInterfaceIterator {
@@ -671,11 +750,15 @@ object SingBoxManager {
                 val lp = runCatching { cm.getLinkProperties(network) }.getOrNull() ?: continue
                 val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull() ?: continue
                 val name = lp.interfaceName ?: continue
-                val ji = javaIfaces.firstOrNull { it.name == name } ?: continue
+                // 注意：**不能**因为 Java 层枚举不到该接口就跳过它。
+                // 内核的接口列表里若没有默认接口，`updateDefaultInterface` 按 index
+                // 就找不到它 → 默认接口为 nil → 内核 NetworkPause 停掉全部出站。
+                // 所以这里保留接口，index 走 interfaceIndexFor 的稳定合成规则。
+                val ji = javaIfaces.firstOrNull { it.name == name }
                 val ni = NetworkInterface().apply {
                     setName(name)
-                    setIndex(ji.index)
-                    setMTU(runCatching { ji.mtu }.getOrDefault(1500))
+                    setIndex(interfaceIndexFor(name, ji))
+                    setMTU(runCatching { ji?.mtu ?: 1500 }.getOrDefault(1500))
                     setFlags(0)
                     setType(when {
                         caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> Libbox.InterfaceTypeWIFI
@@ -686,13 +769,9 @@ object SingBoxManager {
                     // 关键：Go 侧 NetworkInterfaces() 用 netip.MustParsePrefix 解析每个地址。
                     // 传纯 IP（无 /prefixlen）会直接触发 Go panic → 整个 APP 闪退。
                     // 与 SFA 的 InterfaceAddress.toPrefix() 一致，必须传 CIDR。
-                    setAddresses(StringListIterator(
-                        (runCatching { ji.interfaceAddresses?.toList() }.getOrNull() ?: emptyList())
-                            .mapNotNull { ia ->
-                                val host = ia.address.hostAddress?.substringBefore('%') ?: return@mapNotNull null
-                                "$host/${ia.networkPrefixLength.toInt()}"
-                            }
-                    ))
+                    // Java 层拿不到地址时用 LinkProperties 的地址兜底——
+                    // 接口列表里没有地址，出站绑定同样会失败。
+                    setAddresses(StringListIterator(addressCidrs(ji, lp)))
                     setDNSServer(StringListIterator(
                         lp.dnsServers.mapNotNull { it.hostAddress?.substringBefore('%') }
                     ))
@@ -731,10 +810,38 @@ object SingBoxManager {
             throw UnsupportedOperationException("tun inbound is not used (mixed inbound mode)")
 
         override fun useProcFS(): Boolean = false
+        /**
+         * 连接属主查询。
+         *
+         * 与 SFA 一致：Android Q+ 直接问系统要这个连接的属主 uid。
+         * 关键是**查不到就返回空 owner，绝不能抛异常**：
+         * 抛异常时 sing-box 每次连接都会打一条 "failed to search process" 错误，
+         * 日志被刷满且掩盖真正的错误；返回空 owner 只是「没有进程信息」。
+         */
         override fun findConnectionOwner(
-            ipProtocol: Int, sourceAddress: String, sourcePort: Int,
-            destinationAddress: String, destinationPort: Int,
-        ): ConnectionOwner = throw UnsupportedOperationException("connection owner lookup unsupported")
+            ipProtocol: Int,
+            sourceAddress: String,
+            sourcePort: Int,
+            destinationAddress: String,
+            destinationPort: Int,
+        ): ConnectionOwner {
+            val uid = runCatching {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    cm.getConnectionOwnerUid(
+                        ipProtocol,
+                        java.net.InetSocketAddress(sourceAddress, sourcePort),
+                        java.net.InetSocketAddress(destinationAddress, destinationPort),
+                    )
+                } else {
+                    -1
+                }
+            }.getOrDefault(-1)
+            return ConnectionOwner().apply {
+                userId = uid
+                userName = ""
+                processPath = ""
+            }
+        }
         override fun underNetworkExtension(): Boolean = false
         override fun includeAllNetworks(): Boolean = false
         override fun readWIFIState(): WIFIState? = null

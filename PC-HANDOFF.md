@@ -27,6 +27,7 @@
 | `bin/sing-box` | 内核二进制（linux-amd64，1.14.10），可直接运行 |
 | `fixtures/sub_clash.yaml` | ★ 用户真实订阅快照（39 节点）。**含节点凭据，仅限本机使用，勿外传** |
 | `tools/diag/pc_baseline.py` | ★ 一键复现 PC 端基线（见 §2） |
+| `tools/diag/mixed_inbound_verify.py` | ★ 复现 Android 独有路径（OkHttp → mixed 入站 → 真 SS 出站），实测 L2/L3 均 200 |
 | `tools/diag/dns_pollution_lab.py` | 国内 DNS 污染对照实验（选择性污染，验证「目标域名是否由境外节点解析」） |
 | `android/` | Android 端 Kotlin + Compose + libbox(gomobile)，含 `app/libs/libbox.aar` |
 | `HANDOFF.md` | 完整证据链：已证实/已排除的根因、代码坐标、版本演进 |
@@ -126,6 +127,28 @@ python3 tools/diag/pc_baseline.py
 | 路由 | `route.final = relay-out`，`auto_detect_interface=true` | `route.final = node`，**不**开 `auto_detect_interface`（Android 上会卡死扫描） |
 | TUN | sing-box 自己开 | **自研** `VpnService` TUN + `mixed` 入站转发 |
 | 出站保护 | 不需要 | `autoDetectInterfaceControl` → `protect(fd)`；`addDisallowedApplication` 已排除本应用 |
+
+---
+
+## 7. ★ Android 端真机根因（已锁定，移植时务必避开这个坑）
+
+真机 v3.3.22 诊断报告给出了决定性证据：**内核反复报 `ERROR network: missing default interface`**，
+且同一时刻所有节点探测失败、连上 VPN 后 DNS 全部解析失败。
+
+源码级因果（sing-box v1.14.3）：
+
+- `route/network.go:497` → `DefaultInterface() == nil` ⇒ `pauseManager.NetworkPause()` **暂停全部出站** + 报错；
+- `experimental/libbox/monitor.go::updateDefaultInterface` → **传 `index = -1` 会把 `defaultInterface` 置 nil**；
+  `index` 必须是 `getInterfaces()` 列表里真实存在的 index。
+
+我们原来的实现正好踩中：`NetworkInterface.getByName()` 在 Android 上常返回 null → 传 -1；
+且 `activeNetwork` 在自研 VPN 起来后就是我们自己的 VPN 网络 → interfaceName 查不到 → 还是 -1。
+
+> **教训（两端通用）**：Android 端凡是「内核自己管接口/出站」的路径，
+> 都必须逐字对照 **SFA**（`sing-box-for-android`）的实现：
+> 排除 VPN 网络、取不到 index 时重试而非置空、上报要同步。
+> PC 端虽然是 CLI 不碰 PlatformInterface，但同一份「探测/出站语义」移植到 Android 时，
+> 这三个坑会原样复现。详见 `HANDOFF.md` §0.0。
 
 已排除的假设（**别重复排查**）：订阅数据/解析错、配置生成错、内核二进制错、
 国内 DNS 污染导致目标域名解析失败、出站环路进 TUN、`protect(fd)` 抛异常打断出站、

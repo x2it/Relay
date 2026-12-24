@@ -7,7 +7,124 @@
 
 ---
 
-## 0.0 ★ 最新进展（2026-12-24 13:50）：v3.3.22 —— 让诊断报告必然有信息
+## 0.0 ★★★ 真机根因已锁定（2026-12-24 14:10，v3.3.22 真机报告）
+
+> 一句话：**我们实现 `PlatformInterface` 的方式违反了 sing-box 的契约，
+> 把内核的默认接口置成了 nil，内核随即 `NetworkPause()` 暂停了全部出站。**
+> 这一条同时解释了「打标 0 / 可用 0」「L1 通但 L2/L3 全灭」「连上 VPN 后网站打不开、DNS 全部解析失败」三个症状。
+
+### 证据（真机 v3.3.22 诊断报告 + 内核日志）
+
+设备：OPPO PHY110 / Android 17 (API 37) / arm64-v8a。
+
+内核日志中反复出现：
+
+```
++0800 2026-12-24 14:09:16 ERROR network: missing default interface
++0800 2026-12-24 14:11:23 ERROR network: missing default interface
+```
+
+对应 App 日志（同一时刻）：
+
+```
+14:09:16 I sing-box fleet started: 8 outbounds, vpnIndex=-1
+14:09:16 D 解析 🇯🇵 日本01[直连] → <node-host> = <node-ip>
+14:09:17 E 探测失败 🇭🇰 香港01[直连] reason=code:400 port=21006 | 内核: ERROR network: missing default interface
+...
+14:09:21 E 探测失败 🇯🇵 日本02[直连] reason=code:502 port=21004 | 内核: ERROR ... dial tcp 147.79.1.132:8443: i/o timeout
+```
+
+以及 VPN 连上之后：
+
+```
+14:10:52 W DNS resolve failed: www.google.com.
+14:10:52 W DNS resolve failed: sgshort.wechat.com.        ← 一秒内 13 条
+14:10:52 E VPN start failed: read failed: EBADF (Bad file descriptor)
+```
+
+### 根因链（sing-box v1.14.3 源码级证据）
+
+1. `route/network.go:497`：
+   ```go
+   defaultInterface := r.interfaceMonitor.DefaultInterface()
+   if defaultInterface == nil {
+       r.pauseManager.NetworkPause()      // ← 暂停整个路由网络！
+       r.logger.Error("missing default interface")
+       return
+   }
+   ```
+2. `experimental/libbox/monitor.go::updateDefaultInterface`：
+   ```go
+   if interfaceIndex32 == -1 {
+       m.defaultInterface = nil            // ← index=-1 直接把默认接口置空
+       ...
+   }
+   newInterface, err := m.networkManager.InterfaceFinder().ByIndex(int(interfaceIndex32))
+   ```
+   → **`index=-1` = 内核默认接口置 nil = 全部出站被暂停**；
+   `ByIndex` 找不到该 index 同样拿不到默认接口。
+
+3. 我们的旧实现（`SingBoxManager.RelayPlatform`）正好踩中：
+   ```kotlin
+   // 旧：取不到 index 就传 -1
+   val javaIface = runCatching { java.net.NetworkInterface.getByName(name) }.getOrNull()
+   runCatching { l.updateDefaultInterface(name, javaIface?.index ?: -1, false, false) }
+   ```
+   - `NetworkInterface.getByName()` 在 Android 上**经常返回 null**（Java 层接口枚举受限）→ index=-1 → 内核置空；
+   - `cm.activeNetwork` 在我们自己的 VPN 起来后**就是 VPN 网络** → `interfaceName` 是我们自己的 TUN 名 → Java 层查不到 → index=-1；
+   - 上报是 `mainHandler.post` **异步**的，而内核在 `startDefaultInterfaceMonitor` 返回后立刻就要用默认接口 → 竞态窗口内默认接口为 nil。
+
+4. 同时 `getInterfaces()` 里 `javaIfaces.firstOrNull { it.name == name } ?: continue`
+   会把「Java 层枚举不到」的接口整个**踢出内核接口列表** →
+   内核按 index 找不到 → 同样拿不到默认接口。
+
+> 对照 **SFA**（`sing-box-for-android`，`bg/DefaultNetworkMonitor.kt`）：
+> 它排除 VPN 网络（`takeUnless(::isVPN)`）、取不到 index 时**重试 10 次**、
+> **绝不传 -1**。我们三条全错。
+
+### v3.3.23 修复清单（本轮）
+
+| # | 问题 | 修法 | 文件 |
+|---|---|---|---|
+| 1 | 上报 index=-1 → 内核置空默认接口 → NetworkPause | 拿不到 index 时用**稳定合成值**（`abs(name.hashCode())%100000+1000`），**永不传 -1**；`getInterfaces()` 用同一规则产出 index | `SingBoxManager.RelayPlatform` |
+| 2 | `activeNetwork` 是我们自己的 VPN 网络 | 排除 `TRANSPORT_VPN`；退而求其次找一条非 VPN 且有 INTERNET 能力的网络 | 同上 |
+| 3 | 上报异步，与内核启动竞态 | `startDefaultInterfaceMonitor` 里**同步**上报一次当前默认网络 | 同上 |
+| 4 | `getInterfaces()` 把接口踢出内核列表 | 不再 `continue` 丢弃接口；地址拿不到时用 `LinkProperties.linkAddresses` 兜底 | 同上 |
+| 5 | `findConnectionOwner` 抛异常 → 每条连接刷一条错误 | Android Q+ 用 `ConnectivityManager.getConnectionOwnerUid`；查不到返回空 owner，**不抛异常** | 同上 |
+| 6 | **有效节点因历史失败 + 30 分钟 TTL 被跳过，从未被真机测过** | 「找可用」对**加密节点强制重测**（不受 TTL 限制） | `ReadyFinder.findReady` |
+| 7 | 分批探测每批都 reload 内核 → 反复重启、打断 VPN、抹掉前几批日志 | 批次大小改为 `MAX_FLEET_NODES`（一次全部常驻，只 reload 一次） | `ReadyFinder` |
+| 8 | 诊断报告里 `filesDir 可写` 判断写反（createNewFile 后 delete 再 exists 恒为 false） | 改用 `createNewFile()` 的返回值 | `SingBoxManager.envSnapshot` |
+| 9 | TUN 读取 EBADF 无从判断成因 | 读失败时记录异常原文 + fd 有效状态；v3.3.24 进一步把关闭 fd 引发的 EBADF 视为正常停止 | `ProxyVpnService.runTunLoop` |
+| 10 | 报告里看不到默认接口状态 | 环境快照新增「默认接口: name (index=N)」 | `SingBoxManager.envSnapshot` |
+
+### 下一轮真机验证的判定标准
+
+1. 内核日志里**不再出现** `ERROR network: missing default interface`；
+2. 环境快照里「默认接口」不为「未上报」；
+3. 「找可用」应把 **39 个加密节点全部重测**（不再只测 10 个）；
+4. 付费订阅的 31 个 SS 节点应出现 `outbound/shadowsocks[n_*]` 的 httpbin 出站记录，
+   并给出 `code:200`（沙箱实测 `http://httpbin.org/ip` 现在返回 200 + origin，站点本身没问题）。
+
+### ★ 附加证据：Android 独有的 mixed 入站路径已在沙箱实测通过
+
+PC 基线走内核 Clash API，Android 走 `OkHttp → sing-box mixed 入站 → 出站`，两者路径不同。
+`python3 tools/diag/mixed_inbound_verify.py` 用真实订阅节点复现后者：
+
+```
+[优选] 490 ms 节点 #8
+[入站] mixed 127.0.0.1:45137 (与 Android OkHttp 探测同路径)
+[200] http://httpbin.org/ip -> { "origin": "209.33.160.105" }
+[200] https://www.google.com/ -> <!doctype html>...
+[内核日志] (无 ERROR)
+```
+
+结论：**L2/L3 请求格式、mixed 入站、出站配置均正确**。真机日志里所有
+`code:400` / `code:502` / `DNS resolve failed` 都是 `missing default interface`
+触发 `NetworkPause()` 后的连带症状，不是探测协议或订阅的问题。
+
+---
+
+## 0.1 v3.3.22：让诊断报告必然有信息
 
 ### 真机 v3.3.21 诊断报告实测为空
 
@@ -51,7 +168,7 @@
 | `ui/screens/CrashLogDialog.kt` | 诊断报告新增「环境快照」段（设备/ABI/内核 setup 状态/端口数/当前错误）；App 日志读**落盘文件**；报告为空时直接给出取证步骤提示 |
 | `ui/screens/KernelSelfCheckDialog.kt`（新增） | 「内核自检」：不依赖任何节点，只回答「sing-box 内核在这台设备上能不能起来」——与依赖节点的链路自检（`SelfTestDialog`）互补 |
 | `ui/screens/SettingsScreen.kt` | 新增「内核自检」入口 |
-| `android/app/build.gradle.kts` | versionCode 37 / versionName 3.3.22 |
+| `android/app/build.gradle.kts` | versionCode 39 / versionName 3.3.24（见 §0.0） |
 
 ### 下一步取证（给用户的话术）
 
@@ -62,7 +179,7 @@
 
 ---
 
-## 0.1 PC 端已实测跑通，差异 100% 在两端实现
+## 0.2 PC 端已实测跑通，差异 100% 在两端实现
 
 ### 基线实测（同一台机器、同一份订阅、同一批节点）
 
@@ -160,13 +277,13 @@ Android 端**必须靠真机观测**收敛最后一步。v3.3.21 已把观测能
 
 ---
 
-## 0.2 一句话现状
+## 0.3 一句话现状
 
 - **PC 端（Python）**：`core/batch_probe.py` 采用「单 sing-box 进程常驻全部节点 + Clash API 并发测真隧道」，
   这是**已验证可用**的成熟架构，CLI 跑同一批订阅节点**出口 IP 正确、目标站 204/200 正常**。
 - **Android 端（Kotlin + libbox）**：2026-12-23 之前是「单节点内核 + 探测/VPN 抢同一个实例」的架构，
   已重构为 fleet 架构，但**用户实测「打标 0 / 可用 0」仍未解决**。
-- 当前 Android 版本：`versionCode 37 / versionName 3.3.22`（`android/app/build.gradle.kts`）。
+- 当前 Android 版本：`versionCode 39 / versionName 3.3.24`（`android/app/build.gradle.kts`）。
 - 建议策略（用户明确要求）：**先让 PC 端智能体把 PC 端跑通，再把成熟方案反向移植到 Android 端**。
   PC 端任务书见 `PC-HANDOFF.md`。
 
@@ -364,7 +481,9 @@ ANDROID_HOME=/opt/android-sdk ./gradlew assembleRelease --console=plain
 | 3.3.19 | fleet 架构 + 平台接口监控 + 通知栏实时网速 + 失败原因可视化（**引入 native panic 闪退**） |
 | 3.3.20 | 修 native panic（CIDR）、回调重入、VPN 出口退化、找可用无响应 |
 | 3.3.21 | **诊断增强**：内核日志落盘 + 三视图日志页（崩溃/内核/诊断报告）+ 失败原因分类统计 + 失败原因带端口 + 节点解析结果记录。**不含行为变更**，用于一锤定音定位 0/39 的最后一环 |
-| **3.3.22** | **取证能力补齐**：运行日志落盘（`AppLog`）+ 进程启动即内核 setup + 环境快照 + 内核日志路径恒可得 + **不再清空内核日志**（原先分批探测会抹掉前几批的失败证据）+ 完整堆栈落盘 + 「内核自检」入口 |
+| 3.3.22 | **取证能力补齐**：运行日志落盘（`AppLog`）+ 进程启动即内核 setup + 环境快照 + 内核日志路径恒可得 + **不再清空内核日志**（原先分批探测会抹掉前几批的失败证据）+ 完整堆栈落盘 + 「内核自检」入口 |
+| 3.3.23 | **★ 根因修复**：默认接口永不传 -1 + 排除 VPN 网络 + 同步上报 + `getInterfaces()` 不丢弃接口 + `findConnectionOwner` 不抛异常 + 加密节点强制重测 + 单批探测 + 默认接口可观测。见 §0.0 |
+| **3.3.24** | **连接稳定性收尾**：`stopVpn()` 异步取消协程后立即关闭 TUN fd 导致的 `read failed: EBADF` 不再误报为「VPN 启动失败」；TUN 读到 EOF(-1) 直接退出循环，消除 100% CPU 忙等 |
 
 ---
 
