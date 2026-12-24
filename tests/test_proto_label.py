@@ -22,3 +22,13 @@ def test_case_and_blank_are_normalised():
     assert proto_label("  ss ") == "SS"
     assert proto_label("") == "—"
     assert proto_label(None) == "—"
+
+
+def test_ui_protocol_order_covers_everything_and_puts_encrypted_first():
+    from core.protocols import ALL_PROTOCOLS, ENCRYPTED_PROTOCOLS, UI_PROTOCOL_ORDER
+
+    assert set(UI_PROTOCOL_ORDER) == set(ALL_PROTOCOLS)
+    assert len(UI_PROTOCOL_ORDER) == len(set(UI_PROTOCOL_ORDER))
+    # 加密协议排在前面：用户选路先看这些
+    head = UI_PROTOCOL_ORDER[:len(ENCRYPTED_PROTOCOLS)]
+    assert set(head) == set(ENCRYPTED_PROTOCOLS)

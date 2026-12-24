@@ -17,7 +17,7 @@ from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog,
                         SourcesDialog, SubscriptionsDialog, SubscriptionDialog, HelpDialog)
 from core import store, fetcher, checker, session
 from core.local_proxy import LocalProxyServer, ProxyRotator, SystemProxyManager
-from core.protocols import (ALL_PROTOCOLS, PROTOCOL_LABELS, ENCRYPTED_PROTOCOLS,
+from core.protocols import (UI_PROTOCOL_ORDER, PROTOCOL_LABELS, ENCRYPTED_PROTOCOLS,
                             proto_label)
 from config import STATUS_LABELS, STATUS_HINT
 
@@ -46,7 +46,7 @@ COLUMNS = ("idx", "status_dot", "ip", "port", "protocol", "https", "country", "a
            "latency", "speed", "source", "last_check")
 COL_HEADERS = {
     "idx": "#", "status_dot": "", "ip": "IP 地址", "port": "端口", "protocol": "协议",
-    "https": "HTTPS", "country": "国家", "anonymity": "匿名度",
+    "https": "达标", "country": "国家", "anonymity": "匿名度",
     "latency": "延迟", "speed": "速度",
     "source": "来源", "last_check": "最后检测",
 }
@@ -643,7 +643,7 @@ class MainWindow:
         tk.Label(filt, text="协议", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         self.proto_var = tk.StringVar(value="全部")
-        proto_choices = ["全部"] + [PROTOCOL_LABELS.get(k, k) for k in ALL_PROTOCOLS]
+        proto_choices = ["全部"] + [PROTOCOL_LABELS.get(k, k) for k in UI_PROTOCOL_ORDER]
         cb_proto = ttk.Combobox(filt, textvariable=self.proto_var, width=13, state="readonly",
                                 values=proto_choices)
         cb_proto.pack(side="left", padx=(4, 12))
@@ -1342,19 +1342,28 @@ class MainWindow:
             m.grab_release()
 
     def _open_site(self, url: str):
-        """经本地代理打开站点：先把链路准备好，再交给默认浏览器。"""
-        import webbrowser
-        if not (self.server and self.server.is_running()):
-            if not messagebox.askyesno("还没启动", "本地代理尚未运行。\n先跑一次「一键连通」，成功后就打开？"):
-                return
+        """经本地代理打开站点：缺什么就自己补齐，用户点一下即可用。"""
+        alive = sum(1 for p in self.proxies if store.usable(p))
+        if not (self.server and self.server.is_running()) or alive == 0:
+            # 一键语义：没验证、没启动、没节点，都在这条路径里自动做完，做完直接开站
+            self._pending_open = url
+            self.status.set("keepalive", f"准备出口中…（{_host_of(url)}）")
             self._on_oneshot()
             return
+        self._finish_open(url)
+
+    def _finish_open(self, url: str):
+        """把出口调到真能打开 url 的状态，再交给默认浏览器。"""
+        import webbrowser
         if not self.sys_proxy_mgr.is_applied:
-            alive = sum(1 for p in self.proxies if store.usable(p))
-            if alive == 0:
-                messagebox.showwarning("没有可用节点", "先「一键连通」验证出可用节点，再打开站点。")
-                return
             self._on_toggle_system_proxy()
+        if self.server:
+            cur = self.server.rotator.current()
+            if not cur or not store.usable(cur):
+                # 没有出口或出口不达标：直接挑一条已达标的
+                cur = self.server.rotator.lock_best_https()
+            if cur:
+                self._engine_apply_blocking(cur)
         self.status.set("keepalive", f"正在自检出口 {_host_of(url)}")
         ok, detail = self._ensure_egress(_host_of(url))
         if not ok:
@@ -1362,7 +1371,7 @@ class MainWindow:
                 "出口不通",
                 "当前上游建不起 HTTPS 隧道，浏览器打不开网站。\n\n"
                 f"自检结果：{detail}\n\n"
-                "已自动尝试其它「已验证 HTTPS 可用」的节点。\n"
+                "已自动尝试其它「已验证可达标」的节点。\n"
                 "请点「一键连通」重新验证一轮（或换一组订阅源）后再打开。")
             return
         self.status.set("keepalive", f"正在打开 {_host_of(url)} · {detail}")
@@ -1392,6 +1401,8 @@ class MainWindow:
                 break
             self.status.set("keepalive",
                             f"出口不通，已切到 {nxt.get('protocol', '')} {nxt.get('ip', '')}")
+            # 换了出口必须等内核也换过去，否则还在用旧节点的 socket，自检必然接着失败
+            self._engine_apply_blocking(nxt)
         return False, last
 
     def _on_quick_config(self):
@@ -1409,9 +1420,24 @@ class MainWindow:
         self._update_sys_proxy_btn()
         self.status.set("keepalive", "已恢复：系统代理关闭，流量回到直连")
 
+    def _owned(self):
+        """自己导入的节点（订阅导入进来的）。一键流程优先只验证这批。
+
+        为什么：抓公开源会把节点池撑到几万个，验证一轮要几十分钟；
+        用户手上明明有几十条自己的节点，却排在几万条公共节点后面等着，等于用不了。
+        """
+        return [p for p in self.proxies if str(p.get("source") or "").startswith("sub:")]
+
     def _on_oneshot(self, force=False):
         """优先复用 1 小时内的可用节点快照；无快照时才抓取、验证、启动本地代理。"""
         if self._busy:
+            return
+        owned = self._owned()
+        if owned:
+            # 有自己的订阅就先验自己的：几十条秒级出结果，不等公共池
+            self._oneshot_phase = "owned"
+            self.prog_lbl.configure(text=f"验证自己导入的 {len(owned)} 个节点…")
+            self._check_with_callback(self._oneshot_after_check, targets=owned)
             return
         snap = [] if force else store.load_snapshot()
         if snap:
@@ -1526,8 +1552,8 @@ class MainWindow:
             "· 首页「订阅导入」粘贴自己的订阅地址，之后一键流程会优先用它\n"
             "· 换一批加密源（ss/vmess/vless/trojan），再用「验证全部」")
 
-    def _check_with_callback(self, cb):
-        targets = self.proxies[:]
+    def _check_with_callback(self, cb, targets=None):
+        targets = list(targets if targets is not None else self.proxies)
         if not targets:
             self._set_busy(False)
             return
@@ -1574,6 +1600,16 @@ class MainWindow:
         self._set_busy(False)
         if not self.server and alive > 0:
             self._start_server()
+        pending = getattr(self, "_pending_open", "")
+        if alive and self.server:
+            node = self.server.rotator.lock_best_https()
+            if node:
+                self._engine_apply_blocking(node)
+        if pending:
+            self._pending_open = ""
+            if alive:
+                self._finish_open(pending)
+                return
         msg = "一键流程完成\n\n"
         if reused:
             msg += f"复用 {reused[1]} 的可用节点快照 {reused[0]} 个，未重新抓取\n"
@@ -1968,6 +2004,35 @@ class MainWindow:
             self.watchdog = None
 
     # ---------------- 外接内核（sing-box） ----------------
+    def _engine_apply_blocking(self, node, timeout: float = 6.0) -> bool:
+        """把内核出站切到指定节点，并等到它真的生效（同步版，供开站自检用）。
+
+        _engine_sync 是异步的：刚锁定新节点时内核 socket 还指着旧节点，
+        立刻按浏览器视角自检必然失败，看起来像"换了节点照样打不开"。
+        """
+        try:
+            from core.engine import ENGINE
+        except Exception:
+            return False
+        if not node or not self.server or not getattr(ENGINE, "binary", ""):
+            return False
+        try:
+            st = ENGINE.start(node)
+        except Exception:
+            return False
+        if not (st.running and st.socks):
+            self.server.set_engine(None)
+            return False
+        host, port = st.socks.split(":")
+        self.server.set_engine((host, int(port)))
+        self._engine_key = "%s://%s:%s" % (node.get("protocol"), node.get("ip"), node.get("port"))
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if self.server.engine_alive():
+                return True
+            time.sleep(0.15)
+        return False
+
     def _engine_sync(self, force: bool = False):
         """把出站切到 sing-box 内核，并跟随上游变化重启；无内核则回内置协议栈。
 
@@ -2348,8 +2413,10 @@ class MainWindow:
         else:
             tail = ("已并入节点池（已落盘）。粘贴的内容没有地址，无法登记为订阅源；"
                     "要能刷新，请用订阅地址导入")
+        total = len(self.proxies)
         messagebox.showinfo("订阅导入",
-                            f"解析 {len(items)} 个节点，新增 {added} 个\n"
+                            f"可识别 {len(items)} 条 · 本次新增 {added} 条 · 节点池合计 {total} 条\n"
+                            "（订阅里协议不支持或字段不全的条目已跳过）\n"
                             + ("\n".join(notes[:3]) + "\n" if notes else "")
                             + tail)
 

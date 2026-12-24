@@ -1517,6 +1517,16 @@ class LocalProxyServer:
         """把出站切到外接内核的 socks5 口；传 None 回到内置协议栈。"""
         self.engine_addr = addr
 
+    def engine_alive(self, timeout: float = 0.6) -> bool:
+        """内核 socks 口是否已经能连上（判断"切内核是否生效"用）。"""
+        if not self.engine_addr:
+            return False
+        try:
+            with socket.create_connection(self.engine_addr, timeout=timeout):
+                return True
+        except OSError:
+            return False
+
     def _connect_via_engine(self, host: str, port: int):
         """经内核 socks5 建立到目标的隧道（内核负责协议/传输/REALITY 等细节）。"""
         if not self.engine_addr:

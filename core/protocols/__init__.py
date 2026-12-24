@@ -11,7 +11,7 @@ from .links import parse_link, parse_subscription, to_share_link
 __all__ = ["TunnelStream", "connect_proxy", "tls_over_stream",
            "parse_link", "parse_subscription", "to_share_link",
            "ENCRYPTED_PROTOCOLS", "TUNNEL_PROTOCOLS", "ALL_PROTOCOLS",
-           "PROTOCOL_LABELS", "proto_label"]
+           "PROTOCOL_LABELS", "proto_label", "UI_PROTOCOL_ORDER"]
 
 # 加密隧道协议（连上服务器后即直达目标站点）
 ENCRYPTED_PROTOCOLS = ("ss", "vmess", "vless", "trojan")
@@ -20,6 +20,8 @@ TUNNEL_PROTOCOLS = ("socks4", "socks5") + ENCRYPTED_PROTOCOLS
 
 # 全部支持的协议（用于 UI 过滤 / 排序）
 ALL_PROTOCOLS = ("http", "https", "socks4", "socks5") + ENCRYPTED_PROTOCOLS
+# 界面筛选项顺序：加密协议在前（选路先看加密），明文上游在后兜底
+UI_PROTOCOL_ORDER = ENCRYPTED_PROTOCOLS + ("http", "https", "socks4", "socks5")
 
 # 协议展示名唯一事实源在 config.py；此处仅转出口，避免双套定义
 from config import PROTOCOL_LABELS as PROTOCOL_LABELS  # noqa: E402
