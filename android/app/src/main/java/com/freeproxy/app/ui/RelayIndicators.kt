@@ -13,8 +13,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 /**
- * 单选/开关指示器：用矢量圆环替代 ASCII 伪图标（docs/16 字形政策）。
- * 语义与叫法见 docs/16 第 5 节「字形政策」，跨端组件映射见 docs/15 第 3.3 节。
+ * 单选/开关指示器：用矢量圆环替代 ASCII 伪图标（docs/03 字形政策）。
+ * 语义与叫法见 docs/03 第 5 节「字形政策」，跨端组件映射见 docs/04 第 3.3 节。
  */
 @Composable
 fun RelayRadio(

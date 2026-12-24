@@ -35,7 +35,7 @@ data class SubscriptionEntity(
     companion object {
         /**
          * 地址脱敏：保留 scheme + host 首段 + 末段文件名，中间 token 一律打码。
-         * 订阅地址里的 token 等同于密码，界面上不能明文铺开（docs/15 隐私要求）。
+         * 订阅地址里的 token 等同于密码，界面上不能明文铺开（docs/04 隐私要求）。
          */
         fun maskUrl(url: String): String {
             val schemeIdx = url.indexOf("://")

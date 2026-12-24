@@ -245,7 +245,7 @@ def usable(p: Dict) -> bool:
     公开源的 HTTP 代理里有一大类「TCP 通、http:// 也通、但 CONNECT 被拒」的节点
     （实测一批 3000 条里 261 条 alive、0 条 https_ok）。它们只能代理明文 http，
     浏览器打开 Google 必然失败。所以「可用」只认 https_ok，alive 只作为内部
-    中间态，不能拿来对用户宣称可用（docs/18 §5 判定标准）。
+    中间态，不能拿来对用户宣称可用（docs/05 §5 判定标准）。
     """
     return bool(p.get("https_ok"))
 

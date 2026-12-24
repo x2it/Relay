@@ -16,7 +16,8 @@ from ui.style import (LinkLabel, apply_style, apply_tree_tags, apply_text_tags, 
 from ui import theme_service
 from ui import notify as ui_notify
 from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog, ShortcutDialog,
-                        SourcesDialog, SubscriptionsDialog, SubscriptionDialog, HelpDialog)
+                        SourcesDialog, SubscriptionsDialog, SubscriptionDialog,
+                        ShareDialog, HelpDialog)
 from core import shortcuts as core_shortcuts
 from core import store, fetcher, checker, session
 from core.local_proxy import LocalProxyServer, ProxyRotator, SystemProxyManager
@@ -869,6 +870,8 @@ class MainWindow:
              lambda: self._open_prefs(RoutingDialog)),
             ("订阅源", "订阅地址 / 上次刷新结果 · 刷新后立即合并并生效",
              self._open_subscriptions),
+            ("对外供应", "把本机节点池当订阅给同一网络的设备 · 开关与钥匙即改即生效",
+             self._open_share),
             ("界面外观", "暗色 / 浅色 · 切换即时生效并记住",
              lambda: self._open_prefs(AppearanceDialog)),
             ("抓取源", "公开节点来源的增删、优先级与抓取状态",
@@ -2254,6 +2257,11 @@ class MainWindow:
             self._stop_server()
             self._start_server()
         self._update_status_bar()
+
+    def _open_share(self):
+        """对外供应：与 Web 控制台分发页同一份实现（core/subserve.py）。"""
+        dlg = ShareDialog(self.root, self.settings)
+        self.root.wait_window(dlg)
 
     def _open_subscriptions(self):
         """配置 · 订阅源：已登记订阅的清单、刷新、停用、移除。

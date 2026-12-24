@@ -61,7 +61,7 @@ import com.freeproxy.app.vpn.RouteMode
 import com.freeproxy.app.vpn.SUGGESTED_EXCLUDED_PACKAGES
 
 /**
- * 设置页：按功能域分层（docs/16），版本号取自 BuildConfig.VERSION_NAME 单一来源。
+ * 设置页：按功能域分层（docs/03），版本号取自 BuildConfig.VERSION_NAME 单一来源。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

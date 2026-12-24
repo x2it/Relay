@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 订阅地址脱敏与命名：订阅地址里的 token 等同密码（docs/15 隐私要求），
+ * 订阅地址脱敏与命名：订阅地址里的 token 等同密码（docs/04 隐私要求），
  * 界面上只允许露出域名与末段文件名。
  */
 class SubscriptionMaskTest {

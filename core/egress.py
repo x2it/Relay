@@ -9,7 +9,7 @@
 
 本模块是全仓唯一的「出口可用性判定」实现：
 - 桌面「诊断」弹窗第 1 节、`Relay.exe --selftest`、Web `/api/v1/egress`、
-  Android `LinkSelfTest` 都按这里的目标清单与判定口径走（docs/18 §14）；
+  Android `LinkSelfTest` 都按这里的目标清单与判定口径走（docs/05 §14）；
 - 只测 **经代理** 的路径，绝不直连，杜绝「本机能直连却报代理可用」的假阳性。
 
 判定口径（与 core/ready.py 的节点级口径区分）

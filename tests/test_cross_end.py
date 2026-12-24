@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""跨端一致性与「无假链接 / 无假描述」守卫（docs/18）。
+"""跨端一致性与「无假链接 / 无假描述」守卫（docs/05）。
 
 不需要 Tk 或 Android SDK，只做源码结构断言，可在 CI 直接跑。
 """
@@ -43,7 +43,7 @@ def test_version_single_source():
 
 
 def test_android_no_ascii_pseudo_glyphs_or_question_marks():
-    """docs/16 字形政策：禁止 ASCII 伪图标与 ?? 地区占位。"""
+    """docs/03 字形政策：禁止 ASCII 伪图标与 ?? 地区占位。"""
     banned = ("[ ]", "[○]", "[●]", "[HOME]", "[LIST]", "[CONF]",
               "> proxy list", "[SCAN]", '"??"')
     for path in _android_sources():
@@ -75,7 +75,7 @@ def test_web_uses_ui_prefix_for_all_assets_and_apis():
 
 
 def test_web_no_implementation_jargon_in_ui():
-    """界面不暴露内部实现术语（docs/18）。"""
+    """界面不暴露内部实现术语（docs/05）。"""
     html = _read(WEB, "index.html")
     assert "Cordis 式可回滚副作用" not in html
     assert "ctx.effect(acquire, release)" not in html
@@ -118,7 +118,7 @@ def test_web_calls_match_backend_routes():
 
 
 def test_android_long_tasks_are_cancellable_and_never_stick():
-    """docs/18 §8：长任务必须可真正取消、状态必复位、单条有硬超时。"""
+    """docs/05 §8：长任务必须可真正取消、状态必复位、单条有硬超时。"""
     vm = _read(ANDROID, "java", "com", "freeproxy", "app", "ui", "ProxyListViewModel.kt")
     # 统一任务入口 + finally 复位
     assert "private fun launchTask(" in vm
@@ -137,7 +137,7 @@ def test_android_long_tasks_are_cancellable_and_never_stick():
 
 
 def test_android_list_is_paginated_and_sorted_off_main_thread():
-    """docs/18 §8：过滤排序不得阻塞主线程，列表必须分页。"""
+    """docs/05 §8：过滤排序不得阻塞主线程，列表必须分页。"""
     vm = _read(ANDROID, "java", "com", "freeproxy", "app", "ui", "ProxyListViewModel.kt")
     assert "withContext(Dispatchers.Default)" in vm
     assert "PAGE_STEP" in vm
@@ -148,7 +148,7 @@ def test_android_list_is_paginated_and_sorted_off_main_thread():
 
 
 def test_android_no_dead_callbacks_or_fake_entries():
-    """docs/18 §9：不允许「参数存在但未接线」的空实现，也不允许空注释占位入口。"""
+    """docs/05 §9：不允许「参数存在但未接线」的空实现，也不允许空注释占位入口。"""
     for path in _android_sources():
         src = io.open(path, encoding="utf-8").read()
         assert "/* Screen 内部控制" not in src, f"{path} 含空实现入口"
@@ -160,7 +160,7 @@ def test_android_no_dead_callbacks_or_fake_entries():
 
 
 def test_satisficing_bar_is_shared_across_ends():
-    """docs/18 §10：目标站点与够用标准两端同口径，且必须「复用优先 + 达标即停」。"""
+    """docs/05 §10：目标站点与够用标准两端同口径，且必须「复用优先 + 达标即停」。"""
     from core import ready as desk
 
     # 桌面端
@@ -184,7 +184,7 @@ def test_satisficing_bar_is_shared_across_ends():
 
 
 def test_android_watchdog_maintains_ready_node():
-    """docs/18 §10：连接后必须维持，失效自动换节点。"""
+    """docs/05 §10：连接后必须维持，失效自动换节点。"""
     wd = _read(ANDROID, "java", "com", "freeproxy", "app", "net", "ReadyWatchdog.kt")
     assert "verifyStillReady" in wd
     assert "readyFromPool" in wd
@@ -206,7 +206,7 @@ def test_ui_exposes_target_site_and_bar_settings():
 
 
 def test_android_has_subscription_domain_like_desktop():
-    """「订阅导入」是动作，「订阅源」是配置域，两端同一套字段与动作（docs/16 §3）。
+    """「订阅导入」是动作，「订阅源」是配置域，两端同一套字段与动作（docs/03 §3）。
 
     桌面端 3.3.4 把重复入口合并成「配置 · 订阅源」；Android 必须同样具备：
     登记表（url 唯一）、刷新/停用/移除、地址脱敏，而不是只有一个导入弹窗。
@@ -256,7 +256,7 @@ def test_subscription_fetch_has_single_implementation():
 
 
 def test_usable_means_https_tunnel_not_merely_alive():
-    """「可用」= 能建 HTTPS 隧道（docs/18 §5 判定标准）。
+    """「可用」= 能建 HTTPS 隧道（docs/05 §5 判定标准）。
 
     公开源里大量节点 TCP 通、http:// 通，但 CONNECT 被拒——浏览器打开 Google 必然失败。
     2026-12-23 实测：3000 条抽样里 alive 261、https_ok 0。把 alive 当「可用」对用户
@@ -310,7 +310,7 @@ def test_android_usable_semantics_match_desktop():
 def test_android_has_no_ascii_pseudo_icons():
     """安卓端不得再用「> 」这类 ASCII 伪图标前缀。
 
-    桌面端 v1 图标规范（ui/style.py、docs/14）只允许 ● ○ ✓ › ▾ ↑ ↓ · ©，
+    桌面端 v1 图标规范（ui/style.py、docs/01）只允许 ● ○ ✓ › ▾ ↑ ↓ · ©，
     并明确禁止 [x]/[ ] 与 "> " 这类伪图标——它们跨字体错位，是"界面像拼凑"的根因。
     安卓历史上把 "> " 当行首装饰，等于同一能力在两套视觉语言里长成两个样。
     """

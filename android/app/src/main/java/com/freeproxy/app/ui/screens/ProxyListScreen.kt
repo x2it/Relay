@@ -937,7 +937,7 @@ private fun ProxyRow(
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // 左：矢量单选指示器（docs/16 字形政策）
+            // 左：矢量单选指示器（docs/03 字形政策）
             Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
                 RelayRadio(selected = selected, activeColor = Seed, inactiveColor = OnSurfaceMute)
             }

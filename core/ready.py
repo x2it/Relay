@@ -11,7 +11,7 @@
 3. **维持**：拿到节点后由调用方周期复测，失效时换下一个（见 core/keepalive.py）。
 
 与 Android 端 `net/ReadyCriteria.kt` + `net/ReadyFinder.kt` 同口径，
-保证多端对「什么叫够用」的理解一致（docs/18 §10）。
+保证多端对「什么叫够用」的理解一致（docs/05 §10）。
 """
 from __future__ import annotations
 

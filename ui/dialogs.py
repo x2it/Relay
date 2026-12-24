@@ -26,7 +26,7 @@ class _PrefsDialog(tk.Toplevel):
         配置页 界面外观   → AppearanceDialog 主题
     历史上这些字段被塞进一个叫「设置」的弹窗里，于是"一级入口点进去看到的是
     另一套层级"。按域拆开后，二级标题与一级行同名，用户不会迷路。
-    规范见 docs/16-信息架构与文案规范.md。
+    规范见 docs/03-视觉与文案.md。
     """
 
     TITLE = ""
@@ -886,6 +886,131 @@ class SubscriptionsDialog(tk.Toplevel):
 
     def _cancel(self):
         self.destroy()
+
+
+class ShareDialog(tk.Toplevel):
+    """对外供应：把本机节点池当订阅给出去。
+
+    与「订阅源」是一件事的两端：那边是读别人的订阅，这边是让别人来读你。
+    钥匙（`sub_key`）与控制台口令（`auth_token`）互不复用——发出去的链接泄露了，
+    换钥匙即可，不必连口令一起改。
+    """
+
+    def __init__(self, master, settings: dict):
+        super().__init__(master)
+        self.title("对外供应")
+        self.configure(bg=theme.COLOR_BG)
+        self.settings = dict(settings)
+        self.resizable(False, False)
+        self.transient(master)
+        self.grab_set()
+
+        body = tk.Frame(self, bg=theme.COLOR_BG, padx=24, pady=20)
+        body.pack(fill="both", expand=True)
+        DialogTitle(body, "对外供应",
+                    "让同一网络里的设备把本机节点池当订阅取用").pack(anchor="w", pady=(0, 12))
+
+        state_row = tk.Frame(body, bg=theme.COLOR_BG)
+        state_row.pack(fill="x", pady=(0, 4))
+        self.lbl_state = tk.Label(state_row, text="", bg=theme.COLOR_BG,
+                                  fg=theme.COLOR_TEXT, font=(FONT_FAMILY, FONT_SIZE))
+        self.lbl_state.pack(side="left")
+        self.btn_toggle = RoundedButton(state_row, "开启", command=self._toggle)
+        self.btn_toggle.pack(side="right")
+
+        self.lbl_hint = tk.Label(body, text="", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+                                 font=(FONT_FAMILY, FONT_SIZE - 1), justify="left",
+                                 wraplength=470)
+        self.lbl_hint.pack(anchor="w", pady=(0, 12))
+
+        # 地址：一行一个格式，右侧复制
+        self.url_vars = {}
+        for tid in ("clash", "v2ray", "links"):
+            row = tk.Frame(body, bg=theme.COLOR_BG)
+            row.pack(fill="x", pady=3)
+            name = {"clash": "Clash / mihomo", "v2ray": "v2rayN / v2rayNG",
+                    "links": "分享链接"}[tid]
+            tk.Label(row, text=name, bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
+                     font=(FONT_FAMILY, FONT_SIZE), width=16, anchor="w").pack(side="left")
+            var = tk.StringVar(value="—")
+            RelayEntry(row, textvariable=var, width=38, state="readonly").pack(
+                side="left", fill="x", expand=True)
+            RoundedButton(row, "复制", kind="ghost",
+                          command=lambda v=var: self._copy(v.get())).pack(side="right", padx=(6, 0))
+            self.url_vars[tid] = var
+
+        tk.Frame(body, height=1, bg=theme.COLOR_BORDER).pack(fill="x", pady=(14, 10))
+
+        self.lbl_stats = tk.Label(body, text="", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+                                  font=(FONT_FAMILY, FONT_SIZE - 1), justify="left",
+                                  wraplength=470)
+        self.lbl_stats.pack(anchor="w")
+
+        btns = tk.Frame(body, bg=theme.COLOR_BG)
+        btns.pack(fill="x", pady=(16, 0))
+        RoundedButton(btns, "换一把钥匙", command=self._rotate, kind="soft").pack(side="left")
+        RoundedButton(btns, "关闭", command=self.destroy, kind="ghost").pack(side="right")
+
+        self.geometry("560x420")
+        self.update_idletasks()
+        self.geometry(f"+{master.winfo_rootx() + 90}+{master.winfo_rooty() + 80}")
+        self._refresh()
+
+    # ---------- 数据 ----------
+    def _key(self) -> str:
+        from core import subserve
+        return subserve.get_key() if subserve.enabled() else subserve.get_key_or_empty()
+
+    def _refresh(self):
+        from core import netinfo, subserve
+        from core import subscription as core_sub
+
+        on = subserve.enabled()
+        self.lbl_state.configure(text="已开启 · 同一网络可订阅" if on else "已关闭 · 任何人取不到")
+        self.btn_toggle.set_text("关闭" if on else "开启")
+
+        port = int(self.settings.get("local_port") or self.settings.get("port") or 8888)
+        bound = self.settings.get("local_host") or self.settings.get("host") or "127.0.0.1"
+        host = netinfo.pick_host(bound, "")
+        key = self._key() if on else ""
+        for tid, var in self.url_vars.items():
+            var.set(core_sub.subscription_url(host, port, tid, token=key) if on else "—")
+
+        lan = netinfo.listens_lan(bound)
+        self.lbl_hint.configure(text=(
+            f"地址用的是局域网 IP（{host}:{port}），同一网络里的设备可直接粘贴取用。"
+            if lan and not netinfo.is_loopback(host) else
+            "当前只监听 127.0.0.1，外部设备连不上——先在「配置 · 本地监听」改成 0.0.0.0。"))
+
+        st = subserve.stats()
+        tail = f"被取用 {st.get('hits', 0)} 次"
+        if st.get("last_at"):
+            tail += f"，最近 {st['last_at']}"
+        if st.get("last_client"):
+            tail += f"（{st['last_client'][:40]}）"
+        self.lbl_stats.configure(text=tail + "\n只记时间、客户端与格式，不记 IP。")
+
+    def _toggle(self):
+        from core import subserve
+        subserve.set_enabled(not subserve.enabled())
+        if subserve.enabled():
+            subserve.get_key()
+        self._refresh()
+
+    def _rotate(self):
+        from core import subserve
+        if not messagebox.askyesno("换一把钥匙", "换完已经发出去的旧链接会立刻失效。继续？",
+                                   parent=self):
+            return
+        subserve.rotate()
+        self._refresh()
+
+    def _copy(self, text: str):
+        if not text or text == "—":
+            return
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        messagebox.showinfo("已复制", "地址已复制到剪贴板。", parent=self)
 
 
 class SubscriptionDialog(tk.Toplevel):

@@ -48,7 +48,7 @@ import kotlinx.coroutines.withContext
  *   2. 直接粘贴订阅内容 —— Clash YAML / sing-box JSON / base64 / 分享链接均可。
  *
  * 识别结果如实回显：格式、节点数、跳过的条目及原因。解析不出节点就明确说失败，
- * 绝不假装导入成功（见 docs/18 真实性要求）。
+ * 绝不假装导入成功（见 docs/05 真实性要求）。
  */
 @Composable
 fun SubscriptionImportDialog(

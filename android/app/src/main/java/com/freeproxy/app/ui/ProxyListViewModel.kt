@@ -63,7 +63,7 @@ data class ProxyListState(
     val sortKey: SortKey = SortKey.COMPOSITE,
     val activeChips: Set<QuickChip> = emptySet(),
     val countries: Set<String> = emptySet(),
-    /** 验证管线阶段：筛选 / 探测 / 发布（与 docs/18 三端口径一致） */
+    /** 验证管线阶段：筛选 / 探测 / 发布（与 docs/05 三端口径一致） */
     val stage: String = "",
     val alive: Int = 0,
     val canCancel: Boolean = false,

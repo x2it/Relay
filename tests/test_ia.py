@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""信息架构守卫：把 docs/16 的硬规则变成断言，防止再退化成"拼凑感"。
+"""信息架构守卫：把 docs/03 的硬规则变成断言，防止再退化成"拼凑感"。
 
 不需要 Tk（只做源码结构断言），可在 CI/无显示环境跑。
 """
@@ -30,8 +30,10 @@ def test_config_rows_are_domains_with_effect_note():
     block = src[src.index("items = ["):src.index("for i, (title, desc, cmd) in enumerate(items)")]
     titles = re.findall(r'\("([^"]+)",\s*"', block)
     # 一级行的顺序即产品叙事顺序：先监听、再选路、再订阅与来源，外观放最后
-    assert titles[:3] == ["本地监听", "验证与选路", "订阅源"], titles
-    assert titles == ["本地监听", "验证与选路", "订阅源", "界面外观", "抓取源", "分流规则"], titles
+    # 「订阅源」与「对外供应」是一件事的两端（读别人的、让别人读你的），相邻摆放
+    assert titles[:4] == ["本地监听", "验证与选路", "订阅源", "对外供应"], titles
+    assert titles == ["本地监听", "验证与选路", "订阅源", "对外供应",
+                      "界面外观", "抓取源", "分流规则"], titles
     assert "分流规则" in titles and "抓取源" in titles
     for desc in re.findall(r'"[^"]*?·\s*[^"]*?"', block):
         assert ("生效" in desc) or ("重启" in desc), desc
