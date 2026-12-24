@@ -37,6 +37,14 @@ def test_desktop_title_and_about_use_brand_constants():
     assert "BRAND_URL" in src and "GPL-3.0" in src and "BRAND_REPO" in src
 
 
+def test_tagline_is_short_honest_and_single_source():
+    """定位语只准有一句，且短到能塞进顶栏（超过 14 字会在窄窗口被截）。"""
+    assert config.BRAND_TAGLINE and len(config.BRAND_TAGLINE) <= 14
+    src = _read("ui/main_window.py")
+    assert src.count("BRAND_TAGLINE") >= 2, "顶栏与关于卡应共用同一句"
+    assert "！" not in config.BRAND_TAGLINE and "!" not in config.BRAND_TAGLINE
+
+
 def test_desktop_does_not_repeat_brand_in_top_bar():
     """标题栏已经写了出品方，顶栏再写一遍就是同一行字连着出现两次。"""
     src = _read("ui/main_window.py")

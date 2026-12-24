@@ -31,7 +31,7 @@ BRAND_SITE = "w3b.pub"
 BRAND_URL = "https://w3b.pub/"
 BRAND_REPO = "github.com/x2it/Relay"
 # 顶栏那句"我是干什么的"：一句话、不加感叹号、不吹能力
-BRAND_TAGLINE = "本机代理 · 智能选路"
+BRAND_TAGLINE = "一键接通 · 智能选路"
 APP_COPYRIGHT = "© 2026 知行工作室"
 
 # 数据目录：打包后放在 exe 同级，绿色版可携带

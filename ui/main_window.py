@@ -893,6 +893,8 @@ class MainWindow:
         ai = tk.Frame(about, bg=theme.COLOR_CARD, padx=18, pady=14)
         ai.pack(fill="both", expand=True)
         SectionTitle(ai, "关于").pack(anchor="w", pady=(0, 8))
+        tk.Label(ai, text=BRAND_TAGLINE, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
+                 font=(FONT_FAMILY, FONT_SIZE + 1)).pack(anchor="w")
         tk.Label(ai, text=f"版本 {APP_VERSION}  ·  本地优先，节点与令牌只存在这台机器上",
                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(anchor="w")
