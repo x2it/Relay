@@ -13,7 +13,7 @@ a = Analysis(
     binaries=[],
     datas=[('assets/Relay.ico', 'assets'),
            ('console/web', 'console/web')] + _engine,
-    hiddenimports=['bs4', 'soupsieve', 'requests', 'urllib3', 'pystray', 'pystray._win32', 'PIL.Image', 'PIL.ImageDraw'],
+    hiddenimports=['bs4', 'soupsieve', 'requests', 'urllib3', 'pystray', 'pystray._win32', 'PIL.Image', 'PIL.ImageDraw', 'segno'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

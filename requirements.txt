@@ -2,4 +2,5 @@ requests>=2.31.0
 requests[socks]>=2.31.0
 beautifulsoup4>=4.12.0
 cryptography>=41.0.0
+segno>=1.6.0  # 订阅二维码（web 控制台 /api/qr），必须在运行时依赖里，否则打包版二维码空白
 pyinstaller>=6.0

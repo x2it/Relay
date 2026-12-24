@@ -22,6 +22,7 @@ from core import capabilities as caps
 from core import importer as core_importer
 from core import identity as ident
 from core import state as runtime_state
+from core import store
 from core import webproxy as core_web
 
 REGISTRY = caps.REGISTRY
@@ -85,6 +86,13 @@ def apply(ctx, config):
         node = pool.find(nid) if nid else None
         if nid and not node:
             raise caps.CapabilityError("not_found", f"没有节点 {nid}", 404)
+        if node is not None and not store.usable(node):
+            # 锁定 = 让浏览器走它。TCP 通/延迟低不等于能开网站：
+            # 这类节点隧道建不起来，锁定后浏览器必然 ERR_SSL_PROTOCOL_ERROR。
+            raise caps.CapabilityError(
+                "node_not_usable",
+                "该节点没通过 HTTPS 隧道验证，锁定后浏览器打不开网站；请先「一键连通」或选一个可用节点",
+                409)
         pool.lock(nid or None)
         # 落盘：下次启动仍用同一个节点（用户手动指定优先于自动策略）
         if node is not None:

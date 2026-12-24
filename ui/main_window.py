@@ -1354,8 +1354,44 @@ class MainWindow:
                 messagebox.showwarning("没有可用节点", "先「一键连通」验证出可用节点，再打开站点。")
                 return
             self._on_toggle_system_proxy()
-        self.status.set("keepalive", f"正在打开 {_host_of(url)}")
+        self.status.set("keepalive", f"正在自检出口 {_host_of(url)}")
+        ok, detail = self._ensure_egress(_host_of(url))
+        if not ok:
+            messagebox.showwarning(
+                "出口不通",
+                "当前上游建不起 HTTPS 隧道，浏览器打不开网站。\n\n"
+                f"自检结果：{detail}\n\n"
+                "已自动尝试其它「已验证 HTTPS 可用」的节点。\n"
+                "请点「一键连通」重新验证一轮（或换一组订阅源）后再打开。")
+            return
+        self.status.set("keepalive", f"正在打开 {_host_of(url)} · {detail}")
         webbrowser.open(url)
+
+    def _ensure_egress(self, host: str, attempts: int = 4):
+        """自检当前出口能否真正打开 host；不通就在 HTTPS 候选里换一个，最多 attempts 次。
+
+        为什么必须自检：节点「TCP 通 + 延迟低」不代表浏览器能打开——
+        隧道建不起来时，浏览器拿到的是非 TLS 字节，直接 ERR_SSL_PROTOCOL_ERROR。
+        这里按浏览器视角做一次真握手，失败就自动换出口，用户点一下即可用。
+        """
+        from core import tunnel_check
+        tried = set()
+        last = ""
+        for _ in range(max(1, attempts)):
+            cur = self.server.rotator.current() or {}
+            if cur:
+                tried.add((cur.get("ip"), cur.get("port")))
+            ok, detail = tunnel_check.probe_via_local_proxy(
+                self.server.host, self.server.port, host)
+            if ok:
+                return True, detail
+            last = detail
+            nxt = self.server.rotator.lock_best_https(tried)
+            if not nxt:
+                break
+            self.status.set("keepalive",
+                            f"出口不通，已切到 {nxt.get('protocol', '')} {nxt.get('ip', '')}")
+        return False, last
 
     def _on_quick_config(self):
         """一键配置：本地代理 + 系统代理（浏览器零配置即可用）。"""

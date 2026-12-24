@@ -428,6 +428,23 @@ class ProxyRotator:
         with self._lock:
             self._locked = None
 
+    def lock_best_https(self, exclude=None) -> Optional[Dict]:
+        """锁定到「HTTPS 候选里第一个不在 exclude 的节点」，并返回它。
+
+        供「打开站点前自检失败 → 自动换一个出口」使用：只在已验证 HTTPS 的候选里挑，
+        绝不把出口切到 TCP 通但建不了隧道的节点（那正是浏览器打不开的直接原因）。
+        """
+        skip = exclude or set()
+        with self._lock:
+            for p in self._https_candidates():
+                key = (p.get("ip"), p.get("port"))
+                if key in skip:
+                    continue
+                self._locked = p
+                self._current = p
+                return p
+            return None
+
     def is_locked(self) -> bool:
         """当前是否处于锁定状态。"""
         with self._lock:

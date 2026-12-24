@@ -25,7 +25,7 @@
 
 | 版本 | 平台 | 路径 | 当前版本 |
 |------|------|------|------|
-| Relay Desktop | Windows 桌面 | 根目录 | v3.3.24 |
+| Relay Desktop | Windows 桌面 | 根目录 | v3.3.25 |
 | Relay Android | Android | `android/` | v3.3.24 |
 
 ---
@@ -95,6 +95,8 @@ python -m console --port 8765       # 读本地 relay 数据目录，独立起�
 pip install -r requirements.txt
 python main.py
 ```
+
+> 当前桌面版 v3.3.25：新增「出口真可用性自检」——打开 Google/YouTube/Facebook/GitHub 之前，先按浏览器视角在这条隧道里完成一次真实 TLS 握手；不通就自动换到已验证可用节点再打开浏览器，不再出现「显示已连接但浏览器报 ERR_SSL_PROTOCOL_ERROR」。锁定节点时也会拒绝「TCP 通但建不了隧道」的节点。订阅二维码依赖 `segno`，已移入运行时依赖，打包版不再空白。
 
 ### 测试
 
