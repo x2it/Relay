@@ -25,7 +25,7 @@ from typing import List, Dict, Optional, Callable, Tuple
 
 from config import (DEFAULT_LOCAL_HOST, DEFAULT_LOCAL_PORT,
                     PROXY_MODE_GLOBAL, PROXY_MODE_SMART, PROXY_MODE_DIRECT,
-                    APP_NAME, APP_VERSION, APP_COPYRIGHT)
+                    APP_NAME, APP_COPYRIGHT)
 from core.protocols import connect_proxy, TUNNEL_PROTOCOLS, ENCRYPTED_PROTOCOLS
 
 
@@ -777,301 +777,49 @@ class LocalProxyServer:
 
     # ----- 状态看板（GET / 或 /status 直接返回 HTML） -----
     def _build_status_page(self) -> bytes:
-        """终端风格状态页：用户直接把代理地址当网址打，不再看到 400。"""
-        mode_label = {PROXY_MODE_SMART: "smart  国内直连 + 海外代理",
-                      PROXY_MODE_GLOBAL: "global  全走代理（本机仍直连）",
-                      PROXY_MODE_DIRECT: "direct  全直连（调试）"}.get(
-            self.rule_engine.mode, self.rule_engine.mode)
+        """裸代理的兜底页：把代理地址当网址打开时，给一句话 + 一个入口。
 
-        # 当前上游：严格取「下一次转发实际会被分配的上游」，与 do_CONNECT/do_GET 用同一 API
-        # 优先级：HTTPS 代理(占绝大多请求) > 普通 HTTP 代理 > 无。保证看板标签不误导。
+        这里刻意保持最小：节点池、订阅地址、Top5、自检清单全部归 Web 控制台
+        （`/ui`）一处维护。以前这份页面自己又拼了一套订阅链接和推荐列表，
+        端口号写死、结论各写一遍，是第二个真相源——删掉重复，只留指路。
+        """
         up = None
         if self.rotator:
-            up = self.rotator.pick_https()
-            if up is None:
-                up = self.rotator.pick()
-        if up is None:
-            up_str = "无 · 请先在应用内「抓取代理 → 验证全部」"
-            up_tag_cls = "bad"
+            up = self.rotator.pick_https() or self.rotator.pick()
+        if up:
+            up_str = f"{up.get('ip')}:{up.get('port')} · {up.get('protocol', 'http').upper()}"
+            locked = " · 已锁定" if self.rotator and self.rotator.is_locked() else ""
+            up_str += locked
         else:
-            proto = up.get("protocol", "http").upper()
-            lat = up.get("latency_ms", 0) or 0
-            spd = up.get("speed_kbps", 0.0) or 0.0
-            locked_tag = " [★ 锁定]" if self.rotator and self.rotator.is_locked() else ""
-            up_str = (f"{proto}  {up.get('ip','?')}:{up.get('port','?')}"
-                      f"  延迟 {lat}ms  速度 {spd:.1f} KB/s{locked_tag}")
-            # 上游质量标签：差 → 红 / 中 → 橙 / 优 → 绿
-            if spd <= 0 or lat >= 1500:
-                up_tag_cls = "bad"
-            elif lat >= 600 or spd < 50:
-                up_tag_cls = "warn"
-            else:
-                up_tag_cls = "green"
-
-        alive_list = (self.rotator._candidates() if self.rotator else [])  # noqa: SLF001
-        total_list = self.rotator._get() if self.rotator else []           # noqa: SLF001
-        alive_count = len(alive_list)
-        total_count = len(total_list) if total_list else 0
-
-        # 验证进度：有延迟测量的节点 = 已通过校验（不管成功失败，有结果就算被验过）
-        verified_count = 0
-        if total_list:
-            verified_count = sum(1 for p in total_list
-                                 if isinstance(p.get("latency_ms"), int)
-                                 and p["latency_ms"] > 0)
-
-        # HTTPS 支持计数：任何代理协议（HTTP/HTTPS/SOCKS/SS/VMess/VLESS/Trojan）默认都支持
-        # CONNECT 隧道，只有显式 https_ok=False 的才剔除；否则就算支持。
-        def _supports_https(p) -> bool:
-            if p.get("https_ok") is False:
-                return False
-            proto = (p.get("protocol") or "http").lower()
-            return proto in {"http", "https", "socks4", "socks5",
-                             "ss", "vmess", "vless", "trojan"}
-
-        https_ok_count = sum(1 for p in alive_list if _supports_https(p))
-
-        # 健康度标签：已验很少就标"待验证"
-        if total_count == 0:
-            pool_tag_cls, pool_tag = "bad", "空代理池"
-        elif verified_count < max(10, total_count // 4):
-            pool_tag_cls, pool_tag = "warn", f"待验证（仅 {verified_count}/{total_count} 已测）"
-        elif alive_count == 0:
-            pool_tag_cls, pool_tag = "bad", "0 存活"
-        elif alive_count < 5:
-            pool_tag_cls, pool_tag = "warn", f"存活不足（{alive_count} 个可用）"
-        else:
-            pool_tag_cls, pool_tag = "green", f"正常（{alive_count}/{verified_count} 合格）"
-
-        # Top 5 候选：按延迟升序 + 速度降序排（给用户直观"代理质量到底好不好"参考）
-        def _sort_key(p):
-            lat = p.get("latency_ms") or 999999
-            spd = p.get("speed_kbps") or 0.0
-            # 先按延迟桶（优/中/差），再按速度倒序
-            lat_bucket = 0 if lat < 500 else 1 if lat < 1500 else 2
-            return (lat_bucket, lat, -spd)
-
-        top_candidates = sorted(alive_list, key=_sort_key)[:5]
-        top_rows_html = ""
-        if not top_candidates:
-            top_rows_html = ('<tr><td colspan="5" style="color:var(--fg-faint);padding:10px 2px">'
-                             '无可用上游 · 请回到 Relay 应用「抓取代理 → 验证全部」</td></tr>')
-        else:
-            for i, p in enumerate(top_candidates, 1):
-                proto = (p.get("protocol") or "http").upper()
-                lat = p.get("latency_ms") or 0
-                spd = p.get("speed_kbps") or 0.0
-                addr = f"{p.get('ip','?')}:{p.get('port','?')}"
-                cur_marker = "●" if up and p.get("ip") == up.get("ip") and str(p.get("port")) == str(up.get("port")) else "·"
-                cur_color = "var(--pri)" if cur_marker == "●" else "var(--fg-faint)"
-                # 延迟染色
-                if lat >= 1500:
-                    lat_c = "var(--bad)"
-                elif lat >= 600:
-                    lat_c = "var(--warn)"
-                else:
-                    lat_c = "var(--good)"
-                # 速度染色
-                if spd <= 0:
-                    spd_c = "var(--fg-faint)"
-                elif spd < 50:
-                    spd_c = "var(--warn)"
-                else:
-                    spd_c = "var(--good)"
-                https_m = ("✓" if _supports_https(p) else "✗")
-                https_c = "var(--good)" if _supports_https(p) else "var(--bad)"
-                top_rows_html += (
-                    f'<tr style="border-bottom:1px dashed var(--bd)">'
-                    f'<td style="padding:6px 8px 6px 0;color:{cur_color};width:18px">{cur_marker}</td>'
-                    f'<td style="padding:6px 8px;color:var(--pri)">{proto}</td>'
-                    f'<td style="padding:6px 8px;color:var(--fg)" class="mono">{addr}</td>'
-                    f'<td style="padding:6px 8px;text-align:right;color:{lat_c}" class="mono">{lat}ms</td>'
-                    f'<td style="padding:6px 8px;text-align:right;color:{spd_c}" class="mono">{spd:.1f} KB/s</td>'
-                    f'<td style="padding:6px 0 6px 10px;text-align:right;color:{https_c}">HTTPS {https_m}</td>'
-                    f'</tr>\n'
-                )
-
-        # 最近 10 条请求记录（从 stats 里拿；没有的话展示占位）
-        recent = getattr(self, "recent_requests", None)
-        if recent is None:
-            recent_html = ('<div style="color:var(--fg-faint);padding:10px 0">'
-                           '暂无请求记录 · 设置浏览器代理后刷新此页。</div>')
-        else:
-            recent_rows = []
-            for rec in reversed(list(recent)):  # 新→旧
-                ok = rec.get("ok", True)
-                host = rec.get("host", "-")[:48]
-                via = rec.get("via", "?")  # direct / proxy
-                ms = rec.get("ms", 0)
-                color_c = "var(--good)" if ok else "var(--bad)"
-                via_c = "var(--pri)" if via == "direct" else "var(--fg-dim)"
-                recent_rows.append(
-                    f'<div class="kv" style="padding:2px 0">'
-                    f'<span class="k" style="color:{color_c}">{"✓" if ok else "✗"}</span>'
-                    f'<span class="v mono" style="text-align:left;color:var(--fg)">{host}</span>'
-                    f'<span class="k" style="color:{via_c}">{via}</span>'
-                    f'<span class="v mono" style="width:64px">{ms}ms</span>'
-                    f'</div>'
-                )
-            if not recent_rows:
-                recent_html = ('<div style="color:var(--fg-faint);padding:10px 0">'
-                               '暂无请求记录。</div>')
-            else:
-                recent_html = "\n".join(recent_rows)
-
-        # ---------- 订阅导出入口：直接把链接摊在看板上，方便复制到第三方客户端 ----------
-        sub_rows_html = ""
-        try:
-            from core import subscription as _subs
-            from urllib.parse import quote as _q
-            tok = f"&token={_q(self.auth_token, safe='')}" if self.auth_token else ""
-            for item in _subs.all_targets():
-                tid, tname = item["id"], item["name"]
-                url = f"http://{self.host}:{self.port}/sub?target={tid}{tok}"
-                if tid in ("clash", "hiddify"):
-                    url += f"&port={7890 if tid == 'clash' else 2080}"
-                sub_rows_html += (
-                    f'<div class="kv"><span class="k">{tname}</span>'
-                    f'<span class="v mono" style="text-align:right;font-size:12px">'
-                    f'<a href="{url}" style="color:var(--pri);text-decoration:none">{url}</a>'
-                    f'</span></div>'
-                )
-        except Exception:
-            sub_rows_html = ('<div style="color:var(--fg-faint)">订阅模块不可用</div>')
-
-        s = self.stats
-        req_rate = s["success"] / s["requests"] * 100 if s["requests"] else 0.0
-        if s["requests"] == 0:
-            rate_cls = "var(--fg-faint)"
-        elif req_rate < 70:
-            rate_cls = "var(--bad)"
-        elif req_rate < 90:
-            rate_cls = "var(--warn)"
-        else:
-            rate_cls = "var(--good)"
-
-        html = f"""<!doctype html><html lang="zh-CN"><head>
-<meta charset="utf-8">
+            up_str = "暂无可用上游，先在应用里「抓取 → 验证」"
+        mode = {"smart": "智能", "global": "全局", "direct": "直连"}.get(
+            getattr(self.rule_engine, "mode", ""), getattr(self.rule_engine, "mode", "—"))
+        html = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{APP_NAME} · 本地代理状态看板</title>
+<title>{APP_NAME} · 本地代理</title>
 <style>
-  :root{{
-    --bg:#0F1216; --card:#171B21; --bar:#0F1216; --hover:#1F242B;
-    --pri:#6B8AFF; --pri-soft:#263258; --fg:#E7E9EC; --fg-dim:#9AA2AC; --fg-faint:#6B7280;
-    --good:#2BA47A; --bad:#D64545; --warn:#D9822B; --bd:#2C323B;
-  }}
-  *{{box-sizing:border-box}}
-  body{{margin:0;padding:36px 28px 48px;background:var(--bg);color:var(--fg);
-    font-family:"Cascadia Mono","JetBrains Mono","Consolas","Courier New",ui-monospace,monospace;
-    font-size:14px;line-height:1.65;}}
-  .wrap{{max-width:980px;margin:0 auto}}
-  .bar{{display:flex;align-items:center;gap:14px;margin-bottom:18px;color:var(--fg-dim);flex-wrap:wrap}}
-  .tag{{display:inline-block;padding:2px 10px;border:1px solid var(--bd);border-radius:999px;color:var(--pri);font-weight:700}}
-  .tag.green{{color:var(--good)}}
-  .tag.warn{{color:var(--warn)}}
-  .tag.bad{{color:var(--bad)}}
-  .title{{font-size:22px;font-weight:800;color:var(--pri);letter-spacing:.5px;margin:0 0 4px}}
-  .sub{{color:var(--fg-dim);margin:0 0 22px}}
-  .grid{{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-bottom:18px}}
-  .grid3{{display:grid;grid-template-columns:1.3fr 1fr;gap:14px;margin-bottom:18px}}
-  .card{{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:16px 18px}}
-  .card h3{{margin:0 0 10px;font-size:13px;color:var(--pri);letter-spacing:1px}}
-  .kv{{display:flex;justify-content:space-between;gap:16px;padding:3px 0;align-items:center}}
-  .k{{color:var(--fg-dim)}}
-  .v{{color:var(--fg);text-align:right;word-break:break-all}}
-  .mono{{font-family:inherit}}
-  .sep{{height:1px;background:var(--bd);margin:14px 0}}
-  .dash{{color:var(--fg-faint)}}
-  .foot{{margin-top:22px;color:var(--fg-faint);font-size:12px}}
-  code{{background:var(--hover);padding:1px 6px;border-radius:4px;color:var(--pri);font-family:inherit;font-size:13px}}
-  .note{{background:var(--card);border:1px dashed var(--bd);border-radius:10px;padding:14px 16px;color:var(--fg-dim)}}
-  .note strong{{color:var(--fg)}}
-  table{{width:100%;border-collapse:collapse;font-size:13px}}
-  th{{text-align:left;color:var(--fg-faint);font-weight:500;padding:4px 8px 6px 0;border-bottom:1px solid var(--bd);font-size:12px;letter-spacing:1px}}
-  th.right{{text-align:right}}
-  td{{vertical-align:middle}}
-  @media(max-width:820px){{.grid,.grid3{{grid-template-columns:1fr}}}}
-</style></head><body>
-<div class="wrap">
-  <div class="bar">
-    <span class="tag">{APP_NAME} v{APP_VERSION}</span>
-    <span>· 状态页 · 非代理请求</span>
-    <span class="tag {pool_tag_cls}">代理池 {pool_tag}</span>
-    <span style="margin-left:auto" class="tag green">● 本地代理 127.0.0.1:{self.port} 运行中</span>
-  </div>
-  <h1 class="title">· Relay 本地代理状态看板</h1>
-  <p class="sub">浏览器代理设 <code>127.0.0.1:{self.port}</code> 即可，本页面只做监控不转发。</p>
-
-  <div class="grid">
-    <div class="card">
-      <h3>● 上游（当前在用）</h3>
-      <div class="kv"><span class="k">分流模式</span><span class="v mono">{mode_label}</span></div>
-      <div class="kv"><span class="k">当前节点</span><span class="v mono"><span class="tag {up_tag_cls}">{up_str}</span></span></div>
-      <div class="sep"></div>
-      <div class="kv"><span class="k">已验证 / 已抓取</span><span class="v mono">{verified_count} / {total_count}</span></div>
-      <div class="kv"><span class="k">可用 / 已验证</span><span class="v mono" style="color:var(--good) if alive_count>0 else var(--bad)">{alive_count} / {verified_count if verified_count else 0}</span></div>
-      <div class="kv"><span class="k">支持 HTTPS 隧道</span><span class="v mono">{https_ok_count} 个</span></div>
-    </div>
-    <div class="card">
-      <h3>● 统计（当前运行）</h3>
-      <div class="kv"><span class="k">总请求</span><span class="v mono">{s['requests']}</span></div>
-      <div class="kv"><span class="k">成功 / 失败</span><span class="v mono"><span style="color:var(--good)">{s['success']}</span> <span class="dash">·</span> <span style="color:var(--bad)">{s['fail']}</span></span></div>
-      <div class="kv"><span class="k">成功率</span><span class="v mono" style="color:{rate_cls}">{req_rate:.1f}%</span></div>
-      <div class="sep"></div>
-      <div class="kv"><span class="k">直连 / 代理</span><span class="v mono"><span style="color:var(--pri)">{s['direct']}</span> <span class="dash">·</span> {s['proxy']}</span></div>
-      <div class="kv"><span class="k">自动切换</span><span class="v mono">{('开（上游失败自动换下一个）' if getattr(self.rotator, 'auto_switch', True) else '关')}</span></div>
-    </div>
-  </div>
-
-  <div class="grid3">
-    <div class="card">
-      <h3>● 候选节点 Top 5（{len(top_candidates)} 个 · 按延迟/速度排序）</h3>
-      <table>
-        <thead><tr>
-          <th style="width:22px">#</th><th>协议</th><th>地址</th>
-          <th class="right">延迟</th><th class="right">速度</th><th class="right">HTTPS</th>
-        </tr></thead>
-        <tbody>
-{top_rows_html}
-        </tbody>
-      </table>
-      <div class="sep"></div>
-      <div style="color:var(--fg-faint);font-size:12px">
-        提示：延迟 <span style="color:var(--good)">&lt;500ms</span> 绿 / <span style="color:var(--warn)">500-1500ms</span> 橙 / <span style="color:var(--bad)">≥1500ms</span> 红；速度 <span style="color:var(--good)">≥50KB/s</span> 优；<span style="color:var(--pri)">●</span> 表示当前正在用。
-      </div>
-    </div>
-    <div class="card">
-      <h3>● 最近请求</h3>
-      {recent_html}
-    </div>
-  </div>
-
-  <div class="card" style="margin-bottom:18px">
-    <h3>● 订阅导出（复制链接粘到第三方客户端）</h3>
-    {sub_rows_html}
-    <div class="sep"></div>
-    <div style="color:var(--fg-faint);font-size:12px">
-      参数：<code>top=N</code> 只导出评分前 N 个 · <code>max_latency=800</code> 延迟上限 ·
-      <code>min_speed=50</code> 速度下限 · <code>https=1</code> 仅导出能打 HTTPS 的节点 ·
-      <code>smart=0</code> 关闭国内直连规则。<br>
-      第三方客户端会用自己的 url-test 重新测速，<span style="color:var(--warn)">拿不到 Relay 的实时选优</span>；
-      这里通过「只导出已验证节点 + 按 Relay 评分排序」尽量把最优线路固化进订阅。
-    </div>
-  </div>
-
-  <div class="note">
-    <strong>自检清单（Google/YouTube 访问不了？按顺序查）</strong><br>
-    ① <span style="color:var(--warn)">99% 的情况</span>：只点了「抓取代理」没点「验证全部」—— 回到 Relay 应用按 <code>[⚡ 一键流程]</code> 让验证筛出可用节点。<br>
-    ② 上方 Top 5 里延迟全红或速度 0 KB/s → 当前抓取源（A/B/C/D/E）里就是没优质节点，换一组分类源重新 <code>[抓取 + 验证]</code>。<br>
-    ③ 浏览器提示「证书错误」那是目标站的 TLS 自签问题，不是本代理；Relay 走 CONNECT 隧道不碰证书，端到端加密。<br>
-    ④ <code>localhost</code> / 路由器后台 / 局域网 IP 会走直连，不会通过上游代理。<br>
-    <span style="color:var(--fg-faint)">更多用法：打开 Relay 应用 → 顶栏 <code>[? 帮助]</code>。</span>
-  </div>
-
-  <div class="foot">{APP_COPYRIGHT} · 代理端口 <code>{self.host}:{self.port}</code> · 仅本机访问</div>
-</div>
-</body></html>""".encode("utf-8")
-        return html
+  :root{{--bg:#0F1216;--card:#171B21;--line:#2A3038;--fg:#E7E9EC;--dim:#9AA2AC;--faint:#6B7280;--pri:#6B8AFF}}
+  @media (prefers-color-scheme:light){{:root{{--bg:#F6F7F9;--card:#FFF;--line:#E3E6EA;--fg:#1B1F24;--dim:#5B636D;--faint:#8A9199}}}}
+  body{{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"Segoe UI",system-ui,"Microsoft YaHei",sans-serif;
+       display:flex;align-items:center;justify-content:center;min-height:100vh}}
+  .card{{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:28px 32px;max-width:520px;width:calc(100% - 48px)}}
+  h1{{margin:0 0 4px;font-size:17px;font-weight:600}}
+  .sub{{color:var(--faint);font-size:13px;margin:0 0 18px}}
+  .kv{{display:flex;justify-content:space-between;gap:16px;padding:7px 0;border-top:1px solid var(--line);font-size:13px}}
+  .kv:first-of-type{{border-top:0}}
+  .k{{color:var(--dim)}} .v{{font-family:ui-monospace,Consolas,monospace}}
+  a{{color:var(--pri);text-decoration:none}} a:hover{{text-decoration:underline}}
+  .foot{{margin-top:16px;color:var(--faint);font-size:12px}}
+</style></head><body><div class="card">
+  <h1>{APP_NAME}</h1>
+  <p class="sub">这是本地代理的兜底页。完整看板在控制台。</p>
+  <div class="kv"><span class="k">代理端口</span><span class="v">{self.host}:{self.port}</span></div>
+  <div class="kv"><span class="k">当前上游</span><span class="v">{up_str}</span></div>
+  <div class="kv"><span class="k">分流模式</span><span class="v">{mode}</span></div>
+  <div class="kv"><span class="k">控制台</span><span class="v"><a href="/ui/">打开 /ui</a></span></div>
+  <p class="foot">{APP_COPYRIGHT}</p>
+</div></body></html>"""
+        return html.encode("utf-8")
 
     def _serve_dashboard(self, client: socket.socket) -> bool:
         """判断是否命中本地状态页，命中则直接返回 True（已写响应）。"""
