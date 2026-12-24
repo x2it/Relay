@@ -1133,8 +1133,11 @@ class LocalProxyServer:
                     or c_path.rstrip("/") == "/ui" or c_path.startswith("/ui/"))
                 if c_path == "/console" or c_path.rstrip("/") == "/ui":
                     c_path = "/"
-                elif c_path.startswith("/ui"):
-                    c_path = c_path[3:] or "/"
+                else:
+                    # 反复剥：万一前端/书签里多套了一层 /ui（/ui/ui/go）也认，
+                    # 否则会被当静态文件去磁盘找，回一句纯文本 404 not found
+                    while c_path.startswith("/ui/"):
+                        c_path = c_path[3:]
                 if _is_console_path:
                     _body = b""
                     if b"\r\n\r\n" in first:

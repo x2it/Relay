@@ -534,7 +534,7 @@ class ConsoleApp:
         headers = headers or {}
         # 统一挂载前缀：无论经桌面 local_proxy 还是独立 console 启动，
         # 前端一律使用 /ui/...，此处剥离前缀后路由到同一份静态资源与能力接口。
-        if path == "/ui" or path.startswith("/ui/"):
+        while path == "/ui" or path.startswith("/ui/"):
             path = path[3:] or "/"
         if path.startswith("/api/") and not self._auth_ok(query, headers):
             return json_res({"error": "unauthorized",

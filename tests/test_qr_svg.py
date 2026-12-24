@@ -40,4 +40,4 @@ def test_web_ui_does_not_draw_unreachable_qr():
     js = (Path(__file__).resolve().parents[1] / "console/web/app.js").read_text(encoding="utf-8")
     assert "if (!ep.scan_ok)" in js, "手机连不上时不能画码"
     assert "先点右侧「开启手机访问」" in js
-    assert "/ui/go?url=" not in js, "链接应走根路径 /go，带 /ui 前缀会被当静态文件 404"
+    assert "/ui/go?url=" in js, "控制台资产统一走 /ui 前缀（服务端会剥前缀），别混用根路径"

@@ -885,7 +885,7 @@ function openGo(textMode) {
   const url = normalizeUrl($('#goInput').value);
   if (!url) { toast('先填一个网址', 'bad'); return; }
   pushHistory(url);
-  const base = '/go?url=';
+  const base = '/ui/go?url=';
   const suffix = textMode ? '&mode=text' : '';
   window.open(base + encodeURIComponent(url) + suffix, '_blank', 'noopener');
 }
