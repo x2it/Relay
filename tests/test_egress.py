@@ -119,8 +119,10 @@ def test_web_route_registered():
     from console.api import build_default_app
 
     app = build_default_app(demo=True)
-    assert "/api/v1/egress" in app.router.paths()
-    res = app.handle("GET", "/api/v1/egress", {})
+    # 自检会真的打开网站：必须 POST，GET 不该动得了它
+    assert app.router.match("POST", "/api/v1/egress") is not None
+    assert app.router.match("GET", "/api/v1/egress") is None
+    res = app.handle("POST", "/api/v1/egress", {})
     # demo 进程不转发流量：必须如实报 409，而不是伪造成「通过」
     assert res.status == 409
     app.dispose()
@@ -216,7 +218,7 @@ def test_web_route_409_when_proxy_not_running():
         _running = False
 
     app = build_default_app(demo=True, proxy_server=Idle())
-    res = app.handle("GET", "/api/v1/egress", {})
+    res = app.handle("POST", "/api/v1/egress", {})
     assert res.status == 409
     app.dispose()
 

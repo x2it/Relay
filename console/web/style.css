@@ -687,3 +687,10 @@ input[type="checkbox"]:checked::after { content: ""; width: 8px; height: 4px; bo
 .src-form input:focus { outline: none; border-color: color-mix(in srgb, var(--pri) 55%, transparent); }
 .src-form .form-err { flex: 1 1 100%; margin: 2px 0 0; color: var(--bad); font-size: 12px; min-height: 0; }
 .src-form .form-err:empty { display: none; }
+
+/* 对外供应：一行一个格式，地址占主位，动作用文字按钮；脚注只放两句实话 */
+.share-body { display: flex; flex-direction: column; }
+.share-body .src-row .nm { min-width: 108px; }
+.share-body .mono { font-family: var(--mono); font-size: 12px; }
+.share-foot { margin: 8px 0 0; font-size: 12px; color: var(--fg-faint); }
+.share-foot b { color: var(--fg-dim); font-weight: 550; }

@@ -148,6 +148,7 @@ function setView(name, push = true) {
   if (name === 'distribute' && !state.formats.length) initDistribute();
   if (name === 'plugins') loadPlugins();
   if (name === 'import') { loadFeeds(); loadSources(); }
+  if (name === 'distribute') loadShare();
   if (name === 'web') loadWeb();
   if (name === 'agent') loadAgent();
   if (name === 'extensions') loadExtensions();
@@ -164,7 +165,7 @@ async function runEgress() {
   btn.textContent = '自检中…';
   list.innerHTML = '<div class="skel"></div>';
   try {
-    const r = await api('/ui/api/v1/egress');
+    const r = await api('/ui/api/v1/egress', { method: 'POST', body: {} });
     list.innerHTML = r.items.map(i => `
       <div class="egress-row ${i.ok ? 'ok' : 'bad'}">
         <span class="egress-mark">${i.ok ? '✓' : '○'}</span>
@@ -661,11 +662,30 @@ function bindSourceActions() {
       await api('/ui/api/sources?index=' + t.dataset.srcDel, { method: 'DELETE' });
       await loadSources();
     });
+    if (t.dataset.copy) {
+      copy(t.dataset.copy);
+      return;
+    }
     if (t.dataset.cancelForm) {
       e.preventDefault();
       closeSrcForm(t.dataset.cancelForm);
     }
   });
+  $('#shareToggle').onchange = async (e) => {
+    try {
+      await api('/ui/api/sub/share', { method: 'POST', body: { enabled: e.target.checked } });
+      toast(e.target.checked ? '已开启对外供应' : '已关闭对外供应', 'ok');
+      await loadShare();
+    } catch (err) { toast(err.message, 'bad'); }
+  };
+  $('#btnShareRotate').onclick = async () => {
+    if (!window.confirm('换一把钥匙？已经发出去的旧链接会立刻失效。')) return;
+    try {
+      await api('/ui/api/sub/share', { method: 'POST', body: { rotate: true } });
+      toast('已换钥匙', 'ok');
+      await loadShare();
+    } catch (err) { toast(err.message, 'bad'); }
+  };
   $('#btnFeedAdd').onclick = () => openSrcForm('feed', null);
   $('#btnSourceAdd').onclick = () => openSrcForm('source', null);
   ['feed', 'source'].forEach(kind => {
@@ -674,6 +694,37 @@ function bindSourceActions() {
   });
 }
 
+
+
+/* ---------------- 对外供应：把节点池当订阅给出去 ---------------- */
+/* 与控制台口令分开的一把钥匙：链接外泄只换钥匙，不用改口令。
+   没开或没钥匙时不摆一条「看起来能用」的地址——那是假能力。 */
+async function loadShare() {
+  const box = $('#shareBody');
+  try {
+    const d = await api('/ui/api/sub/share');
+    $('#shareToggle').checked = !!d.enabled;
+    $('#shareState').textContent = d.enabled ? '已开启' : '已关闭';
+    if (!d.enabled) {
+      box.innerHTML = '<div class="src-empty">关闭时任何人取不到订阅。打开后这里会出现可粘贴给别人的地址。</div>';
+      return;
+    }
+    const st = d.stats || {};
+    const rows = (d.urls || []).map(u => `
+      <div class="src-row">
+        <span class="nm">${esc(u.name)}</span>
+        <span class="meta mono" title="${esc(u.url)}">${esc(u.url)}</span>
+        <span class="acts"><button class="btn ghost sm" data-copy="${esc(u.url)}">复制</button></span>
+      </div>`).join('');
+    box.innerHTML = rows + `
+      <p class="share-foot">${d.reachable
+        ? `地址用的是本机局域网 IP（${esc(d.host)}:${d.port}），同一网络里的设备可直接订阅`
+        : '当前只监听本机，外部设备连不上——先在「设置」里开启局域网监听'}</p>
+      <p class="share-foot">被取用 <b>${st.hits || 0}</b> 次${st.last_at ? `，最近 ${esc(st.last_at)}` : ''}${st.last_client ? `（${esc(st.last_client)}）` : ''}</p>`;
+  } catch (e) {
+    box.innerHTML = `<div class="src-empty">${esc(e.message)}</div>`;
+  }
+}
 
 /* ---------------- 导入 ---------------- */
 async function detectImport() {
@@ -851,7 +902,7 @@ function bind() {
       // 抓完先抽样试测：几十秒定性，没戏就不让用户等几十分钟的全量验证
       setTimeout(async () => {
         try {
-          const qs = await api('/ui/api/v1/quickscan');
+          const qs = await api('/ui/api/v1/quickscan', { method: 'POST', body: {} });
           toast(qs.label + '：' + qs.advice, qs.verdict === 'ok' ? 'ok' : 'bad');
           if (qs.verdict === 'ok' || qs.verdict === 'http_only') {
             await api('/ui/api/nodes/check', { method: 'POST', body: { scope: 'untested' } });
@@ -870,7 +921,7 @@ function bind() {
     bq.disabled = true;
     toast('抽样试测中：抽样开隧道，最多 60 秒', 'ok');
     try {
-      const qs = await api('/ui/api/v1/quickscan');
+      const qs = await api('/ui/api/v1/quickscan', { method: 'POST', body: {} });
       toast(qs.label + '：' + qs.advice, qs.verdict === 'ok' ? 'ok' : 'bad');
     } catch (e) { toast('抽样试测失败：' + e.message, 'bad'); }
     finally { bq.disabled = false; loadState(); }

@@ -77,6 +77,11 @@ class SubsService:
         s = self._settings() or {}
         port = int(s.get("local_port") or s.get("port") or 8888)
         token = s.get("auth_token") or s.get("token") or ""
+        if not token:
+            # 只设了共享钥匙（没设口令）时，自己的二维码也得带上钥匙，
+            # 否则「我自己的订阅地址」会被自己的鉴权挡在门外。
+            from core import subserve
+            token = subserve.get_key_or_empty()
         bound = s.get("local_host") or s.get("host") or "127.0.0.1"
         opts = {k: v for k, v in params.items() if k != "target"}
         opts.pop("only_alive", None)          # 订阅默认就只给可用节点
@@ -159,17 +164,80 @@ def apply(ctx, config):
         return Response(built["content"].encode("utf-8"), 200, built["content_type"],
                         [("Content-Disposition", f'attachment; filename="{name}"')])
 
+    def _sub_gate(c) -> bool:
+        """订阅取用的鉴权：口令或共享钥匙。两者都没设时视为本机自用，放行。"""
+        from core import subserve
+
+        tok = c["query"].get("token") or ""
+        cfg = app.settings or {}
+        own = str(cfg.get("auth_token") or cfg.get("token") or "")
+        if tok and own and tok == own:
+            return True
+        if tok and subserve.check(tok):
+            return True
+        return not own and not subserve.get_key_or_empty()
+
     def sub(c):
         """订阅本体：让二维码里的地址在"控制台独立启动"时也能取到内容。"""
+        if not _sub_gate(c):
+            return Response(b"", 403, "text/plain; charset=utf-8",
+                            [("X-Relay-Sub", "1")])
         params = _params(c)
         if params["target"] not in core_sub.TARGETS:
             return json_res({"error": "unknown_target"}, 400)
         built = subs.build(params)
+        from core import subserve
+
+        ua = (c["headers"].get("user-agent") or "") if c.get("headers") else ""
+        subserve.record(ua, params["target"])
         return Response(built["content"].encode("utf-8"), 200,
                         built["content_type"],
                         [("Cache-Control", "no-store")])
 
     ctx.effect(lambda: router.add("GET", "/sub", sub), lambda off: off())
+    def share_state(c):
+        """对外供应的现状：能不能被外部取、链接长什么样、被取过几次。"""
+        from core import netinfo, subserve
+
+        s = app.settings or {}
+        port = int(s.get("port") or s.get("local_port") or 8888)
+        bound = s.get("host") or s.get("local_host") or "127.0.0.1"
+        host = netinfo.pick_host(bound, (c["headers"].get("host") or "") if c.get("headers") else "")
+        key = subserve.get_key() if subserve.enabled() else subserve.get_key_or_empty()
+        items = []
+        for tid in ("clash", "v2ray", "links"):
+            if tid in core_sub.TARGETS:
+                items.append({"target": tid, "name": core_sub.TARGETS[tid][0],
+                              "url": core_sub.subscription_url(host, port, tid, token=key)})
+        return json_res({
+            "enabled": subserve.enabled(),
+            "key": key,
+            "has_key": bool(key),
+            "host": host, "port": port,
+            "reachable": not netinfo.is_loopback(host) and netinfo.listens_lan(bound),
+            "urls": items,
+            "stats": subserve.stats(),
+        })
+
+    def share_toggle(c):
+        from core import subserve
+
+        body = {}
+        if c.get("body"):
+            try:
+                body = json.loads(c["body"].decode("utf-8", "ignore") or "{}")
+            except Exception:
+                body = {}
+        if "enabled" in body:
+            subserve.set_enabled(bool(body["enabled"]))
+            if body["enabled"]:
+                subserve.get_key()
+        if body.get("rotate"):
+            subserve.rotate()
+        return share_state(c)
+
+    ctx.effect(lambda: router.add("GET", "/api/sub/share", share_state), lambda off: off())
+    ctx.effect(lambda: router.add("POST", "/api/sub/share", share_toggle), lambda off: off())
     ctx.effect(lambda: router.add("GET", "/api/sub/formats", formats), lambda off: off())
     ctx.effect(lambda: router.add("POST", "/api/sub/preview", preview), lambda off: off())
     ctx.effect(lambda: router.add("GET", "/api/sub/preview", preview), lambda off: off())

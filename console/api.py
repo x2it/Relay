@@ -566,7 +566,10 @@ class ConsoleApp:
             handler, params = hit
             ctx = {
                 "app": self, "method": method, "path": path, "params": params, "peer": peer,
-                "query": {k: (v[0] if v else "") for k, v in (query or {}).items()},
+                # 值可能是列表（HTTP 解析出来的），也可能是裸字符串（直接调用）；
+                # 裸字符串必须整体保留，按 v[0] 取会只剩第一个字符。
+                "query": {k: (v[0] if isinstance(v, (list, tuple)) else v) or ""
+                          for k, v in (query or {}).items()},
                 "body": body, "headers": headers,
             }
             try:

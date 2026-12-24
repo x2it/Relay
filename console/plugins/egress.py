@@ -53,7 +53,9 @@ def apply(ctx, config):
         rep = egress_mod.verify(proxy, targets=targets, timeout=timeout)
         return json_res(rep.to_dict())
 
-    ctx.effect(lambda: router.add("GET", "/api/v1/egress", run), lambda off: off())
+    # 出口自检会真的去打开网站，属于写操作：只认 POST，
+    # 免得浏览器预取、刷新、链接预览顺手触发一次几十秒的扫描。
+    ctx.effect(lambda: router.add("POST", "/api/v1/egress", run), lambda off: off())
 
 
 PLUGIN = {

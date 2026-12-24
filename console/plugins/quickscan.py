@@ -37,7 +37,8 @@ def apply(ctx, config):
         budget = max(5.0, min(_float(c["query"].get("budget"), qs.BUDGET_S), 300.0))
         return json_res(qs.scan(nodes, budget_s=budget, limit=limit))
 
-    ctx.effect(lambda: router.add("GET", "/api/v1/quickscan", run), lambda off: off())
+    # 快筛要开几十秒隧道，同样只认 POST
+    ctx.effect(lambda: router.add("POST", "/api/v1/quickscan", run), lambda off: off())
 
 
 PLUGIN = {

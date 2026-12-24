@@ -198,7 +198,7 @@ def apply(ctx, config):
                                            "responses": {"200": {"description": "ok"},
                                                          "503": {"description": "无可用节点"}}}},
                 "/api/v1/meta": {"get": {"summary": "能力清单与身份指纹"}},
-                "/api/v1/egress": {"get": {"summary": "出口自检：经代理真实打开网站",
+                "/api/v1/egress": {"post": {"summary": "出口自检：经代理真实打开网站",
                                           "parameters": [
                                               {"name": "proxy", "in": "query", "schema": {"type": "string"}},
                                               {"name": "sites", "in": "query", "schema": {"type": "string"}},

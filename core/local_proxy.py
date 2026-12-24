@@ -678,6 +678,24 @@ class LocalProxyServer:
         self.heal_events = 0
 
     # ----- 订阅导出（GET /sub?target=clash&token=...） -----
+    def _sub_authorized(self, first: bytes, query: str) -> bool:
+        """订阅请求的鉴权：口令或共享钥匙任一命中即可，都没设则视为本机自用。"""
+        from urllib.parse import parse_qs
+        from core import subserve
+
+        tok = (parse_qs(query or "").get("token") or [""])[0]
+        hdr = ""
+        for ln in first.split(b"\r\n"):
+            if ln.lower().startswith(b"x-relay-token:"):
+                hdr = ln.split(b":", 1)[1].strip().decode("latin-1", "ignore")
+                break
+        got = tok or hdr
+        if self.auth_token and got and secrets.compare_digest(got, self.auth_token):
+            return True
+        if got and subserve.check(got):
+            return True
+        return not self.auth_token and not subserve.get_key_or_empty()
+
     def _handle_subscription(self, client: socket.socket, path: str,
                              query: str) -> bool:
         """把当前代理池导出为第三方客户端订阅。命中 /sub 返回 True。
@@ -1233,27 +1251,31 @@ class LocalProxyServer:
                     sub_path = u.path or "/"
                     sub_query = u.query
                 if local_ok and sub_path.rstrip("/") == "/sub":
-                    # Token 校验：与本地代理鉴权共用同一个 token
-                    if self.auth_token:
-                        tok = (parse_qs(sub_query).get("token") or [""])[0]
-                        hdr_ok = any(
-                            ln.lower().startswith(b"x-relay-token:")
-                            and secrets.compare_digest(
-                                ln.split(b":", 1)[1].strip().decode("latin-1", "ignore"),
-                                self.auth_token)
-                            for ln in first.split(b"\r\n"))
-                        if not (tok and secrets.compare_digest(tok, self.auth_token)) and not hdr_ok:
-                            try:
-                                client.sendall(b"HTTP/1.1 403 Forbidden\r\n"
-                                               b"Content-Length: 0\r\n"
-                                               b"X-Relay-Sub: 1\r\n\r\n")
-                            except Exception:
-                                pass
-                            self.stats["fail"] += 1
-                            ctx["via"] = "sub"
-                            ctx["ok"] = False
-                            return
+                    # 两把钥匙：auth_token（自己的口令）与 sub_key（给别人的共享钥匙）。
+                    # 分开口令的意义是：链接给出去以后泄露了，只换钥匙，不用改口令。
+                    if not self._sub_authorized(first, sub_query):
+                        try:
+                            client.sendall(b"HTTP/1.1 403 Forbidden\r\n"
+                                           b"Content-Length: 0\r\n"
+                                           b"X-Relay-Sub: 1\r\n\r\n")
+                        except Exception:
+                            pass
+                        self.stats["fail"] += 1
+                        ctx["via"] = "sub"
+                        ctx["ok"] = False
+                        return
                     if self._handle_subscription(client, sub_path, sub_query):
+                        try:
+                            from urllib.parse import parse_qs as _pq
+                            from core import subserve as _ss
+                            _ua = ""
+                            for ln in first.split(b"\r\n"):
+                                if ln.lower().startswith(b"user-agent:"):
+                                    _ua = ln.split(b":", 1)[1].strip().decode("latin-1", "ignore")
+                                    break
+                            _ss.record(_ua, (_pq(sub_query).get("target") or ["clash"])[0])
+                        except Exception:
+                            pass
                         self.stats["success"] += 1
                         ctx["via"] = "sub"
                         ctx["ok"] = True

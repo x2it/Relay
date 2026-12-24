@@ -26,3 +26,20 @@ def _fresh_capability_registry():
 
     caps.REGISTRY = caps.Registry()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _isolated_data(tmp_path, monkeypatch):
+    """把配置/统计落在临时目录。
+
+    对外供应会写 settings.json 的 `sub_key` 和 subserve.json 的用量——
+    不隔离的话，跑一次测试就把开发机的钥匙换了。
+    """
+    import core.store as store
+    import core.subserve as subserve  # noqa: F401
+
+    settings = str(tmp_path / "settings.json")
+    monkeypatch.setattr(store, "SETTINGS_FILE", settings, raising=False)
+    monkeypatch.setattr(subserve, "STATS_FILE", str(tmp_path / "subserve.json"), raising=False)
+    monkeypatch.setattr(subserve, "DATA_DIR", str(tmp_path), raising=False)
+    yield
