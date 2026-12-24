@@ -258,7 +258,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     return ToggleOutcome.AutoPicking
                 }
                 val p = selected
-                if (p == null || !p.isUsable()) return ToggleOutcome.Invalid("请先在「代理」页选一个可用代理")
+                if (p == null || !p.isUsable()) return ToggleOutcome.Invalid("请先在「节点」页选一个可用节点")
                 // 仅 HTTP 的节点连上也打不开 HTTPS 站点：当场说清楚，不让用户以为连上就能上网
                 if (p.httpOnly()) {
                     return ToggleOutcome.Invalid("该节点仅能代理 HTTP，浏览器打不开 HTTPS 站点：请用「找可用」换一个")
@@ -380,12 +380,20 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     // VPN 启停
     // ======================================================================
 
+    /** 用户主动断开/切换（区别于意外断线，用于「断线自动重连」判定） */
+    @Volatile private var userRequestedStop = false
+    /** 自动重连已尝试次数（指数退避，最多 3 次） */
+    @Volatile private var reconnectAttempts = 0
+
     fun startVpn(p: ProxyInfo) {
         if (!p.isUsable()) {
             log("代理不可用 ${p.display()}", LogLine.Level.ERR)
             return
         }
+        userRequestedStop = false
         log("使用 ${p.type.value} ${p.display()} 建立隧道", LogLine.Level.INFO)
+        // 同步发起 startForegroundService：异步协程会引入「点击后无响应」的时序竞态；
+        // 轻量投影缺 configJson 的问题由 ProxyVpnService 内部用 getById 补全。
         startProxyVpnServiceSvc(p)
         // 10s 内还没连上就提示用户可能失败
         val id = Job()
@@ -399,10 +407,67 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopVpn() {
+        userRequestedStop = true
+        reconnectAttempts = 0
         log("主动断开隧道", LogLine.Level.INFO)
         val svc = Intent(appCtx, ProxyVpnService::class.java)
             .setAction(ProxyVpnService.ACTION_STOP)
         appCtx.startService(svc)
+    }
+
+    /**
+     * 隧道运行中切换节点：断开旧隧道后自动重连到新节点，无需用户手动断开再连。
+     * 调用方已先完成 setSelected；这里只负责「断旧 → 连新」。
+     */
+    fun switchNode(p: ProxyInfo) {
+        log("切换节点 → ${p.display()}", LogLine.Level.INFO)
+        userRequestedStop = true // 主动切换不算意外断线，不触发自动重连
+        reconnectAttempts = 0
+        val st = VpnStateManager.state.value.status
+        if (st == VpnStatus.CONNECTED || st == VpnStatus.CONNECTING || st == VpnStatus.DISCONNECTING) {
+            stopVpn()
+        }
+        viewModelScope.launch {
+            // 等旧隧道真正释放（tun 关闭、状态机回落），再建新连接，避免 establish 撞车
+            var waited = 0
+            while (waited < 4000) {
+                val s = VpnStateManager.state.value.status
+                if (s != VpnStatus.CONNECTED && s != VpnStatus.CONNECTING && s != VpnStatus.DISCONNECTING) break
+                delay(150); waited += 150
+            }
+            startVpn(p)
+        }
+    }
+
+    /**
+     * 断线自动重连（设置页「断线自动重连」开关的真实消费方）：
+     * 隧道意外断开/连接错误时，按 2s/4s/8s 退避自动重连当前节点，最多 3 次。
+     * 用户主动断开或切换节点时不触发。
+     */
+    private fun maybeAutoReconnect(reason: String) {
+        if (userRequestedStop) return
+        viewModelScope.launch {
+            val enabled = runCatching {
+                appCtx.userPrefs.autoReconnect.first()
+            }.getOrDefault(false)
+            if (!enabled) return@launch
+            if (reconnectAttempts >= 3) {
+                log("自动重连已尝试 3 次仍未恢复，请检查节点或手动重连", LogLine.Level.ERR)
+                reconnectAttempts = 0
+                return@launch
+            }
+            val p = state.value.selectedProxy ?: runCatching { repo.getSelected() }.getOrNull()
+            if (p == null) {
+                log("自动重连中止：没有选中的节点", LogLine.Level.WARN)
+                return@launch
+            }
+            reconnectAttempts++
+            val waitMs = 2000L * reconnectAttempts
+            log("$reason，${waitMs / 1000}s 后自动重连（第 $reconnectAttempts/3 次）", LogLine.Level.WARN)
+            delay(waitMs)
+            if (userRequestedStop) return@launch
+            startVpn(p)
+        }
     }
 
     private fun startProxyVpnServiceSvc(p: ProxyInfo) {
@@ -476,7 +541,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private var lastStatus: VpnStatus? = null
 
     // ===== 维持：连接后周期复测，失效自动换节点 =====
-    private val readyFinder = ReadyFinder(repo, validationTester)
+    private val readyFinder = ReadyFinder(repo, validationTester, appCtx::readyFleet)
     private val watchdog = ReadyWatchdog(repo, readyFinder)
 
     private fun startWatchdogIfNeeded() {
@@ -507,7 +572,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 },
                 onMessage = { msg -> log(msg, LogLine.Level.INFO) },
             )
-            log("维持已开启：每 ${interval}s 复测，不达标自动换节点", LogLine.Level.INFO)
+            log("维持已开启：每 ${interval} 秒复测，不达标自动换节点", LogLine.Level.INFO)
         }
     }
 
@@ -531,17 +596,22 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                             s.activeProxy?.let { p ->
                                 log("已连接 ${p.display()}（${p.type.value}）", LogLine.Level.OK)
                             } ?: log("隧道已连接", LogLine.Level.OK)
+                            reconnectAttempts = 0
                             startWatchdogIfNeeded()
                         }
                         VpnStatus.DISCONNECTING -> log("隧道关闭中…", LogLine.Level.INFO)
                         VpnStatus.IDLE -> {
-                            if (lastStatus == VpnStatus.CONNECTED || lastStatus == VpnStatus.CONNECTING)
+                            if (lastStatus == VpnStatus.CONNECTED || lastStatus == VpnStatus.CONNECTING) {
                                 log("隧道已关闭", LogLine.Level.INFO)
+                                // 意外断开（非用户主动 stop/切换）→ 断线自动重连
+                                maybeAutoReconnect("隧道意外断开")
+                            }
                             stopWatchdog()
                         }
                         VpnStatus.ERROR -> {
                             log("连接错误：${s.lastError ?: "未知"}", LogLine.Level.ERR)
                             stopWatchdog()
+                            maybeAutoReconnect("连接错误")
                         }
                     }
                     lastStatus = st

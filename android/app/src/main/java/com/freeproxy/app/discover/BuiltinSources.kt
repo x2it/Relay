@@ -36,50 +36,39 @@ private fun ghMirrors(url: String): List<String> {
 }
 
 /**
- * 内置的公开免费代理源（45 个，覆盖 HTTP/HTTPS/SOCKS4/SOCKS5 + 加密节点订阅）
- * A: JSON 原生 API
- * B: GitHub RAW（含 HTTPS / SOCKS4 补齐）
- * C: HTML 表解析
+ * 内置的公开免费代理源（36 个，与桌面端 config.DEFAULT_SOURCES 一一对应）。
+ * 2026-12 实测审计后已剔除超时/404/零产出/极低产源，避免无效等待与池子膨胀。
+ * A: JSON/API 原生源
+ * B: GitHub RAW（HTTP/HTTPS/SOCKS4/SOCKS5）
  * D: TXT/CSV 镜像池
  * E: 订阅源（分享链接 / Base64 → ShareLinkParser 解析为 VMess/Trojan/VLESS/SS）
  */
 object BuiltinSources {
 
+    private const val GH = "https://raw.githubusercontent.com/"
+
+    private fun ghPlain(name: String, suffix: String, type: ProxyType) = ProxySource(
+        name = name,
+        url = GH + suffix,
+        format = ProxySource.Format.PLAIN,
+        schemeHint = type,
+        category = ProxySource.Category.B,
+        timeoutMs = 20_000,
+        mirrors = ghMirrors(GH + suffix),
+    )
+
+    private fun ghSub(name: String, suffix: String) = ProxySource(
+        name = name,
+        url = GH + suffix,
+        format = ProxySource.Format.AUTO,
+        category = ProxySource.Category.E,
+        timeoutMs = 25_000,
+        mirrors = ghMirrors(GH + suffix),
+    )
+
     val default: List<ProxySource> = buildList {
 
-        // ============== A 类：JSON/API 源 (≥2，实际 4 个) ==============
-        // A1: GeoNode JSON API
-        add(
-            ProxySource(
-                name = "GeoNode API",
-                url = "https://proxylist.geonode.com/api/proxy-list?limit=500&page=1&sort_by=lastChecked&sort_type=desc",
-                format = ProxySource.Format.JSON,
-                category = ProxySource.Category.A,
-                timeoutMs = 20_000,
-            )
-        )
-        // A2: PubProxy JSON API
-        add(
-            ProxySource(
-                name = "PubProxy API",
-                url = "http://pubproxy.com/api/proxy?limit=20&format=json&type=http",
-                format = ProxySource.Format.JSON,
-                schemeHint = ProxyType.HTTP,
-                category = ProxySource.Category.A,
-                timeoutMs = 15_000,
-            )
-        )
-        // A3: ProxyScrape HTTP (PLAIN 但属于 API 类)
-        add(
-            ProxySource(
-                name = "ProxyScrape HTTP",
-                url = "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=10000&country=all&ssl=all&anonymity=all",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.HTTP,
-                category = ProxySource.Category.A,
-            )
-        )
-        // A4: proxy-list.download HTTP (PLAIN 但属于 API 类)
+        // ============== A 类：JSON/API 源 (1) ==============
         add(
             ProxySource(
                 name = "proxy-list.download HTTP",
@@ -90,218 +79,33 @@ object BuiltinSources {
             )
         )
 
-        // ============== B 类：GitHub RAW (≥12，实际 16 个) ==============
-        val ghTimeout = 20_000
-        // B1-B2: TheSpeedX
-        add(
-            ProxySource(
-                name = "github/TheSpeedX HTTP",
-                url = "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.HTTP,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "github/TheSpeedX SOCKS5",
-                url = "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.SOCKS5,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt"),
-            )
-        )
-        // B3-B4: ShiftyTR
-        add(
-            ProxySource(
-                name = "github/ShiftyTR HTTP",
-                url = "https://raw.githubusercontent.com/ShiftyTR/Proxy-List/master/http.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.HTTP,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/ShiftyTR/Proxy-List/master/http.txt"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "github/ShiftyTR HTTPS",
-                url = "https://raw.githubusercontent.com/ShiftyTR/Proxy-List/master/https.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.HTTPS,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/ShiftyTR/Proxy-List/master/https.txt"),
-            )
-        )
-        // B5: hookzof
-        add(
-            ProxySource(
-                name = "github/hookzof SOCKS5",
-                url = "https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.SOCKS5,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt"),
-            )
-        )
-        // B6: clarketm
-        add(
-            ProxySource(
-                name = "github/clarketm",
-                url = "https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.HTTP,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt"),
-            )
-        )
-        // B7-B8: monosans
-        add(
-            ProxySource(
-                name = "github/monosans HTTP",
-                url = "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.HTTP,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "github/monosans SOCKS5",
-                url = "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.SOCKS5,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt"),
-            )
-        )
-        // B9-B11: prxchk (http, socks4, socks5)
-        add(
-            ProxySource(
-                name = "github/prxchk HTTP",
-                url = "https://raw.githubusercontent.com/prxchk/proxy-list/main/http.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.HTTP,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/prxchk/proxy-list/main/http.txt"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "github/prxchk SOCKS4",
-                url = "https://raw.githubusercontent.com/prxchk/proxy-list/main/socks4.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.SOCKS4,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/prxchk/proxy-list/main/socks4.txt"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "github/prxchk SOCKS5",
-                url = "https://raw.githubusercontent.com/prxchk/proxy-list/main/socks5.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.SOCKS5,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/prxchk/proxy-list/main/socks5.txt"),
-            )
-        )
-        // B12-B13: jetkai (http, socks5)
-        add(
-            ProxySource(
-                name = "github/jetkai HTTP",
-                url = "https://raw.githubusercontent.com/jetkai/proxy-list/main/online-proxies/txt/proxies-http.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.HTTP,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/jetkai/proxy-list/main/online-proxies/txt/proxies-http.txt"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "github/jetkai SOCKS5",
-                url = "https://raw.githubusercontent.com/jetkai/proxy-list/main/online-proxies/txt/proxies-socks5.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.SOCKS5,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/jetkai/proxy-list/main/online-proxies/txt/proxies-socks5.txt"),
-            )
-        )
-        // B14: ALIILAPRO
-        add(
-            ProxySource(
-                name = "github/ALIILAPRO HTTP",
-                url = "https://raw.githubusercontent.com/ALIILAPRO/Proxy/main/http.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.HTTP,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/ALIILAPRO/Proxy/main/http.txt"),
-            )
-        )
-        // B15: officialputuid
-        add(
-            ProxySource(
-                name = "github/officialputuid HTTP",
-                url = "https://raw.githubusercontent.com/officialputuid/Proxy-List/main/http.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.HTTP,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/officialputuid/Proxy-List/main/http.txt"),
-            )
-        )
-        // B16: zuoxiaodongai (聚合)
-        add(
-            ProxySource(
-                name = "github/zuoxiaodongai 聚合",
-                url = "https://raw.githubusercontent.com/zuoxiaodongai/proxies/main/all.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.HTTP,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/zuoxiaodongai/proxies/main/all.txt"),
-            )
-        )
+        // ============== B 类：GitHub RAW (24) ==============
+        add(ghPlain("github/TheSpeedX HTTP", "TheSpeedX/PROXY-List/master/http.txt", ProxyType.HTTP))
+        add(ghPlain("github/TheSpeedX SOCKS4", "TheSpeedX/PROXY-List/master/socks4.txt", ProxyType.SOCKS4))
+        add(ghPlain("github/TheSpeedX SOCKS5", "TheSpeedX/PROXY-List/master/socks5.txt", ProxyType.SOCKS5))
+        add(ghPlain("github/ShiftyTR HTTP", "ShiftyTR/Proxy-List/master/http.txt", ProxyType.HTTP))
+        add(ghPlain("github/ShiftyTR HTTPS", "ShiftyTR/Proxy-List/master/https.txt", ProxyType.HTTPS))
+        add(ghPlain("github/hookzof SOCKS5", "hookzof/socks5_list/master/proxy.txt", ProxyType.SOCKS5))
+        add(ghPlain("github/clarketm", "clarketm/proxy-list/master/proxy-list-raw.txt", ProxyType.HTTP))
+        add(ghPlain("github/monosans HTTP", "monosans/proxy-list/main/proxies/http.txt", ProxyType.HTTP))
+        add(ghPlain("github/monosans SOCKS4", "monosans/proxy-list/main/proxies/socks4.txt", ProxyType.SOCKS4))
+        add(ghPlain("github/monosans SOCKS5", "monosans/proxy-list/main/proxies/socks5.txt", ProxyType.SOCKS5))
+        add(ghPlain("github/prxchk HTTP", "prxchk/proxy-list/main/http.txt", ProxyType.HTTP))
+        add(ghPlain("github/prxchk SOCKS4", "prxchk/proxy-list/main/socks4.txt", ProxyType.SOCKS4))
+        add(ghPlain("github/prxchk SOCKS5", "prxchk/proxy-list/main/socks5.txt", ProxyType.SOCKS5))
+        add(ghPlain("github/jetkai HTTP", "jetkai/proxy-list/main/online-proxies/txt/proxies-http.txt", ProxyType.HTTP))
+        add(ghPlain("github/jetkai SOCKS4", "jetkai/proxy-list/main/online-proxies/txt/proxies-socks4.txt", ProxyType.SOCKS4))
+        add(ghPlain("github/jetkai SOCKS5", "jetkai/proxy-list/main/online-proxies/txt/proxies-socks5.txt", ProxyType.SOCKS5))
+        add(ghPlain("github/ALIILAPRO HTTP", "ALIILAPRO/Proxy/main/http.txt", ProxyType.HTTP))
+        add(ghPlain("github/zloi-user HTTP", "zloi-user/hideip.me/main/http.txt", ProxyType.HTTP))
+        add(ghPlain("github/zloi-user HTTPS", "zloi-user/hideip.me/main/https.txt", ProxyType.HTTPS))
+        add(ghPlain("github/zloi-user SOCKS4", "zloi-user/hideip.me/main/socks4.txt", ProxyType.SOCKS4))
+        add(ghPlain("github/zloi-user SOCKS5", "zloi-user/hideip.me/main/socks5.txt", ProxyType.SOCKS5))
+        add(ghPlain("github/roosterkid HTTPS", "roosterkid/openproxylist/main/HTTPS_RAW.txt", ProxyType.HTTPS))
+        add(ghPlain("github/vakhov HTTP", "vakhov/fresh-proxy-list/master/http.txt", ProxyType.HTTP))
+        add(ghPlain("github/vakhov SOCKS5", "vakhov/fresh-proxy-list/master/socks5.txt", ProxyType.SOCKS5))
 
-        // ============== C 类：HTML 表格解析 (≥2，实际 2 个) ==============
-        add(
-            ProxySource(
-                name = "free-proxy-list.net",
-                url = "https://free-proxy-list.net/",
-                format = ProxySource.Format.HTML,
-                schemeHint = ProxyType.HTTP,
-                category = ProxySource.Category.C,
-                timeoutMs = 20_000,
-            )
-        )
-        add(
-            ProxySource(
-                name = "sslproxies.org",
-                url = "https://www.sslproxies.org/",
-                format = ProxySource.Format.HTML,
-                schemeHint = ProxyType.HTTPS,
-                category = ProxySource.Category.C,
-                timeoutMs = 20_000,
-            )
-        )
-
-        // ============== D 类：TXT/CSV 镜像池 (≥2，实际 4 个) ==============
+        // ============== D 类：TXT/CSV 镜像池 (2) ==============
         add(
             ProxySource(
                 name = "openproxylist.xyz HTTP",
@@ -320,218 +124,23 @@ object BuiltinSources {
                 category = ProxySource.Category.D,
             )
         )
-        add(
-            ProxySource(
-                name = "ProxyScrape SOCKS4",
-                url = "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks4&timeout=10000&country=all",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.SOCKS4,
-                category = ProxySource.Category.D,
-            )
-        )
-        add(
-            ProxySource(
-                name = "ProxyScrape SOCKS5",
-                url = "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=10000&country=all",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.SOCKS5,
-                category = ProxySource.Category.D,
-            )
-        )
-        // 附加：spys.me (放入 D 类)
-        add(
-            ProxySource(
-                name = "spys.me HTTP",
-                url = "https://spys.me/proxy.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.HTTP,
-                category = ProxySource.Category.D,
-            )
-        )
-
-        // ============== B 类补充：补齐 HTTPS / SOCKS4 覆盖 ==============
-        add(
-            ProxySource(
-                name = "github/TheSpeedX SOCKS4",
-                url = "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks4.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.SOCKS4,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks4.txt"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "github/monosans SOCKS4",
-                url = "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks4.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.SOCKS4,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks4.txt"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "github/jetkai SOCKS4",
-                url = "https://raw.githubusercontent.com/jetkai/proxy-list/main/online-proxies/txt/proxies-socks4.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.SOCKS4,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/jetkai/proxy-list/main/online-proxies/txt/proxies-socks4.txt"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "github/zloi-user HTTP",
-                url = "https://raw.githubusercontent.com/zloi-user/hideip.me/main/http.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.HTTP,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/zloi-user/hideip.me/main/http.txt"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "github/zloi-user HTTPS",
-                url = "https://raw.githubusercontent.com/zloi-user/hideip.me/main/https.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.HTTPS,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/zloi-user/hideip.me/main/https.txt"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "github/zloi-user SOCKS4",
-                url = "https://raw.githubusercontent.com/zloi-user/hideip.me/main/socks4.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.SOCKS4,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/zloi-user/hideip.me/main/socks4.txt"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "github/zloi-user SOCKS5",
-                url = "https://raw.githubusercontent.com/zloi-user/hideip.me/main/socks5.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.SOCKS5,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/zloi-user/hideip.me/main/socks5.txt"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "github/roosterkid HTTPS",
-                url = "https://raw.githubusercontent.com/roosterkid/openproxylist/main/HTTPS_RAW.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.HTTPS,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/roosterkid/openproxylist/main/HTTPS_RAW.txt"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "github/roosterkid SOCKS5",
-                url = "https://raw.githubusercontent.com/roosterkid/openproxylist/main/SOCKS5_RAW.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.SOCKS5,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/roosterkid/openproxylist/main/SOCKS5_RAW.txt"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "github/vakhov HTTP",
-                url = "https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/http.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.HTTP,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/http.txt"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "github/vakhov SOCKS5",
-                url = "https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/socks5.txt",
-                format = ProxySource.Format.PLAIN,
-                schemeHint = ProxyType.SOCKS5,
-                category = ProxySource.Category.B,
-                timeoutMs = ghTimeout,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/socks5.txt"),
-            )
-        )
 
         // ============== E 类：订阅源（分享链接/Base64 → VMess/Trojan/VLESS/SS） ==============
-        // 免费公共订阅内容随时变动，抓取结果在数据源页可见（ok n:x / err）
+        add(ghSub("sub/haiwanai 每日实测", "haiwanai/free-nodes/main/sub.yaml"))
+        add(ghSub("sub/anaer", "anaer/Sub/main/clash.yaml"))
+        add(ghSub("sub/ermaozi", "ermaozi/get_subscribe/main/subscribe/v2ray.txt"))
+        add(ghSub("sub/ALIILAPRO", "ALIILAPRO/v2rayNG-Config/main/sub.txt"))
+        add(ghSub("sub/mahdibland", "mahdibland/ShadowsocksAggregator/master/Eternity"))
+        add(ghSub("sub/roosterkid", "roosterkid/openproxylist/main/V2RAY_RAW.txt"))
+        add(ghSub("sub/NoMoreWalls", "peasoft/NoMoreWalls/master/list.txt"))
+        add(ghSub("sub/V2RayAggregator", "mahdibland/V2RayAggregator/master/sub/sub_merge.txt"))
         add(
             ProxySource(
-                name = "sub/Pawdroid",
-                url = "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub",
+                name = "sub/v2rayfree.cc",
+                url = "https://v2rayfree.cc/sub/clash.yaml",
                 format = ProxySource.Format.AUTO,
                 category = ProxySource.Category.E,
                 timeoutMs = 25_000,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "sub/aiboboxx",
-                url = "https://raw.githubusercontent.com/aiboboxx/v2rayfree/main/v2",
-                format = ProxySource.Format.AUTO,
-                category = ProxySource.Category.E,
-                timeoutMs = 25_000,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/aiboboxx/v2rayfree/main/v2"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "sub/mfuu",
-                url = "https://raw.githubusercontent.com/mfuu/v2ray/master/v2ray",
-                format = ProxySource.Format.AUTO,
-                category = ProxySource.Category.E,
-                timeoutMs = 25_000,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/mfuu/v2ray/master/v2ray"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "sub/ermaozi",
-                url = "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/v2ray.txt",
-                format = ProxySource.Format.AUTO,
-                category = ProxySource.Category.E,
-                timeoutMs = 25_000,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/v2ray.txt"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "sub/NoMoreWalls",
-                url = "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt",
-                format = ProxySource.Format.AUTO,
-                category = ProxySource.Category.E,
-                timeoutMs = 25_000,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt"),
-            )
-        )
-        add(
-            ProxySource(
-                name = "sub/V2RayAggregator",
-                url = "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt",
-                format = ProxySource.Format.AUTO,
-                category = ProxySource.Category.E,
-                timeoutMs = 25_000,
-                mirrors = ghMirrors("https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt"),
             )
         )
     }

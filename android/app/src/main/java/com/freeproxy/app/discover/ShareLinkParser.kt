@@ -111,12 +111,13 @@ object ShareLinkParser {
             .put("type", "trojan")
             .put("server", host)
             .put("server_port", port)
-            .put("password", password)
+            .put("password", decodeParam(password))
             .put("tls", if (tls == "none") "none" else "tls")
             .put("sni", sni)
             .put("network", net)
             .put("host", q["host"])
             .put("path", q["path"])
+            .put("fp", q["fp"])
             .put("allowInsecure", q["allowInsecure"] == "1" || q["allowInsecure"] == "true")
 
         return ProxyInfo(
@@ -129,7 +130,8 @@ object ShareLinkParser {
     }
 
     // =====================================================================
-    // vless://uuid@host:port?encryption=none&security=tls&type=ws&host=...&path=...#name
+    // vless://uuid@host:port?encryption=none&security=tls|reality&type=ws
+    //     &sni=...&pbk=...&sid=...&fp=...&flow=...#name
     // =====================================================================
     private fun parseVless(raw: String, source: String?): ProxyInfo? {
         val body = raw.removePrefix("vless://").trim()
@@ -146,16 +148,23 @@ object ShareLinkParser {
 
         val (host, port) = splitHostPort(hostPort) ?: return null
         val q = parseQuery(queryStr)
-        val tls = q["security"] ?: "none"
+        val security = q["security"] ?: "none"
         val sni = q["sni"] ?: q["peer"] ?: host
         val net = q["type"] ?: "tcp"
+        // Reality 参数（?security=reality&pbk=...&sid=...）：
+        // 必须落到 configJson 的 reality/publicKey/shortId 三把键——
+        // SingBoxManager.buildVless 就读这三把键，丢了节点 TLS 握手必败
+        val reality = security.equals("reality", true) || !q["pbk"].isNullOrBlank()
 
         val cfg = JSONObject()
             .put("type", "vless")
             .put("server", host)
             .put("server_port", port)
-            .put("uuid", uuid)
-            .put("tls", if (tls == "none") "none" else "tls")
+            .put("uuid", decodeParam(uuid))
+            .put("tls", if (security == "none") "none" else "tls")
+            .put("reality", reality)
+            .put("publicKey", q["pbk"])
+            .put("shortId", q["sid"])
             .put("sni", sni)
             .put("network", net)
             .put("host", q["host"])
@@ -283,11 +292,22 @@ object ShareLinkParser {
         for (pair in q.split('&')) {
             val eq = pair.indexOf('=')
             if (eq < 0) continue
-            val k = pair.substring(0, eq)
-            val v = URLDecoder.decode(pair.substring(eq + 1), "UTF-8")
-            map[k] = v
+            map[pair.substring(0, eq)] = decodeParam(pair.substring(eq + 1))
         }
         return map
+    }
+
+    /**
+     * percent 解码，**保留字面 '+'**。
+     * 分享链接查询串遵循 RFC 3986，'+' 是普通字符——Reality 公钥/shortId/密码
+     * 的 base64 里满是 '+'，不能按表单编码（URLDecoder 默认）把它解成空格，
+     * 否则密钥直接损坏、握手必败。
+     */
+    private fun decodeParam(s: String): String {
+        if (!s.contains('%') && !s.contains('+')) return s
+        return runCatching {
+            URLDecoder.decode(s.replace("+", "%2B"), "UTF-8")
+        }.getOrDefault(s)
     }
 
     private fun b64Decode(s: String): String {

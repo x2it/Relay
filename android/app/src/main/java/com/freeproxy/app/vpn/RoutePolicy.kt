@@ -5,12 +5,12 @@ import android.net.VpnService
 
 /**
  * 路由模式：
- *   GLOBAL   全局代理（全流量走 TUN）
- *   SMART    智能分流（CN IP 不建 tunnel 让真实网卡重试；GLOBAL 保持全代理）
+ *   GLOBAL   全局代理（全流量走 TUN，TCP 全走代理）
+ *   SMART    智能分流（CN IP / 私有网段在 TUN 内直连桥接；海外 IP 走代理）
  */
 enum class RouteMode(val code: Int, val label: String, val desc: String) {
-    GLOBAL(0, "全局", "所有流量都走代理，简单但国内网站可能变慢"),
-    SMART (1, "智能", "推荐：国内 IP 直连，海外 IP 才走代理，最均衡");
+    GLOBAL(0, "全局", "全部 TCP 流量经代理转发（国内站点会变慢），UDP 仅转发 DNS 查询"),
+    SMART (1, "智能", "推荐：国内 IP 与局域网直连，海外 IP 走代理，DNS 按域名分流");
 
     companion object {
         fun fromCode(c: Int): RouteMode = entries.firstOrNull { it.code == c } ?: SMART
@@ -164,6 +164,27 @@ object ChinaIpList {
         return false
     }
 
+    /**
+     * 私有 / 保留网段判定（RFC1918、环回、链路本地、CGNAT、组播等）。
+     * 这些地址绝不应走代理：SMART/GLOBAL 下都应直连或丢弃组播，
+     * 否则局域网设备、运营商 CGN 内的服务会全部失效。
+     */
+    fun isPrivateOrReserved(ipInt: Int): Boolean {
+        val b1 = (ipInt ushr 24) and 0xFF
+        val b2 = (ipInt ushr 16) and 0xFF
+        return when (b1) {
+            0, 10, 127 -> true                       // 0/8 本机、10/8、127/8 环回
+            100 -> b2 in 64..127                     // 100.64/10 CGNAT
+            169 -> b2 == 254                         // 169.254/16 链路本地
+            172 -> b2 in 16..31                      // 172.16/12
+            192 -> b2 == 168                         // 192.168/16
+            224, 225, 226, 227, 228, 229, 230, 231,
+            232, 233, 234, 235, 236, 237, 238, 239 -> true // 组播
+            255 -> true                              // 广播
+            else -> false
+        }
+    }
+
     /** 调试用：返回 CIDR 条数 */
     fun rangeCount(): Int = ranges.size
 }
@@ -175,11 +196,12 @@ private val ALL_V4: Pair<String, Int> = "0.0.0.0" to 0
  * 路由策略：给 VpnService.Builder 加 addRoute。
  *
  * 说明：
- *   - GLOBAL 直接加 0.0.0.0/0，简单直接
- *   - SMART 加一组近似"非 CN 路由"作为 TUN 路由（见 approxNonCn），但 Android 限制
+ *   - GLOBAL 直接加 0.0.0.0/0，TCP 全部走代理隧道
+ *   - SMART 加一组近似"非 CN 路由"作为 TUN 路由（见 approxNonCn）。Android 限制
  *     单 Builder 最多 ~128 条 addRoute，不可能精确覆盖所有"非 CN 段"，因此 SMART 下
- *     我们在 ProxyVpnService.handleTcpPacket 内再做一次兜底：对命中 CN 段的 SYN 包
- *     默默 drop，系统会在 ~1s 内重试真实网卡，从而实现 CN IP 直连。
+ *     会有少量国内/内网 IP 被误收进 TUN。对此在 ProxyVpnService 内做兜底分流：
+ *     命中 CN 段或私有网段的连接在 TUN 内建立**直连桥接**（protect socket 直连目标），
+ *     保证国内流量与局域网流量不经代理、不丢包；其余流量走代理隧道。
  */
 object RoutePolicy {
 

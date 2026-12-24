@@ -227,6 +227,13 @@ def node_score(p: Dict) -> float:
     return round(min(100.0, score), 1)
 
 
+def _save_proxies_with_snapshot(items):
+    """落盘节点池时同步刷新可用节点快照，供下次一键流程 / Web 直接复用。"""
+    from core import store
+    store.save_proxies(items)
+    store.save_snapshot(items)
+
+
 class Pool:
     """代理池门面：任何界面/插件都通过它读写，避免直接摸 list。"""
 
@@ -327,7 +334,7 @@ class Pool:
             by_proto[p.get("protocol", "?")] = by_proto.get(p.get("protocol", "?"), 0) + 1
             c = p.get("country") or "--"
             by_country[c] = by_country.get(c, 0) + 1
-        return {
+        ret = {
             "total": total,
             "alive": len(alive),
             "https": len(https),
@@ -339,6 +346,15 @@ class Pool:
             "by_country": dict(sorted(by_country.items(), key=lambda kv: -kv[1])[:12]),
             "locked": bool(self._locked_id),
         }
+        try:
+            from core import store as _store
+            snap = _store.snapshot_info()
+            ret["snapshot_count"] = snap["count"]
+            ret["snapshot_at"] = snap["saved_at"]
+        except Exception:
+            ret["snapshot_count"] = 0
+            ret["snapshot_at"] = 0
+        return ret
 
 
 # ---------------------------------------------------------------- 任务服务
@@ -594,7 +610,7 @@ def build_default_app(demo: bool = False, proxy_server=None,
         app = ConsoleApp(
             pool=Pool(lambda: proxies,
                       setter=lambda xs: proxies.__setitem__(slice(None), xs),
-                      saver=store.save_proxies),
+                      saver=_save_proxies_with_snapshot),
             settings=store.load_settings(),
             sources=store.load_sources,
         )
@@ -615,7 +631,7 @@ def _demo_nodes() -> List[Dict]:
     import random
     rnd = random.Random(20261221)
     protos = ["ss", "vmess", "vless", "trojan", "http", "socks5"]
-    countries = ["HK", "JP", "SG", "US", "TW", "KR", "DE", "GB"]
+    countries = ["CN", "JP", "SG", "US", "KR", "DE", "GB", "FR"]
     nodes = []
     for i in range(48):
         proto = protos[i % len(protos)]

@@ -129,7 +129,7 @@ class ProxyRepository(ctx: Context) {
         val p = dao.getById(id) ?: return
         val keys = buildSet {
             if (r.okL3 || r.targetKey == "google") add("google")
-            if (r.okYt || r.targetKey == "github") add("github")
+            if (r.okGithub || r.targetKey == "github") add("github")
             if (r.okFb || r.targetKey == "facebook") add("facebook")
             if (r.targetKey?.startsWith("custom:") == true) add(r.targetKey)
             p.lastSitesOk.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { add(it) }
@@ -137,7 +137,7 @@ class ProxyRepository(ctx: Context) {
         dao.updateValidation(
             id = id,
             g = if ("google" in keys || p.validGoogle) 1 else 0,
-            y = if ("github" in keys || p.validYoutube) 1 else 0,
+            y = if ("github" in keys || p.validGithub) 1 else 0,
             f = if ("facebook" in keys || p.validFacebook) 1 else 0,
             sites = keys.joinToString(","),
             reason = if (r.ok) p.failReason else (r.failReason ?: p.failReason),
@@ -180,7 +180,7 @@ class ProxyRepository(ctx: Context) {
         val protected = all.filter {
             it.selected ||
                 it.workCount > 0 ||
-                it.validGoogle || it.validYoutube || it.validFacebook ||
+                it.validGoogle || it.validGithub || it.validFacebook ||
                 it.source?.let { s -> s.contains("sub", true) || s.contains("own", true) } == true
         }
         val protectedIds = protected.map { it.id }.toSet()

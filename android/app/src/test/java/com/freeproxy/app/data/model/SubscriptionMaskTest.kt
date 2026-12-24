@@ -14,10 +14,10 @@ class SubscriptionMaskTest {
     @Test
     fun masksTokenInQuery() {
         val masked = SubscriptionEntity.maskUrl(
-            "https://47.238.71.33:1000/config?token=abcdefghijklmnopqrstuvwxyz012345&flag=clash"
+            "https://203.0.113.10:1000/config?token=abcdefghijklmnopqrstuvwxyz012345&flag=clash"
         )
         assertFalse(masked.contains("abcdefghijklmnopqrstuvwxyz012345"))
-        assertTrue(masked.startsWith("https://47.238.71.33:1000"))
+        assertTrue(masked.startsWith("https://203.0.113.10:1000"))
     }
 
     @Test

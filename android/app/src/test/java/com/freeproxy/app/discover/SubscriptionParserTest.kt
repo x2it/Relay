@@ -38,7 +38,8 @@ class SubscriptionParserTest {
     fun parsesClashNodesWithCorrectTypes() {
         val r = SubscriptionParser.parse(clashSample, source = "t")
         assertEquals("clash", r.format)
-        assertEquals(5, r.count)
+        // 「剩余流量」信息伪节点被剔除，只留 4 个真实节点
+        assertEquals(4, r.count)
 
         val types = r.proxies.map { it.type }
         assertTrue("应含 SS 节点", types.contains(ProxyType.SHADOWSOCKS))
@@ -51,14 +52,15 @@ class SubscriptionParserTest {
     fun parsesShadowsocksFields() {
         val r = SubscriptionParser.parse(clashSample, source = "t")
         val ss = r.proxies.first { it.type == ProxyType.SHADOWSOCKS }
+        // 信息伪节点被剔除后，SS 首条是香港A
         assertEquals("edge.example.com", ss.host)
-        assertEquals(21553, ss.port)
-        assertEquals("chacha20-ietf-poly1305", ss.username)
-        assertEquals("pw-123", ss.password)
+        assertEquals(9060, ss.port)
+        assertEquals("aes-256-gcm", ss.username)
+        assertEquals("pw-456", ss.password)
         val cfg = org.json.JSONObject(ss.configJson!!)
         assertEquals("shadowsocks", cfg.getString("type"))
-        assertEquals("chacha20-ietf-poly1305", cfg.getString("method"))
-        assertEquals("pw-123", cfg.getString("password"))
+        assertEquals("aes-256-gcm", cfg.getString("method"))
+        assertEquals("pw-456", cfg.getString("password"))
     }
 
     @Test
@@ -208,7 +210,7 @@ class SubscriptionParserTest {
         val r = SubscriptionParser.parse(clashSample, source = "t")
         val s = r.summary()
         assertTrue(s.contains("clash"))
-        assertTrue(s.contains("5"))
+        assertTrue(s.contains("4"))
     }
 
     @Test
@@ -239,21 +241,42 @@ class SubscriptionParserTest {
     }
 
     @Test
-    fun infoNodesSharingSameEndpointAreKept() {
-        // 机场订阅开头常有「剩余流量」等提示条目，与真实节点共用同一 server:port，
-        // 必须都解析出来（去重由入库层负责，不是解析器丢弃的理由）。
+    fun infoPseudoNodesAreFiltered() {
+        // 机场订阅开头常有「剩余流量/套餐到期/导航页」等伪装成 ss 节点的信息条目，
+        // 它们会混进节点列表当假节点，必须在解析层剔除，并在 skipped 里如实记账。
         val yaml = """
             proxies:
               - { name: '剩余流量：193.9 GB', type: ss, server: e.example.com, port: 21553, cipher: chacha20-ietf-poly1305, password: pw }
+              - { name: '套餐到期：2027-06-16', type: ss, server: e.example.com, port: 21553, cipher: chacha20-ietf-poly1305, password: pw }
               - { name: '🇭🇰 香港A[BGP]', type: ss, server: e.example.com, port: 21553, cipher: chacha20-ietf-poly1305, password: pw }
         """.trimIndent()
         val r = SubscriptionParser.parse(yaml, source = "t")
-        assertEquals(2, r.count)
+        assertEquals("信息伪节点应被剔除", 1, r.count)
+        assertEquals("🇭🇰 香港A[BGP]", r.proxies.first().nodeName)
+        assertTrue("剔除项应记账", r.skipped.any { it.contains("信息条目") })
+    }
+
+    @Test
+    fun infersRegionFromNodeName() {
+        // 订阅节点没有结构化国家字段，地区必须从节点名（旗帜/地名）推断，避免「地区未知」
+        val yaml = """
+            proxies:
+              - { name: '🇭🇰 香港A[BGP]', type: ss, server: a.example.com, port: 1, cipher: aes-256-gcm, password: pw }
+              - { name: '🇺🇸 美国01[直连]', type: ss, server: b.example.com, port: 2, cipher: aes-256-gcm, password: pw }
+              - { name: '日本03', type: ss, server: c.example.com, port: 3, cipher: aes-256-gcm, password: pw }
+        """.trimIndent()
+        val r = SubscriptionParser.parse(yaml, source = "t")
+        assertEquals(3, r.count)
+        val byName = r.proxies.associateBy { it.nodeName }
+        assertEquals("HK", byName["🇭🇰 香港A[BGP]"]?.countryCode)
+        assertEquals("US", byName["🇺🇸 美国01[直连]"]?.countryCode)
+        assertEquals("JP", byName["日本03"]?.countryCode)
+        assertTrue("推断结果带中文地区名", byName["🇭🇰 香港A[BGP]"]?.country?.isNotBlank() == true)
     }
 
     @Test
     fun parsesRealWorldAirportSubscriptionShape() {
-        // 与真实机场订阅同构：IP 直连域名 + reality + 中文名 + 提示条目
+        // 与真实机场订阅同构：IP 直连域名 + reality + 中文名 + 提示条目（提示条目会被剔除）
         val yaml = """
             mixed-port: 7890
             allow-lan: true
@@ -269,7 +292,7 @@ class SubscriptionParserTest {
         """.trimIndent()
         val r = SubscriptionParser.parse(yaml, source = "t")
         assertEquals("clash", r.format)
-        assertEquals(3, r.count)
+        assertEquals("信息条目剔除后剩 2 个真实节点", 2, r.count)
 
         val vless = r.proxies.filter { it.type == ProxyType.VLESS }
         assertEquals(2, vless.size)

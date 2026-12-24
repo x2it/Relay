@@ -7,7 +7,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 
 /**
  * 「够用即停」查找器。
@@ -22,10 +21,10 @@ import kotlinx.coroutines.withTimeout
 class ReadyFinder(
     private val repo: ProxyRepository,
     private val tester: ValidationTester,
+    /** 每批探测前一次性部署全部节点到单内核（零切换，与 VPN 隔离） */
+    private val fleetGuard: suspend (List<ProxyInfo>) -> Boolean = { true },
 ) {
     companion object {
-        /** 单条探测硬超时，防止卡死拖垮整轮 */
-        const val HARD_TIMEOUT_MS = 20_000L
         /** 单轮最多探测多少条候选（够用即停，通常远用不到） */
         const val MAX_PROBE = 480
     }
@@ -35,18 +34,26 @@ class ReadyFinder(
         ValLevel.L1_TCP, ValLevel.L2_HTTP, ValLevel.L3_HTTPS_GOOGLE,
     )
 
-    /** 库里已经达标的节点（不产生任何网络开销）。 */
+    /**
+     * 库里已经达标的节点（不产生任何网络开销）。
+     * 返回前用 getById 补全完整实体：轻量投影不含 configJson，
+     * 加密节点若直接拿去连接会因缺 Reality/UUID 等参数启动失败。
+     */
     suspend fun readyFromPool(bar: ReadyBar, excludeId: Long = 0L): List<ProxyInfo> =
         withContext(Dispatchers.IO) {
-            repo.getAll()
+            val picked = repo.getAll()
                 .asSequence()
                 .filter { it.id != excludeId && it.meetsBar(bar) }
                 .sortedByDescending { it.readyScore() }
                 .toList()
+            picked.mapNotNull { repo.getById(it.id) }
         }
 
     /**
      * 一键找可用：先复用，够数就返回；不够再探测，达标数一满立即停止。
+     *
+     * 契约：无论探测成败都**写回验证结果**（[ValidationTester.validate] 超时/异常
+     * 一律转 ValResult 返回）——否则节点永远停在「未检测」，复用与筛选全部失效。
      *
      * @param onProgress 进度回调（文案, 百分比, 已达标数）
      */
@@ -103,20 +110,37 @@ class ReadyFinder(
         val ready = reused.toMutableList()
         var probed = 0
         val total = candidates.size
+        // 收集每个节点的失败原因，最后按类别汇总给用户看。
+        // 39 条一模一样的「unknown」等于没说；「DNS 解析失败 12 条 / 超时 27 条」
+        // 才能直接指出问题在哪一层。
+        val failReasons = java.util.Collections.synchronizedList(mutableListOf<String>())
 
-        for (chunk in candidates.chunked(concurrency.coerceIn(1, 32))) {
+        for (chunk in candidates.chunked(minOf(concurrency.coerceIn(1, 32), com.freeproxy.app.vpn.SingBoxManager.MAX_FLEET_NODES))) {
             scope.ensureActive()
+            // 一次性把本批节点常驻内核，探测全程不切换、不打断 VPN
+            if (chunk.any { it.type.isEncryptedNode } && !fleetGuard(chunk)) {
+                for (p in chunk) {
+                    runCatching {
+                        repo.updateValidation(
+                            p.id,
+                            com.freeproxy.app.net.ValResult(ok = false, failReason = "内核启动失败"),
+                        )
+                    }
+                }
+                probed += chunk.size
+                continue
+            }
             val defs = chunk.map { p ->
                 scope.async(Dispatchers.IO) {
-                    runCatching {
-                        withTimeout(HARD_TIMEOUT_MS) {
-                            val r = tester.validate(
-                                p, levels, timeoutMs,
-                                targetUrl = bar.targetUrl, targetKey = bar.targetKey,
-                            )
-                            repo.updateValidation(p.id, r)
-                        }
-                    }.getOrNull()
+                    // validate 不抛超时/网络异常（一律转 ValResult）；只有协程取消会抛出
+                    val r = tester.validate(
+                        p, levels, timeoutMs,
+                        targetUrl = bar.targetUrl, targetKey = bar.targetKey,
+                        useProbePort = true,
+                    )
+                    runCatching { repo.updateValidation(p.id, r) }
+                    r.failReason?.let { failReasons.add(it) }
+                    r
                 }
             }
             for (d in defs) {
@@ -139,7 +163,8 @@ class ReadyFinder(
                 val picked = ready.sortedByDescending { it.readyScore() }.take(need)
                 return ReadyOutcome(
                     ready = picked, probed = probed, reused = reused.size, stoppedEarly = true,
-                    message = "已找到 ${picked.size} 个可访问 ${bar.site.label} 的节点（探测 $probed 条即达标，停止搜寻）",
+                    message = "已找到 ${picked.size} 个可访问 ${bar.site.label} 的节点（探测 $probed 条即达标，停止搜寻）" +
+                        summarizeFailures(failReasons),
                 )
             }
         }
@@ -147,12 +172,41 @@ class ReadyFinder(
         val picked = ready.sortedByDescending { it.readyScore() }
         return ReadyOutcome(
             ready = picked, probed = probed, reused = reused.size, stoppedEarly = false,
-            message = if (picked.isEmpty()) {
+            message = (if (picked.isEmpty()) {
                 "探测 $probed 条后仍无节点满足「${bar.describe()}」，可放宽延迟/速度门槛或更换目标站点"
             } else {
                 "找到 ${picked.size} 个达标节点（不足 $need 个），已全部保留"
-            },
+            }) + summarizeFailures(failReasons),
         )
+    }
+
+    /**
+     * 把失败原因按类别汇总成一句人话。
+     *
+     * 原因里可能带端口后缀（reset@21007）与状态码（code:502），这里只取类别维度，
+     * 目的是让用户一眼看出「问题出在哪一层」，而不是看到 39 条相同的 unknown。
+     */
+    private fun summarizeFailures(reasons: List<String>): String {
+        if (reasons.isEmpty()) return ""
+        val label = mapOf(
+            "dns" to "DNS 解析失败",
+            "timeout" to "连接超时",
+            "reset" to "连接被重置",
+            "TLS" to "TLS 握手失败",
+            "code" to "目标站返回异常状态码",
+            "auth" to "代理认证失败",
+            "proxy_refused" to "代理拒绝转发",
+            "unknown" to "原因未知",
+            "内核启动失败" to "内核启动失败",
+            "内核启动失败，无法验证加密节点" to "内核启动失败",
+        )
+        val groups = reasons
+            .map { it.substringBefore('@').substringBefore(':') }
+            .groupingBy { it }.eachCount()
+            .entries.sortedByDescending { it.value }
+        return groups.joinToString(prefix = "｜失败原因：", separator = "、") {
+            "${label[it.key] ?: it.key} ${it.value} 条"
+        }
     }
 
     /** 用真实隧道复测单个节点是否仍达标（维持用）。 */
@@ -162,15 +216,11 @@ class ReadyFinder(
         timeoutMs: Int = 5000,
     ): Boolean = withContext(Dispatchers.IO) {
         val bar = barIn.normalized()
-        runCatching {
-            withTimeout(HARD_TIMEOUT_MS) {
-                val r = tester.validate(
-                    p, levels, timeoutMs,
-                    targetUrl = bar.targetUrl, targetKey = bar.targetKey,
-                )
-                repo.updateValidation(p.id, r)
-                r.ok
-            }
-        }.getOrDefault(false)
+        val r = tester.validate(
+            p, levels, timeoutMs,
+            targetUrl = bar.targetUrl, targetKey = bar.targetKey,
+        )
+        runCatching { repo.updateValidation(p.id, r) }
+        r.ok
     }
 }

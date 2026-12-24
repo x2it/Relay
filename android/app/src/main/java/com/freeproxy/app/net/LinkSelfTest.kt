@@ -65,7 +65,7 @@ class LinkSelfTest(
                 selected?.let { add(it) }
                 addAll(
                     all.asSequence()
-                        .filter { it.workCount > 0 || it.validGoogle || it.validYoutube || it.validFacebook }
+                        .filter { it.workCount > 0 || it.validGoogle || it.validGithub || it.validFacebook }
                         .sortedBy { it.latencyMs ?: Long.MAX_VALUE }
                         .take(4)
                 )

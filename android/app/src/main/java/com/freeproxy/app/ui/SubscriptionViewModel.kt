@@ -46,7 +46,7 @@ class SubscriptionViewModel(app: Application) : AndroidViewModel(app) {
     private fun guarded(action: String, block: suspend () -> Unit) = viewModelScope.launch {
         runCatching { block() }.onFailure { t ->
             CrashLog.write(appCtx, "订阅源·$action", t)
-            _toast.value = "$action失败：${t.javaClass.simpleName}"
+            _toast.value = "$action 失败，已记录崩溃日志，请重试"
         }
     }
 

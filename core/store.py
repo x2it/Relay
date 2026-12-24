@@ -5,7 +5,8 @@ import os
 import csv
 from typing import List, Dict, Optional
 
-from config import (PROXY_DB, SOURCES_FILE, SETTINGS_FILE, DEFAULT_SOURCES,
+from config import (PROXY_DB, SNAPSHOT_FILE, SNAPSHOT_MAX, SNAPSHOT_TTL,
+                    SOURCES_FILE, SETTINGS_FILE, DEFAULT_SOURCES,
                     DIRECT_DOMAINS_CN, PROXY_DOMAINS)
 
 
@@ -320,3 +321,55 @@ def import_file(path: str) -> List[Dict]:
             except Exception:
                 continue
     return items
+
+
+def save_snapshot(proxies: List[Dict], max_nodes: int = SNAPSHOT_MAX) -> Dict:
+    """把本次验证可用的节点落为快照，供下次一键流程 / Web 直接复用。"""
+    import time
+    good = [p for p in proxies if usable(p)]
+    if not good:
+        return snapshot_info()  # 没有可用节点时不覆盖既有快照
+    good.sort(key=lambda p: (-(p.get("score") or 0), p.get("latency_ms") or 10 ** 6))
+    good = good[:max_nodes]
+    payload = {"saved_at": int(time.time()), "count": len(good), "nodes": good}
+    tmp = SNAPSHOT_FILE + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        os.replace(tmp, SNAPSHOT_FILE)
+    except OSError:
+        pass
+    return payload
+
+
+def snapshot_info(max_age: int = SNAPSHOT_TTL) -> Dict:
+    """快照元信息（用于 UI 提示是否可复用）；过期或无快照返回 count=0。"""
+    import time
+    try:
+        if not os.path.exists(SNAPSHOT_FILE):
+            return {"saved_at": 0, "count": 0, "fresh": False}
+        with open(SNAPSHOT_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        saved_at = int(d.get("saved_at") or 0)
+        fresh = bool(saved_at) and (time.time() - saved_at) <= max_age
+        return {"saved_at": saved_at, "count": int(d.get("count") or 0) if fresh else 0,
+                "fresh": fresh}
+    except (OSError, ValueError, TypeError):
+        return {"saved_at": 0, "count": 0, "fresh": False}
+
+
+def load_snapshot(max_age: int = SNAPSHOT_TTL) -> List[Dict]:
+    """读取有效期内的可用节点快照；过期、损坏或无快照返回空列表。"""
+    import time
+    try:
+        if not os.path.exists(SNAPSHOT_FILE):
+            return []
+        with open(SNAPSHOT_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        saved_at = int(d.get("saved_at") or 0)
+        if not saved_at or (time.time() - saved_at) > max_age:
+            return []
+        nodes = d.get("nodes") or []
+        return [p for p in nodes if isinstance(p, dict) and usable(p)]
+    except (OSError, ValueError, TypeError):
+        return []

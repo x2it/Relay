@@ -246,9 +246,9 @@ def test_diagnostic_sections_numbered_1_to_6():
     import re
     from pathlib import Path
     src = Path("ui/main_window.py").read_text(encoding="utf-8")
-    nums = re.findall(r"【(\d) / 6】", src)
+    nums = re.findall(r'write\("(\d)/6 ', src)
     assert nums == ["1", "2", "3", "4", "5", "6"], nums
-    assert "/ 5】" not in src
+    assert "/ 5】" not in src and "/ 6】" not in src
 
 
 def test_advice_steps_are_contiguous_and_use_real_addr():

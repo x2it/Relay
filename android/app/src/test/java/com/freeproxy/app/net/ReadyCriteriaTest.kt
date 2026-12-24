@@ -47,4 +47,43 @@ class ReadyCriteriaTest {
         val slow = node.copy(downloadKbps = 50)
         assertFalse(slow.meetsBar(bar))
     }
+
+    @Test
+    fun untestedSpeedDoesNotDisqualify() {
+        // 网页小样测速噪声大：未测速（null / 0）不淘汰，已实测明显慢的才淘汰
+        val bar = ReadyBar()
+        val noSpeed = ProxyInfo(
+            host = "1.2.3.4", port = 443, type = ProxyType.VLESS,
+            latencyMs = 300, downloadKbps = null,
+            validGoogle = true,
+        )
+        assertTrue(noSpeed.meetsBar(bar))
+
+        val zeroSpeed = noSpeed.copy(downloadKbps = 0)
+        assertTrue(zeroSpeed.meetsBar(bar))
+
+        val slow = noSpeed.copy(downloadKbps = 50)
+        assertFalse(slow.meetsBar(bar))
+
+        val fast = noSpeed.copy(downloadKbps = 800)
+        assertTrue(fast.meetsBar(bar))
+    }
+
+    @Test
+    fun latencyAndSiteAreHardGates() {
+        val bar = ReadyBar()
+        // 未验证站点可达 → 不达标
+        val noReach = ProxyInfo(
+            host = "1.2.3.4", port = 443, type = ProxyType.VLESS,
+            latencyMs = 300, downloadKbps = 1000,
+        )
+        assertFalse(noReach.meetsBar(bar))
+        // 超延迟上限 → 不达标
+        val tooSlow = ProxyInfo(
+            host = "1.2.3.4", port = 443, type = ProxyType.VLESS,
+            latencyMs = 2000, downloadKbps = 1000,
+            validGoogle = true,
+        )
+        assertFalse(tooSlow.meetsBar(bar))
+    }
 }

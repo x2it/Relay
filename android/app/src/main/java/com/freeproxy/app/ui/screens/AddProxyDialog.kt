@@ -121,7 +121,7 @@ fun AddProxyDialog(
                     onAdd(info)
                 }
             ) {
-                Text("[ 添加并测L1 ]", color = Seed, fontFamily = FontFamily.Monospace)
+                Text("[ 添加 ]", color = Seed, fontFamily = FontFamily.Monospace)
             }
         },
         dismissButton = {

@@ -17,6 +17,11 @@ except Exception:
 from core import store
 from config import FETCH_TIMEOUT, FETCH_WORKERS, FETCH_RETRIES
 
+# 抓取限量：个别镜像池单源可产出上万条，若不设上限会挤占池子并拖慢后续验证。
+# 与 Android ProxyDiscoverer.MAX_DISCOVER_RESULTS / MAX_PER_SOURCE 保持同一口径。
+MAX_PER_SOURCE = 500
+MAX_FETCH_RESULTS = 3000
+
 # 简单的 ip:port 正则
 _IP_PORT_RE = re.compile(r"(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}):(\d{2,5})")
 
@@ -211,7 +216,7 @@ def fetch_all(sources: List[Dict],
     on_progress(done, total, name, count, ok)
         done: 已完成数；total: 总数；name: 源名；count: 该源抓到数；ok: 是否成功
     """
-    all_items: List[Dict] = []
+    fetched: List[tuple] = []
     # 过滤掉被禁用的源
     active = [s for s in sources if s.get("enabled", True)]
     total = len(active)
@@ -239,13 +244,18 @@ def fetch_all(sources: List[Dict],
             ok = True
             try:
                 items = fut.result()
-                items = _dedup(items)
-                all_items.extend(items)
                 count = len(items)
+                fetched.append((src, items))
             except Exception as e:
                 ok = False
                 print(f"[fetcher] {name} 抓取失败: {e}")
             done += 1
             if on_progress:
                 isolated(on_progress, done, total, name, count, ok)
-    return all_items
+
+    # 单源限量后再全局去重截断：避免个别上万条的大池源独占名额，
+    # 保证池子规模可控、验证耗时稳定；不再依赖无实际意义的源分级标签。
+    picked: List[Dict] = []
+    for _src, items in fetched:
+        picked.extend(items[:MAX_PER_SOURCE])
+    return _dedup(picked)[:MAX_FETCH_RESULTS]

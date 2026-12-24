@@ -179,13 +179,19 @@ object SubscriptionParser {
             return null
         }
         val name = (map["name"] ?: "").toString()
+        // 机场订阅常把「剩余流量/套餐到期/导航页」等信息条目伪装成节点，必须剔除，
+        // 否则它们会混进列表当假节点（如「剩余流量：193.6 GB」）。
+        if (isInfoPseudoNode(name)) {
+            skipped.add("信息条目「${name.take(16)}」")
+            return null
+        }
         val ws = map["ws-opts"] as? Map<*, *>
         val headers = ws?.get("headers") as? Map<*, *>
         val grpc = map["grpc-opts"] as? Map<*, *>
         val reality = map["reality-opts"] as? Map<*, *>
         val network = (map["network"] ?: "tcp").toString().lowercase()
 
-        return when (type) {
+        val base: ProxyInfo? = when (type) {
             "ss", "shadowsocks" -> {
                 val cfg = JSONObject()
                     .put("type", "shadowsocks")
@@ -298,6 +304,26 @@ object SubscriptionParser {
                 null
             }
         }
+        return base?.let { enrichRegion(it, name) }
+    }
+
+    /** 订阅里的流量/到期/导航信息条目（伪装成 ss 节点），不是真实代理。 */
+    private val INFO_PSEUDO = Regex(
+        "(剩余流量|已用流量|套餐到期|距离下次|到期时间|导航页|官网地址|流量重置|重置时间|过期时间)",
+    )
+
+    private fun isInfoPseudoNode(name: String): Boolean {
+        val n = name.trim()
+        return n.isEmpty() ||
+            INFO_PSEUDO.containsMatchIn(n) ||
+            n.startsWith("http://") || n.startsWith("https://")
+    }
+
+    /** 从节点名推断国家/地区，补齐订阅节点缺失的结构化地区字段。 */
+    private fun enrichRegion(node: ProxyInfo, name: String): ProxyInfo {
+        if (!node.countryCode.isNullOrBlank()) return node
+        val r = CountryInfer.infer(name) ?: return node
+        return node.copy(country = r.country, countryCode = r.code)
     }
 
     private fun truthy(v: Any?): Boolean = when (v) {

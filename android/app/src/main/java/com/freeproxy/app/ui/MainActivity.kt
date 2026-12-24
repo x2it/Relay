@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -35,6 +36,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -192,6 +194,28 @@ class MainActivity : ComponentActivity() {
         if (showSelfTest) {
             SelfTestDialog(onDismiss = { showSelfTest = false })
         }
+        var pendingSwitch by remember { mutableStateOf<com.freeproxy.app.data.model.ProxyInfo?>(null) }
+        pendingSwitch?.let { target ->
+            AlertDialog(
+                onDismissRequest = { pendingSwitch = null },
+                title = { Text("切换节点") },
+                text = { Text("立即切换到「${target.display()}」？隧道将自动重连，当前连接会短暂中断。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pendingSwitch = null
+                        homeVm.switchNode(target)
+                        nav.navigate("home") {
+                            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }) { Text("切换") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingSwitch = null }) { Text("取消") }
+                },
+            )
+        }
         var showSubscriptionImport by remember { mutableStateOf(false) }
         if (showSubscriptionImport) {
             SubscriptionImportDialog(
@@ -270,18 +294,25 @@ class MainActivity : ComponentActivity() {
                                 onTestOne = { p -> listVm.testOne(p) },
                                 onSelect = { p ->
                                     listVm.selectProxy(p)
-                                    scope.launch {
-                                        snack.showSnackbar(
-                                            "已选中 ${p.display()}",
-                                            duration = SnackbarDuration.Short)
-                                    }
-                                    // 选中后自动返回首页，直接点连接即可
-                                    nav.navigate("home") {
-                                        popUpTo(nav.graph.findStartDestination().id) {
-                                            saveState = true
+                                    val active = homeState.vpnStatus == VpnStatus.CONNECTED ||
+                                        homeState.vpnStatus == VpnStatus.CONNECTING
+                                    if (active) {
+                                        // 隧道运行中选中节点 = 明确的切换意图，确认后无缝切换
+                                        pendingSwitch = p
+                                    } else {
+                                        scope.launch {
+                                            snack.showSnackbar(
+                                                "已选中 ${p.display()}",
+                                                duration = SnackbarDuration.Short)
                                         }
-                                        launchSingleTop = true
-                                        restoreState = true
+                                        // 选中后自动返回首页，直接点连接即可
+                                        nav.navigate("home") {
+                                            popUpTo(nav.graph.findStartDestination().id) {
+                                                saveState = true
+                                            }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
                                     }
                                 },
                                 onDelete = { p -> listVm.delete(p) },

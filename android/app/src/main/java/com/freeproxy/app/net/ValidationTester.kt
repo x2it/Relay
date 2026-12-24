@@ -1,12 +1,20 @@
 package com.freeproxy.app.net
 
 import com.freeproxy.app.data.model.ProxyInfo
+import com.freeproxy.app.vpn.LogLevel
+import com.freeproxy.app.vpn.SingBoxManager
+import com.freeproxy.app.vpn.VpnStateManager
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.ConnectException
@@ -44,7 +52,7 @@ data class ValResult(
     val okL1: Boolean = false,    // L1 TCP 握手成功
     val okL2: Boolean = false,    // L2 HTTP 明文代理成功
     val okL3: Boolean = false,    // L3 HTTPS 目标站点成功
-    val okYt: Boolean = false,    // 预设 GitHub 可达（沿用历史列名，语义为 GitHub）
+    val okGithub: Boolean = false,    // 预设 GitHub 可达（沿用历史列名，语义为 GitHub）
     val okFb: Boolean = false,    // 预设 Facebook 可达
     val okTarget: Boolean = false, // 当前自定义目标网址可达
     val targetKey: String? = null, // 写入 lastSitesOk 的站点标记（含自定义 host）
@@ -60,7 +68,14 @@ data class ValResult(
  *  所有 L2/L3/L4 测试强制走 OkHttpFactory.clientWithProxy（挂代理），
  *  杜绝"直连本机网络却误报代理可用"的假阳性。
  */
-class ValidationTester(private val baseClient: OkHttpClient) {
+class ValidationTester(
+    private val baseClient: OkHttpClient,
+    /** 加密节点验证前的内核保障：返回 false 表示 sing-box 启动失败 */
+    private val kernelGuard: suspend (ProxyInfo) -> Boolean = { true },
+) {
+
+    /** sing-box 为单例单节点，加密节点的「切换内核 + 验证」必须原子化 */
+    private val kernelLock = Mutex()
 
     private val gson = Gson()
 
@@ -72,12 +87,50 @@ class ValidationTester(private val baseClient: OkHttpClient) {
         /** 测速采样字节数：够算出稳定速率，又不会为测速本身消耗过多流量。 */
         private const val SPEED_SAMPLE_BYTES = 256 * 1024
 
+        /**
+         * 单节点探测硬超时：只覆盖真实探测阶段（拿到内核锁之后），
+         * **不包含内核锁排队时间**——否则并发批量验证加密节点时，
+         * 排队等待会吃光超时预算，把实际可达的付费节点全判成超时。
+         */
+        const val PROBE_TIMEOUT_MS = 20_000L
+
         private val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36 Relay/1.0"
+
+        /**
+         * 出口 IP 是否为不可路由地址（回环/私网/链路本地）。
+         * httpbin 看到这类 origin ⇒ 请求根本没出这台设备，是本地假代理或泄漏。
+         * 公网 IP 一律放行——包括与代理入口 IP 相同的 BGP/单机 VPS 出口。
+         */
+        internal fun isNonRoutableOrigin(origin: String): Boolean {
+            val s = origin.trim().lowercase()
+                .removePrefix("[").substringBefore('%').removeSuffix("]")
+            if (s.isEmpty()) return true
+            // IPv4-mapped IPv6（::ffff:1.2.3.4）折叠成 IPv4 再判
+            val v4 = s.removePrefix("::ffff:")
+            if (v4.contains('.')) {
+                if (v4.startsWith("127.") || v4.startsWith("10.") ||
+                    v4.startsWith("192.168.") || v4.startsWith("169.254.")
+                ) return true
+                if (v4.startsWith("172.")) {
+                    val second = v4.substringAfter('.').substringBefore('.').toIntOrNull()
+                    return second != null && second in 16..31
+                }
+                return false
+            }
+            // IPv6：环回 ::1；唯一本地 fc00::/7；链路本地 fe80::/10
+            if (s == "::1") return true
+            val first = s.substringBefore(':').toIntOrNull(16) ?: return false
+            return first in 0xfc00..0xfdff || first in 0xfe80..0xfebf
+        }
     }
 
     // ------------------------------------------------------------------
     // 顶层统一入口：按给定 levels 集合逐级跑；失败最多 retries 次
+    //
+    // 契约：除协程取消（CancellationException）外**不抛异常**——
+    // 超时/网络/内核失败一律转成 ValResult(failReason=...) 返回，
+    // 调用方据此写回数据库，杜绝「超时被吞 → 节点永无验证记录」。
     // ------------------------------------------------------------------
     suspend fun validate(
         p: ProxyInfo,
@@ -86,9 +139,54 @@ class ValidationTester(private val baseClient: OkHttpClient) {
         retries: Int = 1,
         targetUrl: String = GOOGLE_HOME,
         targetKey: String? = "google",
+        useProbePort: Boolean = false,
+    ): ValResult {
+        // fleet 模式下所有节点已常驻单内核、各有独立探测入站端口，
+        // 不再逐节点切换内核（避免与 VPN 争抢同一个 sing-box 实例）。
+        if (p.type.isEncryptedNode && !useProbePort) {
+            kernelLock.withLock {
+                if (!kernelGuard(p)) {
+                    return ValResult(ok = false, failReason = "内核启动失败，无法验证加密节点")
+                }
+                return guardedValidate(p, levels, timeoutMs, retries, targetUrl, targetKey, false)
+            }
+        }
+        return guardedValidate(p, levels, timeoutMs, retries, targetUrl, targetKey, useProbePort)
+    }
+
+    /** 探测硬超时 + 异常兜底，统一转 ValResult 返回 */
+    private suspend fun guardedValidate(
+        p: ProxyInfo,
+        levels: Set<ValLevel>,
+        timeoutMs: Int,
+        retries: Int,
+        targetUrl: String,
+        targetKey: String?,
+        useProbePort: Boolean,
+    ): ValResult = try {
+        withTimeout(PROBE_TIMEOUT_MS) {
+            doValidate(p, levels, timeoutMs, retries, targetUrl, targetKey, useProbePort)
+        }
+    } catch (t: TimeoutCancellationException) {
+        ValResult(ok = false, failReason = "timeout")
+    } catch (t: CancellationException) {
+        throw t
+    } catch (t: Throwable) {
+        ValResult(ok = false, failReason = normalize(t))
+    }
+
+    private suspend fun doValidate(
+        p: ProxyInfo,
+        levels: Set<ValLevel>,
+        timeoutMs: Int,
+        retries: Int,
+        targetUrl: String,
+        targetKey: String?,
+        useProbePort: Boolean,
     ): ValResult = withContext(Dispatchers.IO) {
         val sortedLevels = levels
             .sortedBy { it.ordinal } // 按 L1→L2→L3→L4 顺序跑
+        val probePort = if (useProbePort) com.freeproxy.app.vpn.SingBoxManager.probePort(p) else null
         var last: ValResult? = null
         var attempt = 0
         while (attempt < retries) {
@@ -98,11 +196,11 @@ class ValidationTester(private val baseClient: OkHttpClient) {
                 for (lvl in sortedLevels) {
                     acc = when (lvl) {
                         ValLevel.L1_TCP -> mergeL(acc, testL1(p, timeoutMs))
-                        ValLevel.L2_HTTP -> mergeL(acc, testL2(p, timeoutMs))
+                        ValLevel.L2_HTTP -> mergeL(acc, testL2(p, timeoutMs, probePort))
                         ValLevel.L3_HTTPS_GOOGLE -> mergeL(
-                            acc, testTarget(p, targetUrl, timeoutMs, targetKey)
+                            acc, testTarget(p, targetUrl, timeoutMs, targetKey, probePort)
                         )
-                        ValLevel.L4_SITES -> mergeL(acc, testL4(p, timeoutMs))
+                        ValLevel.L4_SITES -> mergeL(acc, testL4(p, timeoutMs, probePort))
                     }
                 }
                 // 最终 ok = 要求的最高层 ok
@@ -111,7 +209,7 @@ class ValidationTester(private val baseClient: OkHttpClient) {
                     ValLevel.L1_TCP -> acc.okL1
                     ValLevel.L2_HTTP -> acc.okL2
                     ValLevel.L3_HTTPS_GOOGLE -> acc.okL3
-                    ValLevel.L4_SITES -> (acc.okYt || acc.okFb || acc.okL3)
+                    ValLevel.L4_SITES -> (acc.okGithub || acc.okFb || acc.okL3)
                 }
                 last = acc.copy(ok = finalOk)
                 if (finalOk) break // 成功直接结束，不再重试
@@ -119,7 +217,7 @@ class ValidationTester(private val baseClient: OkHttpClient) {
                 last = ValResult(
                     ok = false,
                     okL1 = acc.okL1, okL2 = acc.okL2, okL3 = acc.okL3,
-                    okYt = acc.okYt, okFb = acc.okFb,
+                    okGithub = acc.okGithub, okFb = acc.okFb,
                     okTarget = acc.okTarget, targetKey = acc.targetKey,
                     latencyMs = acc.latencyMs, downloadKbps = acc.downloadKbps,
                     failReason = normalize(t), httpsTunnel = acc.httpsTunnel,
@@ -135,7 +233,7 @@ class ValidationTester(private val baseClient: OkHttpClient) {
         okL1 = prev.okL1 || next.okL1,
         okL2 = prev.okL2 || next.okL2,
         okL3 = prev.okL3 || next.okL3,
-        okYt = prev.okYt || next.okYt,
+        okGithub = prev.okGithub || next.okGithub,
         okFb = prev.okFb || next.okFb,
         okTarget = prev.okTarget || next.okTarget,
         targetKey = next.targetKey ?: prev.targetKey,
@@ -150,6 +248,20 @@ class ValidationTester(private val baseClient: OkHttpClient) {
     // ==================================================================
     suspend fun testL1(p: ProxyInfo, timeoutMs: Int): ValResult = withContext(Dispatchers.IO) {
         runCatching {
+            // 记录节点域名在本机的解析结果。
+            // L1 走 Java 解析器、L2/L3 走 sing-box 自己的解析链路，两条路径结果不一致
+            // 正是「L1 有延迟、L2/L3 全灭」的典型根因，必须把真实解析结果记录下来。
+            val resolved = runCatching {
+                java.net.InetAddress.getAllByName(p.host)
+                    .mapNotNull { it.hostAddress?.substringBefore('%') }
+                    .distinct()
+            }.getOrDefault(emptyList())
+            if (resolved.isNotEmpty()) {
+                VpnStateManager.appendLog(
+                    LogLevel.DEBUG,
+                    "解析 ${p.display()} → ${p.host} = ${resolved.joinToString(",")}",
+                )
+            }
             val sock = Socket()
             val t0 = System.currentTimeMillis()
             sock.connect(InetSocketAddress(p.host, p.port), timeoutMs)
@@ -161,13 +273,37 @@ class ValidationTester(private val baseClient: OkHttpClient) {
         }
     }
 
+    /**
+     * 探测失败时把内核日志尾部一并记录。
+     *
+     * App 侧只能看到 reset / timeout 这类笼统错误；真正的原因
+     * （节点域名 DNS 解析失败、出站拨号失败、TLS 握手失败、Reality 校验失败…）
+     * 只有 sing-box 内核知道。没有这条，「为什么 39 个节点全判无效」就只能靠猜。
+     */
+    private fun logKernelError(p: ProxyInfo, reason: String, probePort: Int?) {
+        val errs = runCatching {
+            SingBoxManager.kernelLogTail(80).lines()
+                .filter { it.contains("ERROR") || it.contains("error") }
+                .takeLast(6)
+        }.getOrDefault(emptyList())
+        VpnStateManager.appendLog(
+            LogLevel.ERROR,
+            "探测失败 ${p.display()} reason=$reason port=${probePort ?: "-"}" +
+                if (errs.isEmpty()) "" else " | 内核: " + errs.joinToString(" ⏎ "),
+        )
+    }
+
+    /** 失败原因带上探测端口，便于确认请求是否真的走到了该节点的 fleet 入站 */
+    private fun reasonWithPort(reason: String, probePort: Int?): String =
+        if (probePort == null) reason else "$reason@$probePort"
+
     // ==================================================================
     // L2：通过代理访问 HTTP 明文 http://httpbin.org/ip
-    //   必须 2xx；body JSON 有 origin 字段且 origin != p.host
+    //   必须 2xx；body JSON 有 origin 字段且 origin 为可路由公网地址
     // ==================================================================
-    suspend fun testL2(p: ProxyInfo, timeoutMs: Int): ValResult = withContext(Dispatchers.IO) {
-        runCatching {
-            val client = OkHttpFactory.clientWithProxy(baseClient, p, timeoutMs)
+    suspend fun testL2(p: ProxyInfo, timeoutMs: Int, probePort: Int? = null): ValResult = withContext(Dispatchers.IO) {
+        val raw = runCatching {
+            val client = OkHttpFactory.clientWithProxy(baseClient, p, timeoutMs, probePort = probePort)
             val req = Request.Builder().url(HTTPBIN_IP)
                 .header("User-Agent", UA)
                 .header("Cache-Control", "no-cache")
@@ -198,8 +334,10 @@ class ValidationTester(private val baseClient: OkHttpClient) {
                         failReason = "proxy_refused",
                     )
                 }
-                // 关键校验：origin (出口 IP) 不能等于代理 host，否则是本地回环假代理
-                if (origin == p.host) {
+                // 假代理判定：只有当出口 IP 是回环/私网地址（请求根本没出这台设备）
+                // 才算本地泄漏/假代理。不能拿「origin == 代理 host」判——
+                // BGP/单机 VPS 节点的出口 IP 就是入口 IP，那样会把好节点全杀掉。
+                if (isNonRoutableOrigin(origin)) {
                     return@use ValResult(
                         ok = false, okL2 = false, latencyMs = latency,
                         failReason = "proxy_refused",
@@ -212,6 +350,12 @@ class ValidationTester(private val baseClient: OkHttpClient) {
             }
         }.getOrElse { t ->
             ValResult(ok = false, okL2 = false, failReason = normalize(t))
+        }
+        if (raw.ok) raw
+        else {
+            val reason = raw.failReason ?: "unknown"
+            logKernelError(p, reason, probePort)
+            raw.copy(failReason = reasonWithPort(reason, probePort))
         }
     }
 
@@ -236,9 +380,10 @@ class ValidationTester(private val baseClient: OkHttpClient) {
         url: String,
         timeoutMs: Int,
         targetKey: String? = null,
+        probePort: Int? = null,
     ): ValResult = withContext(Dispatchers.IO) {
-        runCatching {
-            val client = OkHttpFactory.clientWithProxy(baseClient, p, timeoutMs)
+        val raw = runCatching {
+            val client = OkHttpFactory.clientWithProxy(baseClient, p, timeoutMs, probePort = probePort)
             val req = Request.Builder().url(url)
                 .header("User-Agent", UA)
                 .header("Cache-Control", "no-cache")
@@ -284,15 +429,21 @@ class ValidationTester(private val baseClient: OkHttpClient) {
                 httpsTunnel = false,
             )
         }
+        if (raw.ok) raw
+        else {
+            val reason = raw.failReason ?: "unknown"
+            logKernelError(p, reason, probePort)
+            raw.copy(failReason = reasonWithPort(reason, probePort))
+        }
     }
 
     // ==================================================================
     // L4：并行跑 GitHub + Facebook 首页
     //   任一站点：code in 200..399 OR body bytes >= 10KB => ok
     // ==================================================================
-    suspend fun testL4(p: ProxyInfo, timeoutMs: Int): ValResult = withContext(Dispatchers.IO) {
-        val dGh = async(Dispatchers.IO) { checkSiteOnce(p, GITHUB_HOME, timeoutMs, minBytesOk = 10L * 1024) }
-        val dFb = async(Dispatchers.IO) { checkSiteOnce(p, FACEBOOK_COM, timeoutMs, minBytesOk = 10L * 1024) }
+    suspend fun testL4(p: ProxyInfo, timeoutMs: Int, probePort: Int? = null): ValResult = withContext(Dispatchers.IO) {
+        val dGh = async(Dispatchers.IO) { checkSiteOnce(p, GITHUB_HOME, timeoutMs, minBytesOk = 10L * 1024, probePort = probePort) }
+        val dFb = async(Dispatchers.IO) { checkSiteOnce(p, FACEBOOK_COM, timeoutMs, minBytesOk = 10L * 1024, probePort = probePort) }
         val gh = dGh.await()
         val fb = dFb.await()
         val okAny = gh.ok || fb.ok
@@ -302,7 +453,7 @@ class ValidationTester(private val baseClient: OkHttpClient) {
         ValResult(
             ok = okAny,
             okL1 = false, okL2 = false, okL3 = false,
-            okYt = gh.ok, okFb = fb.ok,
+            okGithub = gh.ok, okFb = fb.ok,
             okTarget = okAny,
             targetKey = when {
                 gh.ok -> "github"
@@ -348,10 +499,10 @@ class ValidationTester(private val baseClient: OkHttpClient) {
 
     /** 单个站点 HTTP(S) 检查：返回 (ok, latency, kbps, failReason) */
     private suspend fun checkSiteOnce(
-        p: ProxyInfo, url: String, timeoutMs: Int, minBytesOk: Long,
+        p: ProxyInfo, url: String, timeoutMs: Int, minBytesOk: Long, probePort: Int? = null,
     ): SiteCheck = withContext(Dispatchers.IO) {
         runCatching {
-            val client = OkHttpFactory.clientWithProxy(baseClient, p, timeoutMs)
+            val client = OkHttpFactory.clientWithProxy(baseClient, p, timeoutMs, probePort = probePort)
             val req = Request.Builder().url(url)
                 .header("User-Agent", UA)
                 .header("Cache-Control", "no-cache")

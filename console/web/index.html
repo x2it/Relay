@@ -81,7 +81,7 @@
         <div class="task-chip" id="taskChip" hidden>
           <span class="spinner"></span><span id="taskText">处理中</span>
         </div>
-        <button class="btn ghost" id="btnQuick" title="抽样 160 个，60 秒内判断免费池今天能不能用">快筛</button>
+        <button class="btn ghost" id="btnQuick" title="抽样试测 160 个，60 秒内判断节点池今天能不能用">抽样试测</button>
         <button class="btn ghost" id="btnCheck">验证未测节点</button>
         <button class="btn primary" id="btnFlow">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m13 2-3 8h5l-3 12"/></svg>
@@ -168,7 +168,9 @@
             <option value="proto">按协议</option>
             <option value="country">按国家</option>
           </select>
+          <button class="btn ghost sm" id="btnSnapshot" title="复用最近一次验证可用的节点快照，无需重新抓取" hidden>复用快照</button>
         </div>
+        <div class="hint" style="padding:0 18px 8px;color:var(--fg-faint);font-size:12px">可用 = 隧道内已读到目标站 TLS</div>
 
         <div class="table-wrap card">
           <table class="table">

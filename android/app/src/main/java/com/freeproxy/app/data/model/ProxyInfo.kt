@@ -1,6 +1,7 @@
 package com.freeproxy.app.data.model
 
 import android.os.Parcelable
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -114,7 +115,8 @@ data class ProxyInfo(
     val createdAt: Long = System.currentTimeMillis(),
     // ===== L1-L4 四层验证新增字段 =====
     val validGoogle: Boolean = false,    // L3 HTTPS Google 通过
-    val validYoutube: Boolean = false,   // L4 m.youtube.com 通过
+    /** L4 GitHub 站点验证通过。DB 列名 validYoutube 为历史遗留，语义以本属性为准。 */
+    @ColumnInfo(name = "validYoutube") val validGithub: Boolean = false,
     val validFacebook: Boolean = false,  // L4 www.facebook.com 通过
     val lastSitesOk: String = "",        // 逗号分隔，例如 "google,yt,fb"
     val failReason: String? = null,      // 规范化失败原因

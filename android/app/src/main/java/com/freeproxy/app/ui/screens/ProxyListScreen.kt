@@ -90,26 +90,27 @@ private val COMMON_COUNTRIES = listOf("CN", "US", "DE", "JP", "FR", "GB", "IN", 
 private val CHIP_LABELS = mapOf(
     QuickChip.ALL to "全部",
     QuickChip.USABLE_L2 to "可用",
-    QuickChip.HTTP_ONLY to "仅HTTP",
+    QuickChip.HTTP_ONLY to "仅 HTTP",
+    QuickChip.UNTESTED to "未检测",
     QuickChip.GOOGLE to "Google",
     QuickChip.GITHUB to "GitHub",
     QuickChip.FACEBOOK to "Facebook",
-    QuickChip.ELITE to "高匿",
-    QuickChip.HTTPS_TUNNEL to "HTTPS隧道",
-    QuickChip.SOCKS5 to "SOCKS5",
 )
 
 private val SORT_LABELS = mapOf(
     SortKey.COMPOSITE to "综合",
-    SortKey.LATENCY to "延迟",
-    SortKey.SPEED to "速度",
-    SortKey.SUCCESS to "成功率",
-    SortKey.NEWEST to "最新",
+    SortKey.LATENCY to "延迟最低",
+    SortKey.SPEED to "速度最快",
+    SortKey.NEWEST to "最近导入",
+    SortKey.NAME to "按名称",
 )
 
-/** 首屏常驻的 4 个 chip（高频）；其余进「更多」 */
-private val PRIMARY_CHIPS = listOf(
-    QuickChip.ALL, QuickChip.USABLE_L2, QuickChip.HTTP_ONLY, QuickChip.GOOGLE, QuickChip.SOCKS5,
+/** 快捷筛选分组：状态一组、站点一组，语义互不交叉 */
+private val STATUS_CHIPS = listOf(
+    QuickChip.ALL, QuickChip.USABLE_L2, QuickChip.HTTP_ONLY, QuickChip.UNTESTED,
+)
+private val SITE_CHIPS = listOf(
+    QuickChip.GOOGLE, QuickChip.GITHUB, QuickChip.FACEBOOK,
 )
 
 /**
@@ -371,23 +372,25 @@ fun ProxyListScreen(
 
                     // 展开式筛选面板
                     item {
-                        AnimatedVisibility(
-                            visible = showFilters,
-                            enter = fadeIn() + expandVertically(),
-                            exit = fadeOut() + shrinkVertically(),
-                        ) {
-                            FilterPanel(
-                                state = state,
-                                onChip = onChip,
-                                onOpenCountries = { showCountryDialog = true },
-                                onType = onType,
-                                onAnon = onAnon,
-                                onSpeed = onSpeed,
-                                onReset = {
-                                    onResetFilters()
-                                    showFilters = false
-                                },
-                            )
+                        Column {
+                            AnimatedVisibility(
+                                visible = showFilters,
+                                enter = fadeIn() + expandVertically(),
+                                exit = fadeOut() + shrinkVertically(),
+                            ) {
+                                FilterPanel(
+                                    state = state,
+                                    onChip = onChip,
+                                    onOpenCountries = { showCountryDialog = true },
+                                    onType = onType,
+                                    onAnon = onAnon,
+                                    onSpeed = onSpeed,
+                                    onReset = {
+                                        onResetFilters()
+                                        showFilters = false
+                                    },
+                                )
+                            }
                         }
                     }
 
@@ -453,7 +456,7 @@ fun ProxyListScreen(
                     Text("代理：${target.display()}", color = OnSurfaceDim, fontSize = 12.sp)
                     if (target.workCount + target.failCount > 0) {
                         Spacer(Modifier.height(4.dp))
-                        Text("成功率：${target.successRate() * 100}%（成功 ${target.workCount} / 失败 ${target.failCount}）",
+                        Text("历史测试：成功 ${target.workCount} 次 / 失败 ${target.failCount} 次",
                             color = OnSurfaceDim, fontSize = 12.sp)
                     }
                 }
@@ -701,14 +704,28 @@ private fun FilterPanel(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // 全部快速 chip：横向滚动
-        LazyRow(
+        // 状态筛选：全部 / 可用 / 仅 HTTP / 未检测
+        Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            items(QuickChip.values().toList(), key = { it.name }) { chip ->
+            STATUS_CHIPS.forEach { chip ->
                 val selected = chip in state.activeChips ||
                     (chip == QuickChip.ALL && state.activeChips.isEmpty())
+                MiniChip(
+                    text = CHIP_LABELS[chip] ?: chip.name,
+                    selected = selected,
+                    onClick = { onChip(chip, !selected) },
+                )
+            }
+        }
+        // 站点能力筛选：按实测可达站点
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SITE_CHIPS.forEach { chip ->
+                val selected = chip in state.activeChips
                 MiniChip(
                     text = CHIP_LABELS[chip] ?: chip.name,
                     selected = selected,
@@ -744,6 +761,11 @@ private fun FilterPanel(
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
+        Text(
+            "可用 = 隧道内已读到目标站 TLS",
+            color = OnSurfaceDim,
+            style = MaterialTheme.typography.labelSmall,
+        )
     }
 }
 
@@ -770,7 +792,7 @@ private fun TypeChip(type: ProxyType?, onType: (ProxyType?) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         MiniChip(
-            text = type?.value ?: "类型",
+            text = type?.value ?: "协议",
             selected = type != null,
             onClick = { expanded = !expanded },
         )
@@ -988,13 +1010,23 @@ private fun ProxyRow(
                         )
                     }
                     // 已验证 Google/YT/Fb 至少通过一个：用一个小绿点表示
-                    if (p.validGoogle || p.validYoutube || p.validFacebook) {
+                    if (p.validGoogle || p.validGithub || p.validFacebook) {
                         Spacer(Modifier.width(8.dp))
                         Box(
                             Modifier.size(4.dp).clip(CircleShape).background(Good)
                         )
                         Spacer(Modifier.width(4.dp))
                         Text("G/Y/F", color = Good, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                    }
+                    // 真实展示最近探测失败原因（dns / timeout / code:XXX / 内核启动失败…）
+                    p.failReason?.takeIf { it.isNotBlank() }?.let { reason ->
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            reason.take(24),
+                            color = Warn,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
                     }
                 }
             }
@@ -1075,7 +1107,7 @@ private fun EmptyHint(onDiscover: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconRes(id = R.drawable.ic_discover, tint = Color.White, size = 16.dp)
                 Spacer(Modifier.width(6.dp))
-                Text("发现代理", color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text("抓取节点", color = Color.White, fontWeight = FontWeight.SemiBold)
             }
         }
     }

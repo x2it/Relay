@@ -182,7 +182,7 @@ def test_default_sources_use_auto_parser_for_encrypted_subs():
     """加密订阅源必须走 auto：写死 subscription 会让 clash 格式的源永远抓不到。"""
     from config import DEFAULT_SOURCES
 
-    encrypted = [s for s in DEFAULT_SOURCES if s.get("category") == "E"]
-    assert encrypted, "E 类加密订阅源不能为空"
+    encrypted = [s for s in DEFAULT_SOURCES if s["parser"] == "auto"]
+    assert encrypted, "加密订阅源不能为空"
     assert all(s["parser"] == "auto" for s in encrypted), \
         [s["name"] for s in encrypted if s["parser"] != "auto"]

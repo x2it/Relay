@@ -148,7 +148,7 @@ class RoutingDialog(_PrefsDialog):
         self.min_spd_var = tk.StringVar(value=str(s.get("min_speed_kbps", 0)))
         self.auto_var = tk.IntVar(value=1 if s.get("auto_switch", True) else 0)
         self._field("最大延迟 (ms)", self.max_lat_var)
-        self._field("最小速度 (KB/s)", self.min_spd_var)
+        self._field("速度下限 (KB/s)", self.min_spd_var)
         tk.Checkbutton(g, text="上游失效时自动切换", variable=self.auto_var,
                        bg=theme.COLOR_BG, fg=theme.COLOR_TEXT, font=(FONT_FAMILY, FONT_SIZE),
                        activebackground=theme.COLOR_BG, selectcolor=theme.COLOR_CARD,
@@ -210,9 +210,9 @@ SettingsDialog = ListenDialog
 
 
 class SourcesDialog(tk.Toplevel):
-    """抓取源管理：分类展示、镜像配置、抓取状态回显、增删改。
+    """抓取源管理：镜像配置、抓取状态回显、增删改。
 
-    标记规范：开关=[●]/[○]，行内操作=[ed]/[rm]。
+    列表首列为启用开关，双击任意行可编辑该抓取源。
     """
     def __init__(self, master, sources):
         super().__init__(master)
@@ -229,7 +229,6 @@ class SourcesDialog(tk.Toplevel):
             d.setdefault("last_count", 0)
             d.setdefault("last_fetched_at", 0)
             d.setdefault("mirrors", [])
-            d.setdefault("category", "CUSTOM")
             self.sources.append(d)
         self.transient(master)
         self.grab_set()
@@ -237,11 +236,11 @@ class SourcesDialog(tk.Toplevel):
         body = tk.Frame(self, bg=theme.COLOR_BG, padx=20, pady=20)
         body.pack(fill="both", expand=True)
 
-        DialogTitle(body, "· 抓取源",
-                    "开关=[●]启用 / [○]停用 · 分类 A json/api · B github · C html · D txt/csv · E sub(加密)").pack(
+        DialogTitle(body, "抓取源",
+                    "点首列切换启用 · 双击行编辑 · 解析器 auto 自适应订阅与明文，单源最多 500 条").pack(
             anchor="w", pady=(0, 12))
 
-        cols = ("idx", "enabled", "name", "cat", "url", "parser", "proto", "status", "count")
+        cols = ("idx", "enabled", "name", "url", "parser", "proto", "status", "count")
         tree_wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER,
                              highlightthickness=1)
         tree_wrap.pack(fill="both", expand=True)
@@ -249,9 +248,8 @@ class SourcesDialog(tk.Toplevel):
         for c, h, w, a in [
             ("idx", "#", 38, "center"),
             ("enabled", "开关", 54, "center"),
-            ("name", "名称", 160, "w"),
-            ("cat", "类", 58, "center"),
-            ("url", "URL", 360, "w"),
+            ("name", "名称", 170, "w"),
+            ("url", "URL", 420, "w"),
             ("parser", "解析器", 88, "w"),
             ("proto", "协议", 68, "w"),
             ("status", "状态", 56, "center"),
@@ -272,20 +270,17 @@ class SourcesDialog(tk.Toplevel):
 
         form = tk.Frame(body, bg=theme.COLOR_BG)
         form.pack(fill="x", pady=(16, 0))
-        # 第一行：输入控件（名称/URL/解析/协议/分类）
+        # 第一行：输入控件（名称/URL/解析/协议）
         row1 = tk.Frame(form, bg=theme.COLOR_BG)
         row1.pack(fill="x")
         self.e_name = _entry(row1, width=14)
         self.e_url = _entry(row1, width=52)
         self.cb_parser = ttk.Combobox(row1, width=13, state="readonly",
-                                      values=["plain", "html_table", "geonode_json", "subscription"])
+                                      values=["plain", "auto", "html_table", "geonode_json", "subscription"])
         self.cb_parser.set("plain")
         self.cb_proto = ttk.Combobox(row1, width=9, state="readonly",
                                      values=["http", "https", "socks4", "socks5", "auto"])
         self.cb_proto.set("http")
-        self.cb_cat = ttk.Combobox(row1, width=8, state="readonly",
-                                   values=["A", "B", "C", "D", "E", "CUSTOM"])
-        self.cb_cat.set("CUSTOM")
         self.e_name.set_placeholder("名称")
         self.e_url.set_placeholder("https://...")
         tk.Label(row1, text="源  ", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
@@ -294,7 +289,6 @@ class SourcesDialog(tk.Toplevel):
         self.e_url.pack(side="left", padx=(0, 6), fill="x", expand=True)
         self.cb_parser.pack(side="left", padx=(0, 6))
         self.cb_proto.pack(side="left", padx=(0, 6))
-        self.cb_cat.pack(side="left", padx=(0, 6))
 
         # 第二行：操作按钮（+添加 / 编辑选中 / 删除）
         row2 = tk.Frame(form, bg=theme.COLOR_BG)
@@ -308,7 +302,7 @@ class SourcesDialog(tk.Toplevel):
         # 状态回显行
         status_row = tk.Frame(body, bg=theme.COLOR_BG)
         status_row.pack(fill="x", pady=(14, 0))
-        self.status_lbl = tk.Label(status_row, text="状态：尚未抓取（主界面点「抓取代理」后回显每条结果）",
+        self.status_lbl = tk.Label(status_row, text="状态：尚未抓取（主界面点「抓取节点」后回显每条结果）",
                                    bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                                    font=(FONT_FAMILY, FONT_SIZE - 1))
         self.status_lbl.pack(side="left")
@@ -317,7 +311,8 @@ class SourcesDialog(tk.Toplevel):
 
         btns = tk.Frame(body, bg=theme.COLOR_BG)
         btns.pack(fill="x", pady=(16, 0))
-        RoundedButton(btns, "恢复默认 44 内建源", command=self._reset, kind="ghost").pack(side="left")
+        from config import DEFAULT_SOURCES
+        RoundedButton(btns, f"恢复默认 {len(DEFAULT_SOURCES)} 内建源", command=self._reset, kind="ghost").pack(side="left")
         RoundedButton(btns, "取消", command=self._cancel, kind="ghost").pack(side="right", padx=(8, 0))
         RoundedButton(btns, "保存", command=self._save).pack(side="right")
 
@@ -344,14 +339,13 @@ class SourcesDialog(tk.Toplevel):
             proto = s.get("protocol", "http")
             self.tree.insert("", "end", values=(
                 i + 1, chk, s.get("name", ""),
-                s.get("category", "CUSTOM"),
                 s.get("url", ""), s.get("parser", "plain"),
                 PROTOCOL_LABELS.get(proto, proto),
                 dot, s.get("last_count", 0) if s.get("last_status") != "N" else "",
             ))
         self.status_lbl.configure(
             text=f"状态：OK {n_ok} 源 · ERR {n_err} 源 · 未抓取 {len(self.sources)-n_ok-n_err} 源"
-                 f"（点「抓取代理」后回显）")
+                 f"（点「抓取节点」后回显）")
 
     def _on_tree_click(self, event):
         region = self.tree.identify("region", event.x, event.y)
@@ -391,7 +385,7 @@ class SourcesDialog(tk.Toplevel):
             return
         s = {"name": name or url[:30], "url": url,
              "parser": self.cb_parser.get(), "protocol": self.cb_proto.get(),
-             "category": self.cb_cat.get(), "enabled": True,
+             "enabled": True,
              "mirrors": [], "last_status": "N", "last_count": 0,
              "last_fetched_at": 0}
         self.sources.append(s)
@@ -401,7 +395,7 @@ class SourcesDialog(tk.Toplevel):
     def _edit_selected(self):
         idx = self._selected_idx()
         if idx is None or not (0 <= idx < len(self.sources)):
-            messagebox.showinfo("提示", "请先选中要编辑的源（双击或选中后点 [ed]）", parent=self)
+            messagebox.showinfo("提示", "请先选中要编辑的抓取源（双击任意行也可编辑）", parent=self)
             return
         s = self.sources[idx]
         EditSourceDialog(self, s, on_save=self._render)
@@ -419,7 +413,6 @@ class SourcesDialog(tk.Toplevel):
         self.e_url.delete(0, "end"); self.e_url.insert(0, "https://...")
         self.cb_parser.set("plain")
         self.cb_proto.set("http")
-        self.cb_cat.set("CUSTOM")
 
     def _reset(self):
         from config import DEFAULT_SOURCES
@@ -465,7 +458,7 @@ class EditSourceDialog(tk.Toplevel):
 
         row("解析器", 2)
         self.cb_parser = ttk.Combobox(body, width=14, state="readonly",
-                                      values=["plain", "html_table", "geonode_json", "subscription"])
+                                      values=["plain", "auto", "html_table", "geonode_json", "subscription"])
         self.cb_parser.set(source.get("parser", "plain"))
         self.cb_parser.grid(row=2, column=1, sticky="w", pady=6)
 
@@ -475,21 +468,15 @@ class EditSourceDialog(tk.Toplevel):
         self.cb_proto.set(source.get("protocol", "http"))
         self.cb_proto.grid(row=3, column=1, sticky="w", pady=6)
 
-        row("分类", 4)
-        self.cb_cat = ttk.Combobox(body, width=8, state="readonly",
-                                   values=["A", "B", "C", "D", "E", "CUSTOM"])
-        self.cb_cat.set(source.get("category", "CUSTOM"))
-        self.cb_cat.grid(row=4, column=1, sticky="w", pady=6)
-
-        row("超时(ms)", 5)
+        row("超时(ms)", 4)
         self.e_timeout = _entry(body, width=10)
         self.e_timeout.insert(0, str(source.get("timeout", 20000)))
-        self.e_timeout.grid(row=5, column=1, sticky="w", pady=6)
+        self.e_timeout.grid(row=4, column=1, sticky="w", pady=6)
 
-        row("镜像(每行一个)", 6)
+        row("镜像(每行一个)", 5)
         mir_wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER,
                             highlightthickness=1)
-        mir_wrap.grid(row=6, column=1, sticky="ew", pady=6)
+        mir_wrap.grid(row=5, column=1, sticky="ew", pady=6)
         self.txt_mirrors = tk.Text(mir_wrap, height=4, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
                                    font=(FONT_FAMILY, FONT_SIZE), relief="flat",
                                    padx=8, pady=6)
@@ -497,13 +484,13 @@ class EditSourceDialog(tk.Toplevel):
         self.txt_mirrors.insert("1.0", "\n".join(source.get("mirrors") or []))
 
         tip = ("GitHub 源可自动生成镜像（保存时若为空会按规则补 gh-proxy/ghfast）。\n"
-               "subscription 解析器会把 Base64/分享链接解码为 SS/VMess/VLess/Trojan 节点。")
+               "auto / subscription 解析器会把 Clash YAML / Base64 / 分享链接解析为 SS / VMess / VLESS / Trojan 节点。")
         tk.Label(body, text=tip, bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE - 1), justify="left").grid(
-            row=7, column=0, columnspan=2, sticky="w", pady=(14, 0))
+            row=6, column=0, columnspan=2, sticky="w", pady=(14, 0))
 
         btns = tk.Frame(body, bg=theme.COLOR_BG)
-        btns.grid(row=8, column=0, columnspan=2, sticky="e", pady=(20, 0))
+        btns.grid(row=7, column=0, columnspan=2, sticky="e", pady=(20, 0))
         RoundedButton(btns, "取消", command=self.destroy, kind="ghost").pack(side="right", padx=(8, 0))
         RoundedButton(btns, "保存", command=self._save).pack(side="right")
 
@@ -522,7 +509,7 @@ class EditSourceDialog(tk.Toplevel):
         self.source.update({
             "name": self.e_name.get().strip() or url[:30],
             "url": url, "parser": self.cb_parser.get(),
-            "protocol": self.cb_proto.get(), "category": self.cb_cat.get(),
+            "protocol": self.cb_proto.get(),
             "mirrors": mirrors, "timeout": int(self.e_timeout.get() or 20000),
         })
         if self.on_save:
@@ -906,11 +893,11 @@ class HelpDialog(tk.Toplevel):
     SECTIONS = [
         ("一、它是什么",
          "Relay 的「本地代理」是你电脑本地起的一个 HTTP 代理端口，默认 127.0.0.1:8888。\n"
-         "它本身不直接提供代理能力，而是充当 浏览器与上游代理池 之间的「智能调度中间层」。\n\n"
+         "它本身不直接提供代理能力，而是充当 浏览器与上游节点池 之间的「智能调度中间层」。\n\n"
          "架构：\n"
          "  浏览器/系统（发请求到 127.0.0.1:8888）\n"
          "    ↓ 智能分流 · 自动切节点 · 协议翻译\n"
-         "  上游代理池（抓取验证过的免费代理 / 加密订阅节点）\n"
+         "  上游节点池（抓取并验证的节点 / 加密订阅节点）\n"
          "    ↓\n"
          "  目标网站"),
         ("二、有什么意义（为什么不能直接把免费代理填浏览器）",
@@ -919,33 +906,33 @@ class HelpDialog(tk.Toplevel):
          "   Relay 在内部把它们全翻译成 HTTP 代理接口给浏览器用。\n"
          "3. 智能分流：百度/淘宝走你家宽带（直连更快），Google/YouTube 走代理，本地路由器后台永远直连。\n"
          "4. 浏览器代理只设一次：永远 127.0.0.1:8888，换节点不用动浏览器设置。"),
-        ("三、3 步就完事",
-         "Step 1  拿到可用代理池：点「一键流程」= 抓取、验证（推荐新手直接按这个）\n"
-         "Step 2  启动本地代理：应用启动已自动监听 127.0.0.1:8888（状态栏绿灯即就绪）\n"
-         "Step 3  浏览器设代理，二选一：\n"
-         "        省心：点「系统代理：关」按钮（自动接管 Windows 系统代理，Chrome/Edge/Firefox 立即生效）\n"
+        ("三、三步上手",
+         "第 1 步  拿到节点：点「一键流程」抓取并验证（推荐新手直接按这个）\n"
+         "第 2 步  启动本地代理：应用启动已自动监听 127.0.0.1:8888（状态栏绿灯即就绪）\n"
+         "第 3 步  浏览器设代理，二选一：\n"
+         "        省心：点「系统代理：关」（自动接管 Windows 系统代理，Chrome / Edge / Firefox 立即生效）\n"
          "        精细：装 SwitchyOmega，新建情景模式 = HTTP / 127.0.0.1 / 8888"),
-        ("四、顶栏三种「模式」的区别",
-         "「智能」  (默认推荐) 国内直连 + 海外走代理 + 本机/局域网永远直连\n"
-         "[global] 全部走代理（本机/局域网依然直连，避免访问不了本地）\n"
-         "[direct] 全直连（调试用：验证不用代理能不能连上）"),
+        ("四、顶栏三种模式的区别",
+         "「智能」（默认推荐）国内直连 + 海外走代理 + 本机/局域网永远直连\n"
+         "「全局」全部走代理（本机/局域网依然直连，避免访问不了本地）\n"
+         "「直连」全直连，不经过任何上游节点"),
         ("五、日常小技巧",
-         "· 某个节点特别快：LIST 页右键，选「设为当前上游」（锁定，软件不自动切）\n"
-         "· 网速变慢：右键，解除锁定，让它自动挑延迟最低的\n"
-         "· 每天点一次「一键流程」刷新：免费代理失效率高\n"
-         "· 关闭应用：系统代理会自动恢复（必达恢复，进程崩溃也不会让你断网）\n"
+         "· 某个节点特别快：「节点」页右键，选「设为当前上游」（锁定，软件不自动切）\n"
+         "· 网速变慢：右键解除锁定，让它自动挑延迟最低的\n"
+         "· 每天点一次「一键流程」刷新：免费节点失效率高\n"
+         "· 关闭应用：系统代理会自动恢复，进程崩溃也不会让你断网\n"
          "· 真的断网了：顶栏右上角「恢复」一键复原"),
-        ("六、为什么不通？自检清单（对应界面「诊断」按钮）",
-         "所有网站都打不开：先看「可用代理数」是不是 0（要先抓+验证）\n"
-         "                  再确认 8888 端口被 Relay 占着（诊断第 1/5 项）\n"
-         "国外上不去国内能上：可用代理全挂了；或你锁的节点太慢（解除锁定等切换）\n"
-         "国内上不去国外能上：顶栏模式改成 「智能」；或 CONF 页把直连域名恢复默认\n"
-         "localhost / 192.168.x.x 上不去：升级到 v1.7.1+（之前的分流 bug 已修）"),
+        ("六、为什么不通？自检清单（对应界面「诊断」按钮，共 6 节）",
+         "所有网站都打不开：先看「可用节点数」是不是 0（要先抓取并验证）\n"
+         "                  再确认 8888 端口被 Relay 占着（诊断第 1/6 节）\n"
+         "国外上不去国内能上：可用节点全挂了；或你锁的节点太慢（解除锁定等切换）\n"
+         "国内上不去国外能上：顶栏模式改成「智能」；或「配置」页把直连域名恢复默认\n"
+         "localhost / 192.168.x.x 上不去：确认模式为「智能」，本机地址默认直连"),
     ]
 
     def __init__(self, master):
         super().__init__(master)
-        self.title(f"· 帮助 · {APP_NAME}")
+        self.title(f"帮助 · {APP_NAME}")
         self.configure(bg=theme.COLOR_BG)
         self.resizable(False, False)
         self.transient(master)
@@ -954,8 +941,8 @@ class HelpDialog(tk.Toplevel):
         body = tk.Frame(self, bg=theme.COLOR_BG, padx=24, pady=20)
         body.pack(fill="both", expand=True)
 
-        DialogTitle(body, "· 帮助 & 用法",
-                    "本地代理是怎么回事 · 3 步上手 · 常见问题自检").pack(anchor="w", pady=(0, 10))
+        DialogTitle(body, "帮助和用法",
+                    "本地代理是怎么回事 · 三步上手 · 常见问题自检").pack(anchor="w", pady=(0, 10))
 
         # 内容区：终端风格只读文本，可滚动
         wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightthickness=1,

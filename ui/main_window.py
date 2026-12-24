@@ -18,6 +18,7 @@ from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog,
 from core import store, fetcher, checker, session
 from core.local_proxy import LocalProxyServer, ProxyRotator, SystemProxyManager
 from core.protocols import ALL_PROTOCOLS, PROTOCOL_LABELS, ENCRYPTED_PROTOCOLS
+from config import STATUS_LABELS, STATUS_HINT
 
 
 def _mid(text: str, limit: int = 24) -> str:
@@ -59,18 +60,17 @@ COL_STRETCH = {"source"}
 
 
 def _status_text(p):
-    """状态列三态：可用（HTTPS 隧道通）/ 仅 HTTP（浏览器用不了）/ 不可用。
+    """状态列四态（窄列短式）：HTTPS / 仅 HTTP / 不可用 / 未检测。
 
-    「能连上」不等于「能上 Google」：公开源大量节点 TCP 通、http:// 通，
-    但 CONNECT 被拒。把它标成「可用」再让用户去点开浏览器，就是假承诺。
+    判据：HTTPS＝隧道内已读到目标站 TLS；「能连上」不等于「能打开网站」。
     """
     if not p.get("last_check"):
-        return "未检测"
+        return STATUS_LABELS["untested"]
     if store.usable(p):
-        return "可用"
+        return STATUS_LABELS["https"]
     if store.http_only(p):
-        return "仅 HTTP"
-    return "不可用"
+        return STATUS_LABELS["http_only"]
+    return STATUS_LABELS["dead"]
 
 
 def _latency_text(p):
@@ -519,9 +519,9 @@ class MainWindow:
         RoundedButton(row2, f"{Icon.SUBSCRIBE} 订阅导入", command=self._on_import_subscription,
                       kind="ghost").pack(side="left", padx=6)
         self._vsep(row2)
-        RoundedButton(row2, f"{Icon.CLEAR} 清空不可用", command=self._on_clear_dead, kind="ghost").pack(side="left", padx=6)
+        RoundedButton(row2, f"{Icon.CLEAR} 清理失效", command=self._on_clear_dead, kind="ghost").pack(side="left", padx=6)
         RoundedButton(row2, f"{Icon.DELETE} 删除选中", command=self._on_delete, kind="danger").pack(side="left", padx=6)
-        self.btn_sys_proxy = RoundedButton(row2, "系统代理 · 关", command=self._on_toggle_system_proxy, kind="soft")
+        self.btn_sys_proxy = RoundedButton(row2, "系统代理：关", command=self._on_toggle_system_proxy, kind="soft")
         self.btn_sys_proxy.pack(side="right", padx=(6, 0))
 
         # 进程可视化行
@@ -689,6 +689,9 @@ class MainWindow:
                                   fg=theme.COLOR_TEXT_MUTED,
                                   font=(FONT_FAMILY, FONT_SIZE))
         self.count_lbl.pack(side="left")
+        tk.Label(tbar, text=STATUS_HINT, bg=theme.COLOR_CARD,
+                 fg=theme.COLOR_TEXT_FAINT,
+                 font=(FONT_FAMILY, FONT_SIZE - 1)).pack(side="right", padx=(12, 0))
         self.page_lbl = tk.Label(tbar, text="1 / 1 页", bg=theme.COLOR_CARD,
                                  fg=theme.COLOR_TEXT_FAINT,
                                  font=(FONT_FAMILY, FONT_SIZE - 1))
@@ -777,7 +780,7 @@ class MainWindow:
         ci = tk.Frame(card, bg=theme.COLOR_CARD, padx=18, pady=16)
         ci.pack(fill="both", expand=True)
 
-        SectionTitle(ci, "配置", "每一行是一个配置域，标题即二级页面名").pack(anchor="w", pady=(0, 12))
+        SectionTitle(ci, "配置", "按用途分组，进去只改一件事").pack(anchor="w", pady=(0, 12))
 
         # 一级行 = 配置域（不出现"设置"这类集合名，也不放动作）；标题与二级对话框同名，
         # 描述写清「改什么 + 什么时候生效」，需要重启的项必须在描述里写明。
@@ -983,7 +986,7 @@ class MainWindow:
             shown = len(self._filter())
         alive = sum(1 for p in self.proxies if store.usable(p))
         self.count_lbl.configure(
-            text=f"筛选 {shown} / 共 {len(self.proxies)}  ·  HTTPS 可用 {alive}  ·  每页 {_PAGE_SIZE} 行")
+            text=f"筛选 {shown} / 共 {len(self.proxies)}  ·  HTTPS 可用 {alive}")
         self.status.set("count", f"节点 {len(self.proxies)} · HTTPS 可用 {alive}")
 
     def _turn_page(self, delta):
@@ -1316,7 +1319,11 @@ class MainWindow:
         m = tk.Menu(self.root, tearoff=0, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
                     activebackground=theme.COLOR_HOVER, activeforeground=theme.COLOR_TEXT,
                     bd=0, relief="flat", font=("Microsoft YaHei UI", 10))
-        m.add_command(label="一键连通（抓取、验证、启动）", command=self._on_oneshot)
+        info = store.snapshot_info()
+        label = ("一键连通（复用上次可用节点）" if info["fresh"] and info["count"]
+                 else "一键连通（抓取、验证、启动）")
+        m.add_command(label=label, command=self._on_oneshot)
+        m.add_command(label="重新抓取并验证", command=lambda: self._on_oneshot(force=True))
         m.add_separator()
         for name, url in (("打开 Google", "https://www.google.com/"),
                           ("打开 YouTube", "https://www.youtube.com/"),
@@ -1365,9 +1372,21 @@ class MainWindow:
         self._update_sys_proxy_btn()
         self.status.set("keepalive", "已恢复：系统代理关闭，流量回到直连")
 
-    def _on_oneshot(self):
-        """抓取、验证、再启动本地代理。"""
+    def _on_oneshot(self, force=False):
+        """优先复用 1 小时内的可用节点快照；无快照时才抓取、验证、启动本地代理。"""
         if self._busy:
+            return
+        snap = [] if force else store.load_snapshot()
+        if snap:
+            info = store.snapshot_info()
+            import datetime
+            hhmm = datetime.datetime.fromtimestamp(info["saved_at"]).strftime("%H:%M")
+            self.proxies, _ = store.merge_proxies(self.proxies, snap)
+            self._force_save()
+            self._refresh_table()
+            self._oneshot_phase = "reuse"
+            self.prog_lbl.configure(text=f"已复用 {hhmm} 的可用节点快照 {len(snap)} 个")
+            self._oneshot_after_check(reused=(len(snap), hhmm))
             return
         self._oneshot_phase = "fetch"
         self._on_fetch_with_callback(self._oneshot_after_fetch)
@@ -1504,18 +1523,24 @@ class MainWindow:
             self._force_save()
             self._refresh_table()
             alive = sum(1 for p in self.proxies if store.usable(p))
+            store.save_snapshot(self.proxies)
             self.prog_lbl.configure(text=f"验证完成 · HTTPS 可用 {alive}")
             cb()
         except Exception as e:
             self._set_busy(False)
             messagebox.showerror("处理出错", str(e))
 
-    def _oneshot_after_check(self):
+    def _oneshot_after_check(self, reused=None):
         alive = sum(1 for p in self.proxies if store.usable(p))
+        if alive:
+            store.save_snapshot(self.proxies)
         self._set_busy(False)
         if not self.server and alive > 0:
             self._start_server()
-        msg = f"一键流程完成\n\nHTTPS 可用节点：{alive} 个\n本地代理："
+        msg = "一键流程完成\n\n"
+        if reused:
+            msg += f"复用 {reused[1]} 的可用节点快照 {reused[0]} 个，未重新抓取\n"
+        msg += f"HTTPS 可用节点：{alive} 个\n本地代理："
         if self.server:
             msg += f"{self.settings['local_host']}:{self.settings['local_port']} 运行中\n浏览器代理设为该地址即可使用"
         else:
@@ -1648,7 +1673,7 @@ class MainWindow:
 
         # === 1 / 6 · 出口自检：现在这个出口到底能不能打开网站 ===
         write("")
-        write("【1 / 6】出口自检（经本软件真实访问网站）", "h")
+        write("1/6 出口自检（经本软件真实访问网站）", "h")
         if not (self.server and getattr(self.server, "_running", False)):
             w("本地代理未运行，跳过出口自检")
             w("先点「启动本地代理」，再点「重新诊断」")
@@ -1667,7 +1692,7 @@ class MainWindow:
 
         # === 5 项检查 ===
         write("")
-        write("【2 / 6】本地监听端口检查", "h")
+        write("2/6 本地监听端口检查", "h")
         host = self.settings["local_host"]
         port = self.settings["local_port"]
         if self.server and self.server._running:
@@ -1683,7 +1708,7 @@ class MainWindow:
                 bad(f"端口 {host}:{port} 未被占用，需先点「启动本地代理」")
 
         write("")
-        write("【3 / 6】可用节点检查", "h")
+        write("3/6 可用节点检查", "h")
         alive_cnt = sum(1 for p in self.proxies if store.usable(p))
         if alive_cnt > 0:
             ok(f"HTTPS 可用节点：{alive_cnt} / {len(self.proxies)}")
@@ -1701,7 +1726,7 @@ class MainWindow:
             w("必须先点「抓取节点」再「验证全部」，拿到可用节点后才能用")
 
         write("")
-        write("【4 / 6】本机能直连外网吗？（判断是否需用代理）", "h")
+        write("4/6 本机能直连外网吗？（判断是否需用代理）", "h")
         try:
             s = socket.create_connection(("8.8.8.8", 53), timeout=5)
             s.close()
@@ -1710,7 +1735,7 @@ class MainWindow:
             w(f"无法直接连 8.8.8.8:53（{e}）· 本机外网可能受限，必须靠代理")
 
         write("")
-        write("【5 / 6】用当前上游节点尝试访问 Google", "h")
+        write("5/6 用当前上游节点尝试访问 Google", "h")
         cur = self.rotator.pick() if self.rotator.current() is None else self.rotator.current()
         if not cur:
             bad("无上游节点可测")
@@ -1772,7 +1797,7 @@ class MainWindow:
                 bad(f"异常：{e}")
 
         write("")
-        write("【6 / 6】本机能否连到本地代理端口（模拟浏览器）", "h")
+        write("6/6 本机能否连到本地代理端口（模拟浏览器）", "h")
         if not self.server:
             w("本地代理未运行，跳过。建议先启动后再诊断一次")
         else:
@@ -1918,7 +1943,9 @@ class MainWindow:
         try:
             from core.engine import ENGINE
         except Exception as e:  # 内核模块坏了不影响代理主功能
-            self.status.set("engine", f"内核不可用：{e}")
+            import logging
+            logging.getLogger(__name__).warning("内核模块加载失败，回退内置协议栈: %s", e)
+            self.status.set("engine", "内核未就绪，已用内置协议栈")
             return
         if not getattr(ENGINE, "binary", ""):
             self.server.set_engine(None)
@@ -2008,9 +2035,9 @@ class MainWindow:
     def _update_sys_proxy_btn(self):
         """系统代理按钮：配色全部来自 token，只按状态换 kind。"""
         if self.sys_proxy_mgr.is_applied:
-            self.btn_sys_proxy.rebuild("系统代理 · 开", kind="danger")
+            self.btn_sys_proxy.rebuild("系统代理：开", kind="danger")
         else:
-            self.btn_sys_proxy.rebuild("系统代理 · 关", kind="soft")
+            self.btn_sys_proxy.rebuild("系统代理：关", kind="soft")
 
     def _open_prefs(self, dialog_cls, restart_listener: bool = False):
         """打开一个配置域对话框并应用结果。

@@ -175,7 +175,14 @@ async function loadState() {
   $('#sLat').innerHTML = c.avg_latency ? `${c.avg_latency}<small>ms</small>` : '—';
   $('#sLatFoot').textContent = c.alive ? '可用节点平均延迟' : '先验证一批节点';
   $('#sHttps').innerHTML = `${c.https ?? '—'}<small>个</small>`;
-  $('#sHttpsFoot').textContent = c.https ? '可访问 HTTPS 站点' : 'HTTPS 探测未通过';
+  $('#sHttpsFoot').textContent = c.https
+    ? '可访问 HTTPS 站点'
+    : c.total && c.untested < c.total ? '没有节点能开 HTTPS 站点' : '还没有验证结果';
+  const snapBtn = $('#btnSnapshot');
+  if (snapBtn) {
+    snapBtn.hidden = !(c.snapshot_count > 0);
+    snapBtn.textContent = c.snapshot_count ? `复用快照 (${c.snapshot_count})` : '复用快照';
+  }
 
   const bars = $('#protoBars');
   const entries = Object.entries(c.by_proto || {});
@@ -307,6 +314,7 @@ function renderNodes() {
         <td>
           ${state.nodes.locked === p.id
             ? '<span class="badge ok">已锁定</span>'
+            : !p.last_check ? '<span class="badge">未检测</span>'
             : p.https_ok ? '<span class="badge ok">HTTPS</span>'
             : p.alive ? '<span class="badge warn">仅 HTTP</span>'
             : '<span class="badge bad">不可用</span>'}
@@ -339,7 +347,7 @@ async function initDistribute() {
     if (!state.target && state.formats.length) state.target = state.formats[0].id;
     selectFormat(state.target);
   } catch (e) {
-    $('#formatGrid').innerHTML = `<div class="empty">订阅插件未启用：${esc(e.message)}</div>`;
+    $('#formatGrid').innerHTML = '<div class="empty">订阅功能未启用</div>';
     $('#previewCode').textContent = '插件已停用，/api/sub/* 已卸载。到「插件」页重新开启即可。';
   }
 }
@@ -488,7 +496,8 @@ async function loadPlugins() {
 async function togglePlugin(pid, on) {
   try {
     const d = await api(`/ui/api/plugins/${pid}/toggle`, { method: 'POST', body: {} });
-    toast(`${on ? '已启用' : '已卸载'} ${pid}（state=${d.state || (d.enabled ? 'loaded' : 'unmounted')}）`, 'ok');
+    console.debug('plugin toggle', pid, d.state);
+    toast(`${on ? '已启用' : '已卸载'} ${pid}`, 'ok');
     await loadPlugins();
     if (state.view === 'distribute') initDistribute();
     loadState();
@@ -558,6 +567,15 @@ function bind() {
     localStorage.setItem('relay-theme', next);
   };
   $('#refreshBtn').onclick = () => { loadState(); if (state.view === 'nodes') loadNodes(true); toast('已刷新'); };
+  const bs = $('#btnSnapshot');
+  if (bs) bs.onclick = async () => {
+    try {
+      const r = await api('/ui/api/nodes/snapshot', { method: 'POST', body: {} });
+      toast(`已复用 ${r.added} 个可用节点`, 'ok');
+      loadState();
+      if (state.view === 'nodes') loadNodes(true);
+    } catch (e) { toast('暂无可用快照或已过期', 'bad'); }
+  };
   const eg = $('#egressRun');
   if (eg) eg.onclick = () => runEgress().catch(() => {});
 
@@ -565,19 +583,19 @@ function bind() {
   $('#btnFlow').onclick = async () => {
     try {
       await api('/ui/api/fetch', { method: 'POST', body: {} });
-      toast('已开始抓取 44 个源', 'ok');
+      toast('已开始抓取节点', 'ok');
       pollTasks();
-      // 抓完先快筛：几十秒定性，没戏就不让用户等几十分钟的全量验证
+      // 抓完先抽样试测：几十秒定性，没戏就不让用户等几十分钟的全量验证
       setTimeout(async () => {
         try {
           const qs = await api('/ui/api/v1/quickscan');
           toast(qs.label + '：' + qs.advice, qs.verdict === 'ok' ? 'ok' : 'bad');
           if (qs.verdict === 'ok' || qs.verdict === 'http_only') {
             await api('/ui/api/nodes/check', { method: 'POST', body: { scope: 'untested' } });
-            toast('快筛有戏，开始验证未测节点', 'ok');
+            toast('抽样试测通过，开始验证未测节点', 'ok');
             pollTasks();
           }
-        } catch (e) { toast('快筛未执行：' + e.message, 'bad'); }
+        } catch (e) { toast('抽样试测未执行：' + e.message, 'bad'); }
         loadState();
       }, 1200);
     } catch (e) {
@@ -587,11 +605,11 @@ function bind() {
   const bq = $('#btnQuick');
   if (bq) bq.onclick = async () => {
     bq.disabled = true;
-    toast('快筛中：抽样开隧道，最多 60 秒', 'ok');
+    toast('抽样试测中：抽样开隧道，最多 60 秒', 'ok');
     try {
       const qs = await api('/ui/api/v1/quickscan');
       toast(qs.label + '：' + qs.advice, qs.verdict === 'ok' ? 'ok' : 'bad');
-    } catch (e) { toast('快筛失败：' + e.message, 'bad'); }
+    } catch (e) { toast('抽样试测失败：' + e.message, 'bad'); }
     finally { bq.disabled = false; loadState(); }
   };
   $('#btnCheck').onclick = async () => {

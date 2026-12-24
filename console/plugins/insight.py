@@ -110,6 +110,17 @@ def apply(ctx, config):
         removed = pool.delete(ids)
         return json_res({"removed": removed, "counts": pool.stats()})
 
+    def reuse_snapshot(c):
+        """复用最近一次验证可用的节点快照，避免每次全量抓取+验证。"""
+        from core import store as _store
+        snap = _store.load_snapshot()
+        if not snap:
+            return json_res({"ok": False, "added": 0, "reason": "暂无可用快照或快照已过期"}, 404)
+        added, updated = pool.add(snap)
+        pool.save()
+        return json_res({"ok": True, "added": added, "updated": updated,
+                         "counts": pool.stats()})
+
     def plugins(c):
         app = ctx.require("app")
         return json_res({"items": app.plugin_infos()})
@@ -128,6 +139,8 @@ def apply(ctx, config):
     ctx.effect(lambda: router.add("POST", "/api/nodes/lock", lock),
                lambda off: off())
     ctx.effect(lambda: router.add("POST", "/api/nodes/delete", delete),
+               lambda off: off())
+    ctx.effect(lambda: router.add("POST", "/api/nodes/snapshot", reuse_snapshot),
                lambda off: off())
     ctx.require("app").settings.setdefault("console_since", time.strftime("%Y-%m-%d %H:%M"))
 

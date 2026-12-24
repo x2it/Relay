@@ -30,7 +30,8 @@ enum class TargetSite(val id: String, val label: String, val defaultUrl: String)
  * 默认值必须为「能正常访问 Google」预设好，用户不需要填任何参数：
  * - 目标站点默认 Google；
  * - 延迟上限 1500ms —— 网页首屏可接受，超过即视为不够用；
- * - 速度下限 200 KB/s —— 打开搜索结果与图片的最低流畅线，不能为 0；
+ * - 速度下限 200 KB/s —— **实测参考线**：已测速且明显低于该值的节点淘汰，
+ *   未测速（网页小样测速噪声大）不淘汰，速度用于达标节点排序；
  * - 需要 2 个 —— 留一个冗余，失效时可直接切换不必重新搜寻。
  */
 data class ReadyBar(
@@ -50,7 +51,7 @@ data class ReadyBar(
     fun normalized(): ReadyBar = copy(
         url = targetUrl,
         maxLatencyMs = maxLatencyMs.coerceIn(100L, 30_000L),
-        // 速度下限不允许被「归一化」成 0：0 会被误当成「不限」而放行慢节点
+        // 速度下限不允许被「归一化」成 0：0 会被误当成「不限」而放行实测慢节点
         minKbps = minKbps.coerceIn(1L, 100_000L),
         needCount = needCount.coerceIn(1, 20),
     )
@@ -58,7 +59,7 @@ data class ReadyBar(
     fun describe(): String = buildString {
         append("目标 ${if (site == TargetSite.CUSTOM) targetUrl else site.label}")
         append(" · 延迟 ≤ ${maxLatencyMs}ms")
-        append(" · 速度 ≥ ${minKbps} KB/s")
+        append(" · 实测速度 ≥ ${minKbps}KB/s（未测速不淘汰）")
         append(" · 需要 $needCount 个")
     }
 
@@ -78,20 +79,26 @@ fun ProxyInfo.reaches(bar: ReadyBar): Boolean {
     val keys = lastSitesOk.split(',').map { it.trim() }.toSet()
     return when (bar.site) {
         TargetSite.GOOGLE -> validGoogle || "google" in keys
-        TargetSite.GITHUB -> validYoutube || "github" in keys
+        TargetSite.GITHUB -> validGithub || "github" in keys
         TargetSite.FACEBOOK -> validFacebook || "facebook" in keys
         TargetSite.CUSTOM -> bar.targetKey.isNotBlank() && bar.targetKey in keys
     }
 }
 
-/** 节点是否达到「够用标准」。 */
+/**
+ * 节点是否达到「够用标准」。
+ *
+ * 判定：站点实测可达 + 延迟 ≤ 上限（硬条件）；
+ * 速度为**实测参考线**：已测速且低于下限才淘汰，未测速（null/0）不淘汰——
+ * 网页小样测速（首屏几 KB~几十 KB）噪声极大，把「没测速/测速偏小」当成
+ * 「不够快」会把大量真实可用节点误判出局。速度对排序的影响见 [readyScore]。
+ */
 fun ProxyInfo.meetsBar(bar: ReadyBar): Boolean {
     if (!reaches(bar)) return false
     val lat = latencyMs ?: return false
     if (lat > bar.maxLatencyMs) return false
-    // 速度是硬门槛：没测过速度（null / 0）一律视为不达标。
-    val kbps = downloadKbps ?: return false
-    if (kbps < bar.minKbps) return false
+    val kbps = downloadKbps
+    if (kbps != null && kbps > 0 && kbps < bar.minKbps) return false
     return true
 }
 
@@ -100,7 +107,7 @@ fun ProxyInfo.meetsBar(bar: ReadyBar): Boolean {
  */
 fun ProxyInfo.readyScore(): Double {
     val siteBonus = (if (validGoogle) 0.34 else 0.0) +
-        (if (validYoutube) 0.33 else 0.0) +
+        (if (validGithub) 0.33 else 0.0) +
         (if (validFacebook) 0.33 else 0.0)
     val total = workCount + failCount
     val rate = if (total == 0) 0.0 else workCount.toDouble() / total

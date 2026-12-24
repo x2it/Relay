@@ -273,7 +273,7 @@ def test_usable_means_https_tunnel_not_merely_alive():
     assert (c["total"], c["usable"], c["http_only"], c["dead"], c["unknown"]) == (4, 1, 1, 1, 1)
 
     # 桌面端：状态列三态 + 卡片区分 HTTPS 可用 / 仅 HTTP
-    ui = _read(ROOT, "ui", "main_window.py")
+    ui = _read(ROOT, "ui", "main_window.py") + _read(ROOT, "config.py")
     assert '"仅 HTTP"' in ui
     assert "HTTPS 可用" in ui
     assert "store.usable(p)" in ui

@@ -131,7 +131,7 @@ class ProxyDiscoverer(
                             ensureActive()
                             val text = fetch(url, extraHeaders, src.timeoutMs)
                             if (!text.isNullOrBlank()) {
-                                parsed = parse(text, src)
+                                parsed = parse(text, src).take(MAX_PER_SOURCE)
                                 if (parsed.isNotEmpty()) {
                                     if (i > 0) {
                                         onProgress(
@@ -677,6 +677,8 @@ class ProxyDiscoverer(
         const val MAX_CONCURRENCY = 8
         /** 单次抓取合并入库上限：公开源持续累积时防止收尾阶段内存/数据库峰值 */
         const val MAX_DISCOVER_RESULTS = 3000
+        /** 单源限量：个别镜像池可返回上万条，避免单源独占名额、拖慢验证 */
+        const val MAX_PER_SOURCE = 500
 
         val IP_PORT_REGEX = Pattern.compile("""^[^\s:]+:\d{1,5}$""").toRegex()
         val IPV4_LIKE: Pattern = Pattern.compile("""^\d{1,3}(?:\.\d{1,3}){3}$""")

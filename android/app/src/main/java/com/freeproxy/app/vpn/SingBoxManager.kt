@@ -1,12 +1,20 @@
 package com.freeproxy.app.vpn
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.util.Log
 import com.freeproxy.app.data.model.ProxyInfo
 import com.freeproxy.app.data.model.ProxyType
+import io.nekohasekai.libbox.BridgeOptions
+import io.nekohasekai.libbox.BridgeSession
 import io.nekohasekai.libbox.CommandServer
 import io.nekohasekai.libbox.CommandServerHandler
 import io.nekohasekai.libbox.ConnectionOwner
+import io.nekohasekai.libbox.ExchangeContext
 import io.nekohasekai.libbox.InterfaceUpdateListener
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.LocalDNSTransport
@@ -19,8 +27,7 @@ import io.nekohasekai.libbox.PlatformInterface
 import io.nekohasekai.libbox.PlatformUser
 import io.nekohasekai.libbox.SetupOptions
 import io.nekohasekai.libbox.ShellSession
-import io.nekohasekai.libbox.BridgeOptions
-import io.nekohasekai.libbox.BridgeSession
+import io.nekohasekai.libbox.StringIterator
 import io.nekohasekai.libbox.SystemProxyStatus
 import io.nekohasekai.libbox.TunOptions
 import io.nekohasekai.libbox.WIFIState
@@ -31,30 +38,45 @@ import java.net.InetSocketAddress
 import java.net.Socket
 
 /**
- * sing-box 真实内核封装（基于 v1.14.3 libbox CommandServer）。
+ * sing-box 内核封装（基于 v1.14.3 libbox CommandServer）。
  *
- * 加密节点（SS / VMess / VLESS / Trojan）无法用普通 HTTP/SOCKS 隧道直连，这里把它们交给
- * sing-box，以「本地 mixed 入站」（HTTP+SOCKS5，监听 127.0.0.1:2080）方式运行；既有
- * ProxyVpnService 的手写 TUN 与 HTTP CONNECT 隧道逻辑不变，只需把上游改为本机 sing-box。
+ * 架构与桌面端 core/batch_probe.py 同构：**一个内核常驻全部节点**，
+ * 每个节点有一个独立的 mixed 入站端口（21001..）和 route 规则，VPN 主入站
+ * 固定 127.0.0.1:2080（final 指向当前选中节点）。
  *
- * 本进程内不使用 sing-box 的 TUN 入站（无 tun inbound），因此 PlatformInterface.openTun
- * 不会被调用；平台回调以安全默认值实现，出站由系统默认网络发出。
- *
- * 生命周期由 VPN 服务持有：VPN 启动前 ensureRunning()，VPN 停止时 stop()。
+ * 这样「找可用」与「VPN 连接」彻底隔离：探测不会切换/重启内核，
+ * 不会把用户正在使用的 VPN 出口切走，且所有节点可真正并发探测。
  */
 object SingBoxManager {
 
     const val LOCAL_HOST = "127.0.0.1"
     const val LOCAL_PORT = 2080
+    const val PROBE_PORT_BASE = 21000
+    /** 单次常驻的探测入站上限；超出时由 ReadyFinder 分批 */
+    const val MAX_FLEET_NODES = 64
 
     private const val TAG = "SingBox"
-    private const val OUTBOUND_TAG = "node"
+    private const val VPN_INBOUND_TAG = "vpn"
+    private const val DIRECT_TAG = "direct"
 
     @Volatile private var server: CommandServer? = null
     @Volatile private var startedFingerprint: String? = null
 
+    @Volatile var probePorts: Map<Long, Int> = emptyMap()
+        private set
+
     private val setupLock = Any()
     @Volatile private var setupDone = false
+    private var platform: RelayPlatform? = null
+
+    /** 应用上下文：用于在未 setup 时也能算出内核日志路径、导出环境快照 */
+    @Volatile private var appCtx: Context? = null
+
+    /** setup 失败原因（不再重复调用 Go 侧 setup，避免不确定行为） */
+    @Volatile private var setupError: String? = null
+
+    /** sing-box 内核日志落盘文件（由配置里的 log.output 指定） */
+    @Volatile private var kernelLogFile: File? = null
 
     /** 最近一次启动失败原因（供 UI / 日志展示） */
     @Volatile var lastError: String? = null
@@ -62,45 +84,204 @@ object SingBoxManager {
 
     fun isRunning(): Boolean = server != null
 
+    /** 节点对应的探测入站端口；未部署在 fleet 中时回退到 VPN 主入站 */
+    fun probePort(p: ProxyInfo): Int = probePorts[p.id] ?: LOCAL_PORT
+
     /**
-     * 确保 sing-box 已用指定加密节点启动。
-     * 若当前运行节点与目标一致（指纹相同）则复用；否则先停旧服务再启动新节点。
-     * 会等待本地入站监听就绪后再返回，保证后续 CONNECT 立即可用。
+     * 读取 sing-box 内核日志尾部。
+     *
+     * 这是判断「节点到底为什么连不通」的第一手证据：内核会明确写出
+     * DNS 解析失败、出站拨号失败、TLS 握手失败、Reality 校验失败等原因，
+     * 而 App 侧看到的往往只是笼统的 reset / timeout。
+     */
+    fun kernelLogTail(maxLines: Int = 300): String {
+        val f = kernelLogFile ?: return "(内核日志文件未初始化)"
+        if (!f.exists()) return "(内核日志为空)"
+        return runCatching {
+            val lines = f.readLines()
+            if (lines.size > maxLines) {
+                "…(前 ${lines.size - maxLines} 行已省略)…\n" + lines.takeLast(maxLines).joinToString("\n")
+            } else {
+                lines.joinToString("\n")
+            }
+        }.getOrElse { "(读取内核日志失败: ${it.message})" }
+    }
+
+    /**
+     * 内核日志文件路径（供诊断导出使用）。
+     *
+     * 即使内核还没 setup 也要返回**预期路径**：否则诊断报告里显示「未初始化」，
+     * 用户根本不知道日志本该出现在哪、是不是 App 的 bug。
+     */
+    fun kernelLogPath(): String? {
+        kernelLogFile?.let { return it.absolutePath }
+        val c = appCtx ?: return null
+        return File(c.filesDir, "singbox-kernel.log").absolutePath
+    }
+
+    /** 往内核日志文件追加一行（与 sing-box 自身的追加写兼容） */
+    private fun writeKernelLog(text: String) {
+        val f = kernelLogFile ?: return
+        runCatching {
+            f.parentFile?.mkdirs()
+            if (!f.exists()) f.writeText("")
+            f.appendText("[relay] ${ts()} $text\n")
+        }
+    }
+
+    private fun ts(): String =
+        java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+
+    private fun stackOf(t: Throwable): String = buildString {
+        append(t.javaClass.name).append(": ").append(t.message ?: "(no message)").append('\n')
+        t.stackTrace.take(20).forEach { append("    at ").append(it).append('\n') }
+        var c = t.cause
+        var d = 0
+        while (c != null && d < 3) {
+            append("Caused by: ").append(c.javaClass.name).append(": ")
+                .append(c.message ?: "(no message)").append('\n')
+            c.stackTrace.take(10).forEach { append("    at ").append(it).append('\n') }
+            c = c.cause
+            d++
+        }
+    }
+
+    /**
+     * 进程启动即初始化内核并落一份环境快照。
+     *
+     * 目的：让诊断报告**永远有内容**。v3.3.21 的真机报告里
+     * 「内核: (未初始化) / 内核日志未初始化 / App 运行日志: (无)」——
+     * 三项全空，等于没有任何可分析的信息。原因是 App 日志只在内存里，
+     * 进程一重启就丢；内核 setup 只在真正连接时才发生。
+     * 这里把 setup 提前到进程启动，并把环境信息写进日志文件。
+     */
+    fun bootstrap(ctx: Context): Boolean {
+        appCtx = ctx.applicationContext
+        val ok = runCatching { ensureSetup(ctx) }.isSuccess
+        if (ok) {
+            writeKernelLog("bootstrap: libbox setup ok, app=${com.freeproxy.app.BuildConfig.VERSION_NAME}")
+            VpnStateManager.appendLog(LogLevel.INFO, "内核 setup 就绪：${kernelLogPath()}")
+        } else {
+            val why = setupError ?: "未知原因"
+            writeKernelLog("bootstrap: libbox setup FAILED ($why)")
+            VpnStateManager.appendLog(LogLevel.ERROR, "内核 setup 失败：$why")
+        }
+        VpnStateManager.appendLog(LogLevel.INFO, "环境快照：\n${envSnapshot(ctx)}")
+        return ok
+    }
+
+    /** 环境快照：诊断报告头部。设备/系统/内核状态一目了然。 */
+    fun envSnapshot(ctx: Context): String = buildString {
+        appendLine("Android: ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})")
+        appendLine("设备: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+        appendLine("ABI: ${android.os.Build.SUPPORTED_ABIS.joinToString(",")}")
+        appendLine("版本: ${com.freeproxy.app.BuildConfig.VERSION_NAME} (${com.freeproxy.app.BuildConfig.VERSION_CODE})")
+        appendLine("内核日志: ${kernelLogPath() ?: "(未知)"}")
+        appendLine("内核 setup: ${if (setupDone) "已完成" else "未完成"}" +
+            (setupError?.let { "（$it）" } ?: ""))
+        appendLine("内核实例: ${if (server != null) "运行中" else "未启动"}")
+        appendLine("探测端口: ${if (probePorts.isEmpty()) "无" else "${probePorts.size} 个"}")
+        appendLine("filesDir 可写: ${runCatching {
+            File(ctx.filesDir, ".w").apply { createNewFile(); delete() }.exists()
+        }.getOrDefault(false)}")
+        appendLine("当前错误: ${lastError ?: "无"}")
+    }
+
+    /** 清空内核日志（用户手动清理时用） */
+    fun clearKernelLog() {
+        runCatching { kernelLogFile?.takeIf { it.exists() }?.writeText("") }
+    }
+
+    /**
+     * 兼容旧调用：只加载单节点，VPN 主入站指向该节点。
+     * 新流程应优先调用 [ensureFleet]。
      */
     @Synchronized
-    fun ensureRunning(proxy: ProxyInfo, appContext: Context): Boolean {
-        val fp = proxyFingerprint(proxy)
+    fun ensureRunning(proxy: ProxyInfo, appContext: Context): Boolean =
+        ensureFleet(listOf(proxy), proxy, appContext)
+
+    /**
+     * 一次加载全部节点 + 探测入站，启动/热重载 sing-box。
+     *
+     * @param proxies 待常驻的节点（顺序决定探测端口 21001+index）
+     * @param vpnNode VPN 主入站 2080 的出口节点；null 表示走 direct
+     */
+    @Synchronized
+    fun ensureFleet(
+        proxies: List<ProxyInfo>,
+        vpnNode: ProxyInfo?,
+        appContext: Context,
+    ): Boolean {
+        // 当前 VPN 出口节点必须常驻于 fleet，否则 route.final 会退化成 direct，
+        // 结果就是「界面显示已连接、实际流量直连、网站打不开」。
+        val base = proxies.take(MAX_FLEET_NODES)
+        val vpnMissing = vpnNode != null && base.none { sameNode(it, vpnNode) }
+        val fleet = if (vpnMissing) {
+            base.take(MAX_FLEET_NODES - 1) + vpnNode!!
+        } else base
+        val vpnIndex = if (vpnNode == null) -1 else fleet.indexOfFirst { sameNode(it, vpnNode) }
+        val fp = buildString {
+            fleet.forEach { append(proxyFingerprint(it)).append('|') }
+            append('#').append(vpnIndex)
+        }
         if (server != null && startedFingerprint == fp) return true
 
         return runCatching {
-            stopInternal()
             ensureSetup(appContext)
-
-            val config = buildConfig(proxy)
+            // 注意：这里**不再清空**内核日志。
+            // 旧实现每次 reload 都 writeText("")，结果「找可用」分 5 批跑，
+            // 前 4 批的内核报错全被抹掉，最后只剩最后一批——而那批恰好是
+            // 失败证据最少的一批。清空一次即可，保留全部历史证据。
+            val config = buildFleetConfig(fleet, vpnIndex)
                 ?: error("无法生成 sing-box 配置（缺少必要字段）")
-            Libbox.checkConfig(config)
+            // 不调用 Libbox.checkConfig：它用 baseContext(nil) 构造，Android 上无
+            // platform DNS 注册，可能误判 local DNS；startOrReloadService 自带校验。
 
-            val commandServer = Libbox.newCommandServer(RelayHandler(), RelayPlatform())
-            commandServer.start()
-            commandServer.startOrReloadService(config, OverrideOptions().apply { autoRedirect = false })
-
-            server = commandServer
+            val s = server ?: run {
+                val p = RelayPlatform(appContext.applicationContext)
+                platform = p
+                Libbox.newCommandServer(RelayHandler(), p).also {
+                    it.start()
+                    server = it
+                }
+            }
+            writeKernelLog("fleet start: ${fleet.size} outbounds, vpnIndex=$vpnIndex")
+            s.startOrReloadService(config, OverrideOptions().apply { autoRedirect = false })
             startedFingerprint = fp
 
-            if (!waitForInboundReady(5000)) {
-                lastError = "sing-box 本地入站($LOCAL_HOST:$LOCAL_PORT)未就绪"
+            val byId = mutableMapOf<Long, Int>()
+            fleet.forEachIndexed { idx, p ->
+                if (p.id > 0) byId[p.id] = PROBE_PORT_BASE + 1 + idx
+            }
+            probePorts = byId
+
+            if (!waitForInboundReady(5000, LOCAL_PORT) ||
+                (fleet.isNotEmpty() && !waitForInboundReady(5000, PROBE_PORT_BASE + 1))
+            ) {
+                lastError = "sing-box 本地入站未就绪"
+                writeKernelLog("fleet FAILED: 本地入站未就绪")
                 stopInternal()
                 return false
             }
             lastError = null
+            VpnStateManager.appendLog(
+                LogLevel.INFO,
+                "sing-box fleet started: ${fleet.size} outbounds, vpnIndex=$vpnIndex",
+            )
             true
         }.getOrElse { e ->
             lastError = e.message ?: e.javaClass.simpleName
-            Log.e(TAG, "ensureRunning failed", e)
+            Log.e(TAG, "ensureFleet failed", e)
+            // 完整堆栈落盘：只有 message 是不够的，native 崩溃往往没有 message
+            writeKernelLog("fleet FAILED: $lastError\n${stackOf(e)}")
+            VpnStateManager.appendLog(LogLevel.ERROR, "sing-box fleet failed: $lastError")
             stopInternal()
             false
         }
     }
+
+    private fun sameNode(a: ProxyInfo, b: ProxyInfo): Boolean =
+        proxyFingerprint(a) == proxyFingerprint(b)
 
     /** 停止 sing-box（VPN 断开时调用） */
     fun stop() {
@@ -110,6 +291,9 @@ object SingBoxManager {
     }
 
     private fun stopInternal() {
+        platform?.closeMonitor()
+        platform = null
+        probePorts = emptyMap()
         val s = server ?: return
         server = null
         startedFingerprint = null
@@ -124,33 +308,54 @@ object SingBoxManager {
         if (setupDone) return
         synchronized(setupLock) {
             if (setupDone) return
+            appCtx = appContext.applicationContext
             val root = File(appContext.cacheDir, "sing-box")
             root.mkdirs()
             val working = File(root, "working").apply { mkdirs() }
             val temp = File(root, "temp").apply { mkdirs() }
-            Libbox.setup(SetupOptions().apply {
-                basePath = root.absolutePath
-                workingPath = working.absolutePath
-                tempPath = temp.absolutePath
-                logMaxLines = 3000L
-                crashReportSource = "Relay"
-                appVersion = com.freeproxy.app.BuildConfig.VERSION_NAME
-                appMarketingVersion = com.freeproxy.app.BuildConfig.VERSION_NAME
-                fixAndroidStack = false
-                debug = false
-                oomKillerEnabled = false
-                powerReportEnabled = false
-            })
-            setupDone = true
+            // 内核日志落盘：Android 上 libbox 没有日志导出接口，只能让 sing-box 自己写文件。
+            // 这是定位「节点明明可用却全判无效」的唯一真实证据来源（内核会直接说出
+            // 是 DNS 解析失败、出站拨号失败还是 TLS 握手失败）。
+            kernelLogFile = File(appContext.filesDir, "singbox-kernel.log")
+            // 先把文件建出来并写入标记行：否则「内核没起来」与「内核起来了但没日志」
+            // 在诊断报告里长得一模一样（v3.3.21 真机报告就是这个状态）。
+            runCatching {
+                if (!kernelLogFile!!.exists()) kernelLogFile!!.writeText("")
+                kernelLogFile!!.appendText("[relay] ${ts()} libbox setup begin base=${root.absolutePath}\n")
+            }
+            try {
+                Libbox.setup(SetupOptions().apply {
+                    basePath = root.absolutePath
+                    workingPath = working.absolutePath
+                    tempPath = temp.absolutePath
+                    logMaxLines = 3000L
+                    crashReportSource = "Relay"
+                    appVersion = com.freeproxy.app.BuildConfig.VERSION_NAME
+                    appMarketingVersion = com.freeproxy.app.BuildConfig.VERSION_NAME
+                    fixAndroidStack = false
+                    debug = false
+                    oomKillerEnabled = false
+                    powerReportEnabled = false
+                })
+                setupDone = true
+                setupError = null
+            } catch (t: Throwable) {
+                // setup 失败只记录原因，**允许重试**：libbox.setup 本身是可重复调用的，
+                // 首次失败常因目录尚未就绪等竞态，重试即可恢复。
+                // 真正必须避免的是「失败后静默继续」，所以 setupError 会一直暴露给用户。
+                setupError = "${t.javaClass.simpleName}: ${t.message ?: "(no message)"}"
+                writeKernelLog("libbox setup FAILED\n${stackOf(t)}")
+                throw t
+            }
         }
     }
 
-    private fun waitForInboundReady(timeoutMs: Long): Boolean {
+    private fun waitForInboundReady(timeoutMs: Long, port: Int): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             try {
                 val probe = Socket()
-                probe.connect(InetSocketAddress(LOCAL_HOST, LOCAL_PORT), 200)
+                probe.connect(InetSocketAddress(LOCAL_HOST, port), 200)
                 probe.close()
                 return true
             } catch (_: Throwable) {
@@ -161,45 +366,76 @@ object SingBoxManager {
     }
 
     // ======================================================================
-    // sing-box 配置生成（把 ShareLinkParser 的扁平 configJson 转为出站，v1.14 格式）
+    // 配置生成：单内核 + 全节点 outbounds + 每个节点独立探测入站
     // ======================================================================
 
-    private fun buildConfig(proxy: ProxyInfo): String? {
-        val outbound = buildOutbound(proxy) ?: return null
-        val root = JSONObject()
-            .put("log", JSONObject().put("level", "warn").put("timestamp", true))
-            .put(
-                "inbounds",
-                JSONArray().put(
-                    JSONObject()
-                        .put("type", "mixed")
-                        .put("tag", "local")
-                        .put("listen", LOCAL_HOST)
-                        .put("listen_port", LOCAL_PORT)
-                )
+    private fun buildFleetConfig(fleet: List<ProxyInfo>, vpnIndex: Int): String? {
+        val outbounds = JSONArray()
+        val inbounds = JSONArray()
+        val rules = JSONArray()
+
+        inbounds.put(
+            JSONObject()
+                .put("type", "mixed")
+                .put("tag", VPN_INBOUND_TAG)
+                .put("listen", LOCAL_HOST)
+                .put("listen_port", LOCAL_PORT)
+        )
+        fleet.forEachIndexed { idx, p ->
+            val ob = buildOutbound(p, "n_$idx") ?: return null
+            outbounds.put(ob)
+            val probeTag = "probe_$idx"
+            inbounds.put(
+                JSONObject()
+                    .put("type", "mixed")
+                    .put("tag", probeTag)
+                    .put("listen", LOCAL_HOST)
+                    .put("listen_port", PROBE_PORT_BASE + 1 + idx)
             )
-            .put(
-                "outbounds",
-                JSONArray()
-                    .put(outbound)
-                    .put(JSONObject().put("type", "direct").put("tag", "direct"))
+            rules.put(
+                JSONObject()
+                    .put("inbound", JSONArray().put(probeTag))
+                    .put("outbound", "n_$idx")
             )
-            .put("route", JSONObject().put("final", OUTBOUND_TAG))
-        return root.toString()
+        }
+        outbounds.put(JSONObject().put("type", "direct").put("tag", DIRECT_TAG))
+
+        val logOpt = JSONObject().put("level", "info").put("timestamp", true)
+        // 内核日志落盘：Android 上没有 libbox 的日志导出接口，
+        // 让 sing-box 直接写文件，是唯一能拿到内核真实报错（DNS/拨号/TLS）的途径。
+        kernelLogFile?.absolutePath?.takeIf { it.isNotBlank() }?.let { logOpt.put("output", it) }
+
+        return JSONObject()
+            .put("log", logOpt)
+            .put(
+                "dns", JSONObject()
+                    .put("servers", JSONArray().put(JSONObject().put("type", "local").put("tag", "dns-local")))
+                    .put("final", "dns-local")
+                    .put("strategy", "prefer_ipv4")
+            )
+            .put("inbounds", inbounds)
+            .put("outbounds", outbounds)
+            .put(
+                "route", JSONObject()
+                    .put("default_domain_resolver", "dns-local")
+                    .put("rules", rules)
+                    .put("final", if (vpnIndex in fleet.indices) "n_$vpnIndex" else DIRECT_TAG)
+            )
+            .toString()
     }
 
-    private fun buildOutbound(proxy: ProxyInfo): JSONObject? {
+    private fun buildOutbound(proxy: ProxyInfo, tag: String): JSONObject? {
         val c = runCatching { proxy.configJson?.let { JSONObject(it) } }.getOrNull()
         return when (proxy.type) {
-            ProxyType.VMESS -> buildVmess(c, proxy)
-            ProxyType.TROJAN -> buildTrojan(c, proxy)
-            ProxyType.VLESS -> buildVless(c, proxy)
-            ProxyType.SHADOWSOCKS -> buildSs(c, proxy)
+            ProxyType.VMESS -> buildVmess(c, proxy, tag)
+            ProxyType.TROJAN -> buildTrojan(c, proxy, tag)
+            ProxyType.VLESS -> buildVless(c, proxy, tag)
+            ProxyType.SHADOWSOCKS -> buildSs(c, proxy, tag)
             else -> null
         }
     }
 
-    private fun buildVmess(c: JSONObject?, proxy: ProxyInfo): JSONObject? {
+    private fun buildVmess(c: JSONObject?, proxy: ProxyInfo, tag: String): JSONObject? {
         val server = proxy.host
         val uuid = c?.optString("uuid")?.takeIf { it.isNotBlank() } ?: proxy.username ?: return null
         val security = c?.optString("security")?.takeIf { it.isNotBlank() } ?: "auto"
@@ -215,7 +451,7 @@ object SingBoxManager {
 
         val o = JSONObject()
             .put("type", "vmess")
-            .put("tag", OUTBOUND_TAG)
+            .put("tag", tag)
             .put("server", server)
             .put("server_port", proxy.port)
             .put("uuid", uuid)
@@ -227,7 +463,7 @@ object SingBoxManager {
         return o
     }
 
-    private fun buildTrojan(c: JSONObject?, proxy: ProxyInfo): JSONObject? {
+    private fun buildTrojan(c: JSONObject?, proxy: ProxyInfo, tag: String): JSONObject? {
         val server = proxy.host
         val password = c?.optString("password")?.takeIf { it.isNotBlank() } ?: proxy.username ?: return null
         val tls = c?.optString("tls") ?: "tls"
@@ -240,7 +476,7 @@ object SingBoxManager {
 
         val o = JSONObject()
             .put("type", "trojan")
-            .put("tag", OUTBOUND_TAG)
+            .put("tag", tag)
             .put("server", server)
             .put("server_port", proxy.port)
             .put("password", password)
@@ -250,7 +486,7 @@ object SingBoxManager {
         return o
     }
 
-    private fun buildVless(c: JSONObject?, proxy: ProxyInfo): JSONObject? {
+    private fun buildVless(c: JSONObject?, proxy: ProxyInfo, tag: String): JSONObject? {
         val server = proxy.host
         val uuid = c?.optString("uuid")?.takeIf { it.isNotBlank() } ?: proxy.username ?: return null
         val tls = c?.optString("tls") ?: "none"
@@ -261,14 +497,13 @@ object SingBoxManager {
         val flow = c?.optString("flow")?.takeIf { it.isNotBlank() && network == "tcp" }
         val fp = c?.optString("fp")
         val allowInsecure = c?.optBoolean("allowInsecure", false) ?: false
-        // Reality：订阅里 vless 节点常带 reality-opts，缺了这段配置节点必然连不上
         val reality = c?.optBoolean("reality", false) ?: false
         val publicKey = c?.optString("publicKey")?.takeIf { it.isNotBlank() }
         val shortId = c?.optString("shortId")?.takeIf { it.isNotBlank() }
 
         val o = JSONObject()
             .put("type", "vless")
-            .put("tag", OUTBOUND_TAG)
+            .put("tag", tag)
             .put("server", server)
             .put("server_port", proxy.port)
             .put("uuid", uuid)
@@ -282,12 +517,12 @@ object SingBoxManager {
         return o
     }
 
-    private fun buildSs(c: JSONObject?, proxy: ProxyInfo): JSONObject? {
+    private fun buildSs(c: JSONObject?, proxy: ProxyInfo, tag: String): JSONObject? {
         val method = c?.optString("method")?.takeIf { it.isNotBlank() } ?: proxy.username ?: return null
         val password = c?.optString("password")?.takeIf { it.isNotBlank() } ?: proxy.password ?: return null
         return JSONObject()
             .put("type", "shadowsocks")
-            .put("tag", OUTBOUND_TAG)
+            .put("tag", tag)
             .put("server", proxy.host)
             .put("server_port", proxy.port)
             .put("method", method)
@@ -304,10 +539,7 @@ object SingBoxManager {
             .put("enabled", true)
             .put("server_name", sni)
             .put("insecure", insecure)
-        if (!alpn.isNullOrBlank()) {
-            t.put("alpn", JSONArray().put(alpn))
-        }
-        // Reality 必须配合 utls 指纹使用；没有指纹时给一个默认值，避免握手失败
+        if (!alpn.isNullOrBlank()) t.put("alpn", JSONArray().put(alpn))
         if (reality && publicKey != null) {
             val utlsFp = if (!fp.isNullOrBlank()) fp else "chrome"
             t.put("utls", JSONObject().put("enabled", true).put("fingerprint", utlsFp))
@@ -336,125 +568,245 @@ object SingBoxManager {
                 if (!path.isNullOrBlank()) t.put("service_name", path)
                 o.put("transport", t)
             }
-            // tcp / http / h2 / quic 等：不附加 transport
         }
     }
 
     // ======================================================================
-    // CommandServerHandler：核心回调，仅实现必要的安全默认值
+    // CommandServerHandler：内核日志落到 VpnStateManager，便于可视化诊断
     // ======================================================================
 
     private class RelayHandler : CommandServerHandler {
         override fun serviceStop() {
             runCatching { SingBoxManager.server?.closeService() }
         }
-
-        override fun serviceReload() {
-            // 单节点即时切换由 ensureRunning 重建服务，无需热重载
-        }
-
+        override fun serviceReload() {}
         override fun getSystemProxyStatus(): SystemProxyStatus =
             SystemProxyStatus().apply { available = false; enabled = false }
-
-        override fun setSystemProxyEnabled(enabled: Boolean) {
-            // 不使用系统代理
-        }
-
+        override fun setSystemProxyEnabled(enabled: Boolean) {}
         override fun triggerNativeCrash(): Nothing = throw UnsupportedOperationException("native crash disabled")
-
         override fun connectSSHAgent(): Int = throw UnsupportedOperationException("ssh agent unsupported")
-
         override fun writeDebugMessage(message: String) {
-            Log.d(TAG, message)
+            val trimmed = message.take(300)
+            if (trimmed.startsWith("ERROR") || trimmed.contains("failed", ignoreCase = true)) {
+                VpnStateManager.appendLog(LogLevel.ERROR, "sing-box: $trimmed")
+            } else {
+                VpnStateManager.appendLog(LogLevel.DEBUG, "sing-box: $trimmed")
+            }
         }
     }
 
     // ======================================================================
-    // PlatformInterface：非 TUN 模式，多数方法返回安全默认值 / 抛不支持
+    // PlatformInterface：对齐 SFA 的真实默认网络监控 + 网卡枚举 + 同步 DNS
     // ======================================================================
 
-    private class RelayPlatform : PlatformInterface {
-        override fun localDNSTransport(): LocalDNSTransport? = null
+    private class RelayPlatform(private val ctx: Context) : PlatformInterface {
+        private val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        private var listener: InterfaceUpdateListener? = null
+        private var callback: ConnectivityManager.NetworkCallback? = null
 
-        override fun usePlatformAutoDetectInterfaceControl(): Boolean = false
+        private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+        @Synchronized
+        override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
+            closeMonitor()
+            this.listener = listener
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = publishDefaultAsync(network)
+                override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) = publishDefaultAsync(network)
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = publishDefaultAsync(network)
+                override fun onLost(network: Network) = publishDefaultAsync(null)
+            }
+            callback = cb
+            // 必须在有 Looper 的线程注册；IO 线程无 Looper 会抛 IllegalStateException。
+            // 回调异步投递，避免在 Go 调用 startDefaultInterfaceMonitor 的栈上同步
+            // 重入 Go 的 updateDefaultInterface（会触发 UpdateInterfaces 递归）。
+            runCatching {
+                cm.registerNetworkCallback(
+                    NetworkRequest.Builder()
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        .build(),
+                    cb,
+                    mainHandler,
+                )
+            }
+            publishDefaultAsync(runCatching { cm.activeNetwork }.getOrNull())
+        }
+
+        private fun publishDefaultAsync(network: Network?) {
+            mainHandler.post { runCatching { publishDefault(network) } }
+        }
+
+        @Synchronized
+        override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
+            if (this.listener === listener || listener == null) closeMonitor()
+        }
+
+        @Synchronized
+        fun closeMonitor() {
+            callback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
+            callback = null
+            listener = null
+        }
+
+        private fun publishDefault(network: Network?) {
+            val l = listener ?: return
+            val name = network?.let { runCatching { cm.getLinkProperties(it)?.interfaceName }.getOrNull() }
+            if (name.isNullOrBlank()) {
+                runCatching { l.updateDefaultInterface("", -1, false, false) }
+                return
+            }
+            val javaIface = runCatching { java.net.NetworkInterface.getByName(name) }.getOrNull()
+            runCatching { l.updateDefaultInterface(name, javaIface?.index ?: -1, false, false) }
+        }
+
+        override fun getInterfaces(): NetworkInterfaceIterator {
+            val out = mutableListOf<NetworkInterface>()
+            val javaIfaces: List<java.net.NetworkInterface> = runCatching {
+                java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())
+            }.getOrDefault(emptyList())
+            val networks: List<Network> = runCatching {
+                cm.allNetworks?.toList() ?: emptyList()
+            }.getOrDefault(emptyList())
+            for (network in networks) {
+                val lp = runCatching { cm.getLinkProperties(network) }.getOrNull() ?: continue
+                val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull() ?: continue
+                val name = lp.interfaceName ?: continue
+                val ji = javaIfaces.firstOrNull { it.name == name } ?: continue
+                val ni = NetworkInterface().apply {
+                    setName(name)
+                    setIndex(ji.index)
+                    setMTU(runCatching { ji.mtu }.getOrDefault(1500))
+                    setFlags(0)
+                    setType(when {
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> Libbox.InterfaceTypeWIFI
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> Libbox.InterfaceTypeCellular
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> Libbox.InterfaceTypeEthernet
+                        else -> Libbox.InterfaceTypeOther
+                    })
+                    // 关键：Go 侧 NetworkInterfaces() 用 netip.MustParsePrefix 解析每个地址。
+                    // 传纯 IP（无 /prefixlen）会直接触发 Go panic → 整个 APP 闪退。
+                    // 与 SFA 的 InterfaceAddress.toPrefix() 一致，必须传 CIDR。
+                    setAddresses(StringListIterator(
+                        (runCatching { ji.interfaceAddresses?.toList() }.getOrNull() ?: emptyList())
+                            .mapNotNull { ia ->
+                                val host = ia.address.hostAddress?.substringBefore('%') ?: return@mapNotNull null
+                                "$host/${ia.networkPrefixLength.toInt()}"
+                            }
+                    ))
+                    setDNSServer(StringListIterator(
+                        lp.dnsServers.mapNotNull { it.hostAddress?.substringBefore('%') }
+                    ))
+                    setGateway(StringListIterator(
+                        runCatching {
+                            lp.routes.filter { it.destination.prefixLength == 0 }
+                                .mapNotNull { it.gateway?.hostAddress?.substringBefore('%') }
+                        }.getOrDefault(emptyList())
+                    ))
+                    setMetered(!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+                }
+                out.add(ni)
+            }
+            return object : NetworkInterfaceIterator {
+                private var pos = 0
+                override fun hasNext(): Boolean = pos < out.size
+                override fun next(): NetworkInterface = out[pos++]
+            }
+        }
+
+        /** Android 无 /etc/resolv.conf：委托 Java 系统解析器（与 L1 同路径） */
+        override fun localDNSTransport(): LocalDNSTransport = RelayLocalDns
+
+        /**
+         * protect 是「锦上添花」而非「必须成功」：本应用已被
+         * addDisallowedApplication 从系统层排除出 TUN。绝不能让 protect 异常
+         * 传回 Go（否则控制回调直接判 dial 失败，表现为全部节点 L2/L3 全灭）。
+         */
+        override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
 
         override fun autoDetectInterfaceControl(fd: Int) {
-            // 出站套接字由系统默认网络发出，无需绑定指定接口
+            runCatching { ProxyVpnService.instance?.protect(fd) }
         }
 
         override fun openTun(options: TunOptions): Int =
             throw UnsupportedOperationException("tun inbound is not used (mixed inbound mode)")
 
         override fun useProcFS(): Boolean = false
-
         override fun findConnectionOwner(
             ipProtocol: Int, sourceAddress: String, sourcePort: Int,
             destinationAddress: String, destinationPort: Int,
         ): ConnectionOwner = throw UnsupportedOperationException("connection owner lookup unsupported")
-
-        override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
-            // 本地 mixed 入站不需要默认接口监控
-        }
-
-        override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
-        }
-
-        override fun getInterfaces(): NetworkInterfaceIterator = EmptyInterfaceIterator
-
         override fun underNetworkExtension(): Boolean = false
-
         override fun includeAllNetworks(): Boolean = false
-
         override fun readWIFIState(): WIFIState? = null
-
-        override fun clearDNSCache() {
-        }
-
-        override fun sendNotification(notification: Notification) {
-            // 通知由 VPN 服务统一管理
-        }
-
-        override fun cancelNotification(identifier: String, typeID: Int) {
-        }
-
-        override fun startNeighborMonitor(listener: NeighborUpdateListener) =
-            throw UnsupportedOperationException("neighbor monitor unsupported")
-
-        override fun closeNeighborMonitor(listener: NeighborUpdateListener) {
-        }
-
-        override fun registerMyInterface(name: String) {
-        }
-
+        override fun clearDNSCache() {}
+        override fun sendNotification(notification: Notification) {}
+        override fun cancelNotification(identifier: String, typeID: Int) {}
+        override fun startNeighborMonitor(listener: NeighborUpdateListener) {}
+        override fun closeNeighborMonitor(listener: NeighborUpdateListener) {}
+        override fun registerMyInterface(name: String) {}
         override fun usePlatformShell(): Boolean = false
-
-        override fun checkPlatformShell() =
-            throw UnsupportedOperationException("shell unsupported")
-
+        override fun checkPlatformShell() = throw UnsupportedOperationException("shell unsupported")
         override fun openShellSession(
-            user: PlatformUser?, command: String?, environ: io.nekohasekai.libbox.StringIterator?,
+            user: PlatformUser?, command: String?, environ: StringIterator?,
             term: String?, rows: Int, cols: Int,
         ): ShellSession = throw UnsupportedOperationException("shell session unsupported")
-
         override fun lookupUser(username: String?): PlatformUser =
             throw UnsupportedOperationException("lookup user unsupported")
-
-        override fun lookupSFTPServer(): String =
-            throw UnsupportedOperationException("sftp unsupported")
-
-        override fun readSystemSSHHostKey(): String =
-            throw UnsupportedOperationException("ssh host key unsupported")
-
+        override fun lookupSFTPServer(): String = throw UnsupportedOperationException("sftp unsupported")
+        override fun readSystemSSHHostKey(): String = throw UnsupportedOperationException("ssh host key unsupported")
         override fun tailscaleHostname(): String = ""
-
         override fun usePlatformBridge(): Boolean = false
-
         override fun createBridge(options: BridgeOptions?): BridgeSession =
             throw UnsupportedOperationException("bridge unsupported")
     }
 
-    private object EmptyInterfaceIterator : NetworkInterfaceIterator {
-        override fun hasNext(): Boolean = false
-        override fun next(): NetworkInterface = NetworkInterface()
+    private class StringListIterator(private val items: List<String>) : StringIterator {
+        private var pos = 0
+        override fun hasNext(): Boolean = pos < items.size
+        override fun len(): Int = items.size - pos
+        override fun next(): String = items[pos++]
     }
+
+    /**
+     * sing-box LocalDNSTransport：Go 侧 platformTransport.Exchange 同步调用 Lookup()
+     * 后立即读 response.addresses/error，必须在返回前完成回调（异步提交线程池会
+     * 返回 NOERROR 空应答，导致所有节点域名解析落空）。
+     */
+    private object RelayLocalDns : LocalDNSTransport {
+        private const val RCODE_NXDOMAIN = 3
+
+        override fun raw(): Boolean = false
+        override fun exchange(ctx: ExchangeContext, message: ByteArray) {
+            ctx.errnoCode(38)
+        }
+
+        override fun lookup(ctx: ExchangeContext, network: String, domain: String) {
+            val host = domain.trimEnd('.')
+            if (host.isEmpty()) {
+                ctx.errorCode(RCODE_NXDOMAIN)
+                return
+            }
+            try {
+                val all = java.net.InetAddress.getAllByName(host)
+                val filtered = filterAddresses(network, all)
+                ctx.success(filtered.joinToString("\n"))
+            } catch (e: java.net.UnknownHostException) {
+                ctx.errorCode(RCODE_NXDOMAIN)
+            } catch (t: Throwable) {
+                Log.w(TAG, "relay local dns lookup failed: $host", t)
+                ctx.errnoCode(1)
+            }
+        }
+    }
+
+    /** 按查询族过滤系统解析结果（network = "ip4"/"ip6"），去掉 IPv6 的 %scope 后缀。 */
+    internal fun filterAddresses(
+        network: String,
+        all: Array<java.net.InetAddress>,
+    ): List<String> = when {
+        network.endsWith("4") -> all.filterIsInstance<java.net.Inet4Address>()
+        network.endsWith("6") -> all.filterIsInstance<java.net.Inet6Address>()
+        else -> all.toList()
+    }.mapNotNull { it.hostAddress?.substringBefore('%') }
+        .filter { it.isNotEmpty() }
 }

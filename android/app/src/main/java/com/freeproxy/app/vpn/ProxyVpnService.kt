@@ -30,6 +30,7 @@ import java.net.Proxy as JvmProxy
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -38,7 +39,8 @@ import java.util.concurrent.atomic.AtomicLong
  *   1) 建立 TUN 接口（10.0.2.1/24，DNS 8.8.8.8）
  *   2) 读取 IPv4 TCP / UDP 包
  *   3) TCP：根据 srcPort 对应当前连接，通过 HTTP/SOCKS 代理做 CONNECT 握手，双向桥接
- *   4) UDP DNS (dst 53)：通过 DoH + OkHttp 代理解析，失败回退 TCP DNS
+ *   4) UDP DNS (dst 53)：DoH 按域名分流解析（国内域名→国内 DoH 直连优先；
+ *      非国内域名→经代理 DoH，失败即 SERVFAIL，绝不回退国内解析防污染 IP）
  */
 class ProxyVpnService : VpnService() {
 
@@ -168,9 +170,17 @@ class ProxyVpnService : VpnService() {
                 currentRouteMode = mode
                 val excluded = if (prefs != null) prefs.excludedApps.first() else emptySet()
 
+                // 加密节点必须拿到完整实体（含 configJson）才能生成正确的出站配置。
+                // UI 列表流走轻量投影（防 CursorWindow 溢出，不含 configJson），
+                // 若直接拿来启动 sing-box，Reality/UUID/传输层参数会丢失导致连接失败。
+                val fullProxy = if (proxy.type.isEncryptedNode && proxy.configJson == null) {
+                    appCtx?.repository?.getById(proxy.id) ?: proxy
+                } else proxy
+                currentProxy = fullProxy
+
                 // 加密节点：先启动本地 sing-box，保证 DNS/TCP 都走加密出站
-                if (proxy.type.isEncryptedNode) {
-                    val ok = SingBoxManager.ensureRunning(proxy, this@ProxyVpnService)
+                if (fullProxy.type.isEncryptedNode) {
+                    val ok = SingBoxManager.ensureRunning(fullProxy, this@ProxyVpnService)
                     if (!ok) throw IllegalStateException(
                         "sing-box 启动失败: ${SingBoxManager.lastError ?: "未知错误"}")
                 }
@@ -186,9 +196,9 @@ class ProxyVpnService : VpnService() {
                 val newTun = builder.establish()
                     ?: throw IllegalStateException("VpnService.Builder.establish() returned null")
                 tun = newTun
-                VpnStateManager.update { copy(status = VpnStatus.CONNECTED) }
-                VpnStateManager.appendLog(LogLevel.INFO, "VPN connected mode=$mode proxy=${proxy.display()}")
-                startForegroundCompat(NOTIF_ID, buildNotification(VpnStatus.CONNECTED, proxy))
+                VpnStateManager.update { copy(status = VpnStatus.CONNECTED, activeProxy = fullProxy) }
+                VpnStateManager.appendLog(LogLevel.INFO, "VPN connected mode=$mode proxy=${fullProxy.display()}")
+                startForegroundCompat(NOTIF_ID, buildNotification(VpnStatus.CONNECTED, fullProxy))
                 startTrafficSync()
                 runTunLoop(newTun, appCtx)
             }.onFailure { e ->
@@ -213,6 +223,8 @@ class ProxyVpnService : VpnService() {
         runCatching { vpnJob?.cancel() }
         connections.values.forEach { runCatching { it.close() } }
         connections.clear()
+        udpFlows.values.forEach { runCatching { it.close() } }
+        udpFlows.clear()
         runCatching { tun?.close() }
         tun = null
         VpnStateManager.update { copy(status = VpnStatus.IDLE, activeProxy = null, bytesIn = 0, bytesOut = 0, rateIn = 0, rateOut = 0) }
@@ -247,8 +259,23 @@ class ProxyVpnService : VpnService() {
                 VpnStateManager.update {
                     copy(bytesIn = curIn, bytesOut = curOut, rateIn = rateIn, rateOut = rateOut)
                 }
+                // 通知栏实时显示上下行速率：用 notify 更新已有前台通知，
+                // 绝不每秒重复 startForeground（Android 14+ 可能抛前台服务异常）。
+                if (VpnStateManager.state.value.status == VpnStatus.CONNECTED) {
+                    runCatching {
+                        getSystemService(NotificationManager::class.java)
+                            .notify(NOTIF_ID, buildNotification(VpnStatus.CONNECTED, currentProxy, rateIn, rateOut))
+                    }
+                }
             }
         }
+    }
+
+    private fun formatRate(bps: Long): String = when {
+        bps <= 0 -> "0 B/s"
+        bps < 1024 -> "$bps B/s"
+        bps < 1024 * 1024 -> String.format(Locale.US, "%.1f KB/s", bps / 1024.0)
+        else -> String.format(Locale.US, "%.1f MB/s", bps / (1024.0 * 1024.0))
     }
 
     // ==================== TUN 读取 + 简易 IP/TCP/UDP 处理 ====================
@@ -329,15 +356,21 @@ class ProxyVpnService : VpnService() {
         }
 
         if (syn) {
-            // SMART 模式下：如果 dstIp 是 CN IP，默默 drop，让系统重试真实网卡
-            if (currentRouteMode == RouteMode.SMART && ChinaIpList.isCn(dstIpInt)) {
-                VpnStateManager.appendLog(LogLevel.INFO,
-                    "DIRECT-CN ${intToIp(dstIpInt)}:$dstPort")
-                return
-            }
+            // SMART 模式兜底分流：CN IP / 私有网段在 TUN 内做**直连桥接**
+            // （protect socket 直连目标）。绝不能靠「丢 SYN 让系统重试真实网卡」——
+            // Android 上包会持续重传进 TUN 形成黑洞，国内网站全挂。
+            val directHit = currentRouteMode == RouteMode.SMART &&
+                (ChinaIpList.isCn(dstIpInt) || ChinaIpList.isPrivateOrReserved(dstIpInt))
             val tunnel = connections[key] ?: run {
-                val t = Tunnel(srcIpInt, dstIpInt, srcPort, dstPort, initialSeq = seqNum, tunOut,
-                    currentProxy ?: return)
+                val t = if (directHit) {
+                    VpnStateManager.appendLog(LogLevel.INFO,
+                        "DIRECT ${intToIp(dstIpInt)}:$dstPort")
+                    Tunnel(srcIpInt, dstIpInt, srcPort, dstPort, initialSeq = seqNum, tunOut,
+                        proxy = null, direct = true)
+                } else {
+                    Tunnel(srcIpInt, dstIpInt, srcPort, dstPort, initialSeq = seqNum, tunOut,
+                        currentProxy ?: return, direct = false)
+                }
                 connections[key] = t
                 t.startAsync(serviceScope)
                 t
@@ -358,7 +391,7 @@ class ProxyVpnService : VpnService() {
         tunnel.feedPayload(bytes, seqNum, expectAckUpTo = seqNum + payloadLen, windowRaw)
     }
 
-    // ---------- UDP DNS ----------
+    // ---------- UDP DNS + 国内/局域网 UDP 直连转发 ----------
 
     private fun handleUdpPacket(
         buf: ByteBuffer, start: Int, ihl: Int, totalLen: Int,
@@ -370,34 +403,156 @@ class ProxyVpnService : VpnService() {
         val dstPort = buf.getShort(udpStart + 2).toInt() and 0xFFFF
         val udpLen = buf.getShort(udpStart + 4).toInt() and 0xFFFF
         if (udpLen < 8) return
-        if (dstPort != 53) return // 只处理 DNS
 
         val queryLen = udpLen - 8
-        if (queryLen <= 0) return
-        val queryBytes = ByteArray(queryLen)
-        buf.position(udpStart + 8)
-        buf.get(queryBytes)
+        if (queryLen < 0) return
 
-        val qnameAndType = DnsForwarder.parseQuery(queryBytes)
-        val qname = qnameAndType?.first ?: "?"
+        if (dstPort == 53) {
+            if (queryLen == 0) return
+            val queryBytes = ByteArray(queryLen)
+            buf.position(udpStart + 8)
+            buf.get(queryBytes)
 
-        val okClient = appCtx?.okhttp ?: return
-        val proxy = currentProxy
+            val qnameAndType = DnsForwarder.parseQuery(queryBytes)
+            val qname = qnameAndType?.first ?: "?"
 
-        serviceScope.launch(Dispatchers.IO) {
-            val respBytes = DnsForwarder.resolve(okClient, proxy, queryBytes, 3000)
-            if (respBytes == null || respBytes.isEmpty()) {
-                VpnStateManager.appendLog(LogLevel.WARN, "DNS resolve timeout: $qname")
-                return@launch
+            val okClient = appCtx?.okhttp ?: return
+            val proxy = currentProxy
+
+            serviceScope.launch(Dispatchers.IO) {
+                val respBytes = DnsForwarder.resolve(okClient, proxy, queryBytes, 3000)
+                if (respBytes == null || respBytes.isEmpty()) {
+                    // 解析失败：回 SERVFAIL 让上层立即感知，而不是挂起等超时
+                    VpnStateManager.appendLog(LogLevel.WARN, "DNS resolve failed: $qname")
+                    runCatching {
+                        sendUdpReply(tunOut,
+                            srcIp = dstIpInt, dstIp = srcIpInt,
+                            srcPort = dstPort, dstPort = srcPort,
+                            payload = DnsForwarder.buildServfail(queryBytes))
+                    }
+                    return@launch
+                }
+                // 直接完整转发 DNS 响应。Android 解析器带 EDNS0（4096B 缓冲），
+                // 任何 512B 截断都会把报文砍坏导致解析失败——这是「节点可用却上不了
+                // Google」的直接原因之一，故绝不再截断。
+                runCatching {
+                    sendUdpReply(tunOut,
+                        srcIp = dstIpInt, dstIp = srcIpInt,
+                        srcPort = dstPort, dstPort = srcPort,
+                        payload = respBytes)
+                }
             }
-            val finalResp = if (respBytes.size > 512) respBytes.copyOf(512) else respBytes
-            runCatching {
-                sendUdpReply(tunOut,
-                    srcIp = dstIpInt, dstIp = srcIpInt,
-                    srcPort = dstPort, dstPort = srcPort,
-                    payload = finalResp)
+            return
+        }
+
+        // 非 DNS UDP：
+        //   SMART 模式下 CN/私有网段 → 直连 UDP 桥接（保证国内 App 的 QUIC/直播/游戏可用）；
+        //   其余（海外 UDP）静默丢弃，应用层会回落 TCP（UDP over 代理需要 SOCKS5
+        //   UDP ASSOCIATE，当前内核不支持，能力边界见路由模式说明）。
+        if (currentRouteMode == RouteMode.SMART &&
+            (ChinaIpList.isCn(dstIpInt) || ChinaIpList.isPrivateOrReserved(dstIpInt))) {
+            val payload = ByteArray(queryLen)
+            if (queryLen > 0) {
+                buf.position(udpStart + 8)
+                buf.get(payload)
+            }
+            forwardUdpDirect(srcIpInt, dstIpInt, srcPort, dstPort, payload, tunOut)
+        }
+    }
+
+    // ---------- UDP 直连桥接（CN/局域网） ----------
+
+    private data class UdpFlowKey(val srcIp: Int, val srcPort: Int, val dstIp: Int, val dstPort: Int)
+
+    private inner class UdpFlow(
+        val key: UdpFlowKey, val tunOut: FileOutputStream,
+    ) : Closeable {
+        private val sock = java.net.DatagramSocket()
+        @Volatile private var closed = false
+        @Volatile var lastActivityMs: Long = System.currentTimeMillis()
+
+        init {
+            protect(sock)
+            sock.soTimeout = 1000
+        }
+
+        fun start(scope: CoroutineScope) {
+            // TUN → 目标
+            scope.launch(Dispatchers.IO) {
+                while (!closed) {
+                    val chunk = synchronized(queue) {
+                        while (queue.isEmpty() && !closed) (queue as Object).wait(100)
+                        if (closed && queue.isEmpty()) null else queue.removeFirstOrNull()
+                    } ?: break
+                    runCatching {
+                        sock.send(java.net.DatagramPacket(chunk, chunk.size,
+                            InetSocketAddress(intToIp(key.dstIp), key.dstPort)))
+                    }
+                    lastActivityMs = System.currentTimeMillis()
+                }
+            }
+            // 目标 → TUN
+            scope.launch(Dispatchers.IO) {
+                val buf = ByteArray(64 * 1024)
+                while (!closed) {
+                    try {
+                        val pkt = java.net.DatagramPacket(buf, buf.size)
+                        sock.receive(pkt)
+                        lastActivityMs = System.currentTimeMillis()
+                        sendUdpReply(tunOut,
+                            srcIp = key.dstIp, dstIp = key.srcIp,
+                            srcPort = key.dstPort, dstPort = key.srcPort,
+                            payload = pkt.data.copyOf(pkt.length))
+                    } catch (_: java.net.SocketTimeoutException) {
+                        continue
+                    } catch (_: Throwable) {
+                        break
+                    }
+                }
+                close()
+            }
+            // 空闲 60s 回收
+            scope.launch(Dispatchers.IO) {
+                while (!closed) {
+                    delay(5000)
+                    if (System.currentTimeMillis() - lastActivityMs > 60_000L) {
+                        close(); break
+                    }
+                }
             }
         }
+
+        private val queue = ArrayDeque<ByteArray>()
+
+        fun feed(bytes: ByteArray) {
+            lastActivityMs = System.currentTimeMillis()
+            synchronized(queue) {
+                if (queue.size > 64) queue.removeFirstOrNull() // 防积压
+                queue.addLast(bytes)
+                (queue as Object).notifyAll()
+            }
+        }
+
+        override fun close() {
+            if (closed) return
+            closed = true
+            synchronized(queue) { (queue as Object).notifyAll() }
+            runCatching { sock.close() }
+            udpFlows.remove(key)
+        }
+    }
+
+    private val udpFlows = ConcurrentHashMap<UdpFlowKey, UdpFlow>()
+
+    private fun forwardUdpDirect(
+        srcIp: Int, dstIp: Int, srcPort: Int, dstPort: Int,
+        payload: ByteArray, tunOut: FileOutputStream,
+    ) {
+        val key = UdpFlowKey(srcIp, srcPort, dstIp, dstPort)
+        val flow = udpFlows.getOrPut(key) {
+            UdpFlow(key, tunOut).also { it.start(serviceScope) }
+        }
+        if (payload.isNotEmpty()) flow.feed(payload)
     }
 
     // ==================== 写回 TUN 工具函数 ====================
@@ -531,14 +686,17 @@ class ProxyVpnService : VpnService() {
         return (sum.inv() and 0xFFFF).toInt()
     }
 
-    // ==================== Tunnel：把 app 的 TCP 流桥接到上游代理 ====================
+    // ==================== Tunnel：把 app 的 TCP 流桥接到上游代理或直连目标 ====================
 
     private inner class Tunnel(
         val srcIp: Int, val dstIp: Int,
         val srcPort: Int, val dstPort: Int,
         initialSeq: Long,
         val tunOut: FileOutputStream,
-        val proxy: ProxyInfo,
+        /** 代理节点；direct=true 时可为 null（直连桥接不走代理） */
+        val proxy: ProxyInfo?,
+        /** true=protect socket 直连目标（CN/局域网流量，不经代理） */
+        val direct: Boolean = false,
     ) : Closeable {
 
         private val appToProxyQueue = ArrayDeque<ByteArray>()
@@ -636,12 +794,18 @@ class ProxyVpnService : VpnService() {
             try {
                 val dstHost = intToIp(dstIp)
                 val sock = try {
-                    connectUpstream(proxy, dstHost, dstPort, timeoutMs = 8000)
+                    if (direct) {
+                        connectDirect(dstHost, dstPort, timeoutMs = 8000)
+                    } else {
+                        connectUpstream(proxy ?: throw IllegalStateException("代理节点缺失"),
+                            dstHost, dstPort, timeoutMs = 8000)
+                    }
                 } catch (t: Throwable) {
                     // T5.1.4 握手失败：记日志 + 回送 RST
                     val reason = t.message ?: t.javaClass.simpleName
+                    val via = if (direct) "direct" else (proxy?.display() ?: "?")
                     VpnStateManager.appendLog(LogLevel.ERROR,
-                        "connectUpstream fail $dstHost:$dstPort via ${proxy.display()}: $reason")
+                        "connectUpstream fail $dstHost:$dstPort via $via: $reason")
                     sendAckFlags(flags = 0x14, payload = null,
                         seq = ourSeq, ack = ourLastAck) // RST|ACK
                     return
@@ -728,6 +892,17 @@ class ProxyVpnService : VpnService() {
     }
 
     // ==================== 代理上游连接握手 ====================
+
+    /**
+     * 直连目标（CN/局域网流量）：protect 后绕过 TUN 直接建立 TCP，
+     * 不经任何代理。SMART 模式国内流量的默认路径。
+     */
+    private fun connectDirect(targetHost: String, targetPort: Int, timeoutMs: Int): Socket {
+        val sock = Socket(JvmProxy.NO_PROXY)
+        protect(sock)
+        sock.connect(InetSocketAddress(targetHost, targetPort), timeoutMs)
+        return sock
+    }
 
     private fun connectUpstream(
         proxy: ProxyInfo, targetHost: String, targetPort: Int, timeoutMs: Int,
@@ -897,12 +1072,20 @@ class ProxyVpnService : VpnService() {
         startForeground(id, notification)
     }
 
-    private fun buildNotification(status: VpnStatus, proxy: ProxyInfo?): Notification {
+    private fun buildNotification(
+        status: VpnStatus,
+        proxy: ProxyInfo?,
+        rateIn: Long = 0,
+        rateOut: Long = 0,
+    ): Notification {
         val title = getString(R.string.vpn_notification_title)
+        val speed = if (status == VpnStatus.CONNECTED) {
+            "  ↑ ${formatRate(rateOut)}  ↓ ${formatRate(rateIn)}"
+        } else ""
         val text = when (status) {
             VpnStatus.CONNECTED ->
                 getString(R.string.vpn_notification_connected) +
-                    (proxy?.let { "  ${it.display()}(${it.type.value})" } ?: "")
+                    (proxy?.let { "  ${it.display()}(${it.type.value})" } ?: "") + speed
             VpnStatus.CONNECTING -> getString(R.string.vpn_notification_connecting)
             else -> getString(R.string.disconnected)
         }

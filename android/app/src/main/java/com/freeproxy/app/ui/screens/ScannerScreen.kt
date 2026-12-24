@@ -58,8 +58,8 @@ import java.util.concurrent.Executors
 /**
  * 内置扫码界面（CameraX + ML Kit）
  * - 实时扫码：扫到内容回调原始文本，由上层解析（ShareLinkParser / ProxyUrlParser）
- * - 相册导入：[ALBUM] 选截图，ML Kit 离线解析二维码（截屏分享场景）
- * - terminal 风格：[ESC] 关闭、[ALBUM] 相册、四角取景框、等宽提示文案
+ * - 相册导入：[ 相册 ] 选截图，ML Kit 离线解析二维码（截屏分享场景）
+ * - terminal 风格：[ 关闭 ] 关闭、[ 相册 ] 相册、四角取景框、等宽提示文案
  */
 @Composable
 fun ScannerScreen(
@@ -275,7 +275,7 @@ private fun CameraAnalyzer(
     AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
 }
 
-/** terminal 取景框 overlay：[ESC] / [ALBUM]、四角括号、底部提示 */
+/** terminal 取景框 overlay：[ 关闭 ] / [ 相册 ]、四角括号、底部提示 */
 @Composable
 private fun ScanOverlay(
     onDismiss: () -> Unit,
@@ -291,7 +291,7 @@ private fun ScanOverlay(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "[ESC]",
+                "[ 关闭 ]",
                 color = Color.White,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 15.sp,
@@ -311,7 +311,7 @@ private fun ScanOverlay(
                 )
                 Spacer(Modifier.size(10.dp))
                 Text(
-                    "[ALBUM]",
+                    "[ 相册 ]",
                     color = Color.White,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 14.sp,
@@ -351,7 +351,7 @@ private fun ScanOverlay(
                     .padding(bottom = 48.dp),
             )
         } ?: Text(
-            "对准 vmess / trojan / vless / ss 二维码 · 或 [ALBUM] 从相册导入",
+            "对准 vmess / trojan / vless / ss 二维码 · 或 [ 相册 ] 从相册导入",
             color = Color.White.copy(alpha = 0.8f),
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,

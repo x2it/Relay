@@ -85,6 +85,7 @@ fun SettingsScreen(
     val targetSite by vm.targetSite.collectAsState(initial = "google")
     var showUrlEdit by remember { mutableStateOf(false) }
     var showCrashLog by remember { mutableStateOf(false) }
+    var showKernelCheck by remember { mutableStateOf(false) }
     val shownUrl = when (targetSite) {
         "github" -> "https://github.com/"
         "facebook" -> "https://www.facebook.com/"
@@ -148,7 +149,10 @@ fun SettingsScreen(
                     )
                 }
             }
-            val routeHint = if (routeMode == RouteMode.SMART) "智能：国内直连" else "全局：全部代理"
+            val routeHint = if (routeMode == RouteMode.SMART)
+                "智能：国内/局域网直连，海外走代理，DNS 按域名分流"
+            else
+                "全局：TCP 全部经代理（UDP 仅转发 DNS）"
             Text(
                 "$routeHint · 需重启 VPN 生效",
                 fontFamily = FontFamily.Monospace,
@@ -208,7 +212,7 @@ fun SettingsScreen(
             )
             TSwitch(
                 label = "断线自动重连",
-                sub = "断开后自动恢复隧道",
+                sub = "意外断开后自动重连（2s/4s/8s 退避，最多 3 次）",
                 checked = autoReconnect,
                 color = Good,
                 onChange = vm::setAutoReconnect,
@@ -281,10 +285,16 @@ fun SettingsScreen(
                 color = Good,
                 onChange = vm::setReadyMinKbps,
             )
+            Text(
+                "实测速度低于下限的节点不达标；未测速不淘汰（网页小样测速波动大，速度同时用于达标节点排序）",
+                fontSize = 11.sp,
+                color = OnSurfaceMute,
+                modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
+            )
             TStepper(
                 label = "需要几个",
                 value = readyNeed,
-                unit = " 个",
+                unit = "个",
                 range = 1..10,
                 step = 1,
                 color = Seed,
@@ -313,7 +323,7 @@ fun SettingsScreen(
             GroupHeader("高级")
             TSwitch(
                 label = "连接前自动挑最快",
-                sub = "连接前测速挑选最快节点",
+                sub = "连接前并发探测候选节点，选延迟最低的可用节点",
                 checked = autoPick,
                 color = Seed,
                 onChange = onAutoPickToggle,
@@ -348,7 +358,8 @@ fun SettingsScreen(
 
             // ==================== 关于 ====================
             GroupHeader("关于")
-            TNav("崩溃日志", "查看崩溃记录", { showCrashLog = true })
+            TNav("内核自检", "初始化 sing-box 内核 · 输出环境状态", { showKernelCheck = true })
+            TNav("日志与诊断", "崩溃堆栈 · 内核日志 · 一键导出", { showCrashLog = true })
             Text(
                 "Relay v${com.freeproxy.app.BuildConfig.VERSION_NAME} · 本机代理客户端",
                 fontFamily = FontFamily.Monospace,
@@ -361,6 +372,10 @@ fun SettingsScreen(
 
     if (showCrashLog) {
         CrashLogDialog(onDismiss = { showCrashLog = false })
+    }
+
+    if (showKernelCheck) {
+        KernelSelfCheckDialog(onDismiss = { showKernelCheck = false })
     }
 
     // ==================== 检测网址 / 目标站点编辑 ====================

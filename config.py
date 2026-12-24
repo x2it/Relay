@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Relay 桌面版 · 全局配置与常量（对齐 Android v1.4.1）。
 
-terminal 暗色主题 + 44 个内置开源数据源（A/B/C/D/E 五类，含加密节点订阅）。
+terminal 暗色主题 + 36 个实测有效内置开源数据源（按 parser/protocol 区分实际能力，含加密节点订阅）。
 版本 v1.7.2：
   · 修复「设置」对话框 pack+grid 混用父容器导致输入框不渲染（端口/Token/地址/延迟阈值/速度阈值均不可改）
   · 设置内切换暗/浅色主题时，对话框与主窗口即时重绘（事件 <<RelayThemeChanged>>）
@@ -23,7 +23,7 @@ import sys
 
 # 应用基础信息
 APP_NAME = "Relay"
-APP_VERSION = "3.3.11"
+APP_VERSION = "3.3.22"
 APP_COPYRIGHT = "© 2026 知行工作室"
 
 # 数据目录：打包后放在 exe 同级，绿色版可携带
@@ -51,6 +51,10 @@ os.makedirs(DATA_DIR, exist_ok=True)
 
 # 代理列表持久化文件
 PROXY_DB = os.path.join(DATA_DIR, "proxies.json")
+# 最近一次验证可用的节点快照（供一键流程 / Web 复用）
+SNAPSHOT_FILE = os.path.join(DATA_DIR, "snapshot.json")
+SNAPSHOT_MAX = 200
+SNAPSHOT_TTL = 3600  # 1 小时
 # 自定义抓取源配置
 SOURCES_FILE = os.path.join(DATA_DIR, "sources.json")
 # 用户设置
@@ -180,11 +184,10 @@ FONT_SIZE = 10
 
 
 # ---------- 内置数据源 ----------
-def _src(name, url, parser="plain", protocol="http", category="B",
-         mirrors=None, timeout=20_000):
+def _src(name, url, parser="plain", protocol="http", mirrors=None, timeout=20_000):
     return {
         "name": name, "url": url, "parser": parser, "protocol": protocol,
-        "category": category, "mirrors": mirrors or [],
+        "mirrors": mirrors or [],
         "timeout": timeout, "enabled": True,
         "last_status": "N", "last_count": 0, "last_fetched_at": 0,
     }
@@ -204,149 +207,112 @@ def _gh_mirrors(url):
 
 _GH = "https://raw.githubusercontent.com/"
 
-# 45 个内置开源数据源（A/B/C/D/E 五类，覆盖 HTTP/HTTPS/SOCKS4/SOCKS5 + 加密节点订阅）
+# 36 个内置开源数据源（A/B/D/E 四类，经 2026-12 实测剔除超时/404/零产出/极低产源）
 DEFAULT_SOURCES = [
-    # ============== A 类：JSON/API 源 (4) ==============
-    _src("GeoNode API",
-         "https://proxylist.geonode.com/api/proxy-list?limit=500&page=1&sort_by=lastChecked&sort_type=desc",
-         parser="geonode_json", category="A", timeout=20_000),
-    _src("PubProxy API",
-         "http://pubproxy.com/api/proxy?limit=20&format=json&type=http",
-         parser="geonode_json", protocol="http", category="A", timeout=15_000),
-    _src("ProxyScrape HTTP",
-         "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=10000&country=all&ssl=all&anonymity=all",
-         protocol="http", category="A"),
+    # ============== A 类：JSON/API 源 (1) ==============
     _src("proxy-list.download HTTP",
          "https://www.proxy-list.download/api/v1/get?type=http",
-         protocol="http", category="A"),
+         protocol="http"),
 
-    # ============== B 类：GitHub RAW (25) ==============
+    # ============== B 类：GitHub RAW (24) ==============
     _src("github/TheSpeedX HTTP", _GH + "TheSpeedX/PROXY-List/master/http.txt",
-         protocol="http", category="B", mirrors=_gh_mirrors(_GH + "TheSpeedX/PROXY-List/master/http.txt")),
+         protocol="http", mirrors=_gh_mirrors(_GH + "TheSpeedX/PROXY-List/master/http.txt")),
     _src("github/TheSpeedX SOCKS4", _GH + "TheSpeedX/PROXY-List/master/socks4.txt",
-         protocol="socks4", category="B", mirrors=_gh_mirrors(_GH + "TheSpeedX/PROXY-List/master/socks4.txt")),
+         protocol="socks4", mirrors=_gh_mirrors(_GH + "TheSpeedX/PROXY-List/master/socks4.txt")),
     _src("github/TheSpeedX SOCKS5", _GH + "TheSpeedX/PROXY-List/master/socks5.txt",
-         protocol="socks5", category="B", mirrors=_gh_mirrors(_GH + "TheSpeedX/PROXY-List/master/socks5.txt")),
+         protocol="socks5", mirrors=_gh_mirrors(_GH + "TheSpeedX/PROXY-List/master/socks5.txt")),
     _src("github/ShiftyTR HTTP", _GH + "ShiftyTR/Proxy-List/master/http.txt",
-         protocol="http", category="B", mirrors=_gh_mirrors(_GH + "ShiftyTR/Proxy-List/master/http.txt")),
+         protocol="http", mirrors=_gh_mirrors(_GH + "ShiftyTR/Proxy-List/master/http.txt")),
     _src("github/ShiftyTR HTTPS", _GH + "ShiftyTR/Proxy-List/master/https.txt",
-         protocol="https", category="B", mirrors=_gh_mirrors(_GH + "ShiftyTR/Proxy-List/master/https.txt")),
+         protocol="https", mirrors=_gh_mirrors(_GH + "ShiftyTR/Proxy-List/master/https.txt")),
     _src("github/hookzof SOCKS5", _GH + "hookzof/socks5_list/master/proxy.txt",
-         protocol="socks5", category="B", mirrors=_gh_mirrors(_GH + "hookzof/socks5_list/master/proxy.txt")),
+         protocol="socks5", mirrors=_gh_mirrors(_GH + "hookzof/socks5_list/master/proxy.txt")),
     _src("github/clarketm", _GH + "clarketm/proxy-list/master/proxy-list-raw.txt",
-         protocol="http", category="B", mirrors=_gh_mirrors(_GH + "clarketm/proxy-list/master/proxy-list-raw.txt")),
+         protocol="http", mirrors=_gh_mirrors(_GH + "clarketm/proxy-list/master/proxy-list-raw.txt")),
     _src("github/monosans HTTP", _GH + "monosans/proxy-list/main/proxies/http.txt",
-         protocol="http", category="B", mirrors=_gh_mirrors(_GH + "monosans/proxy-list/main/proxies/http.txt")),
+         protocol="http", mirrors=_gh_mirrors(_GH + "monosans/proxy-list/main/proxies/http.txt")),
     _src("github/monosans SOCKS4", _GH + "monosans/proxy-list/main/proxies/socks4.txt",
-         protocol="socks4", category="B", mirrors=_gh_mirrors(_GH + "monosans/proxy-list/main/proxies/socks4.txt")),
+         protocol="socks4", mirrors=_gh_mirrors(_GH + "monosans/proxy-list/main/proxies/socks4.txt")),
     _src("github/monosans SOCKS5", _GH + "monosans/proxy-list/main/proxies/socks5.txt",
-         protocol="socks5", category="B", mirrors=_gh_mirrors(_GH + "monosans/proxy-list/main/proxies/socks5.txt")),
+         protocol="socks5", mirrors=_gh_mirrors(_GH + "monosans/proxy-list/main/proxies/socks5.txt")),
     _src("github/prxchk HTTP", _GH + "prxchk/proxy-list/main/http.txt",
-         protocol="http", category="B", mirrors=_gh_mirrors(_GH + "prxchk/proxy-list/main/http.txt")),
+         protocol="http", mirrors=_gh_mirrors(_GH + "prxchk/proxy-list/main/http.txt")),
     _src("github/prxchk SOCKS4", _GH + "prxchk/proxy-list/main/socks4.txt",
-         protocol="socks4", category="B", mirrors=_gh_mirrors(_GH + "prxchk/proxy-list/main/socks4.txt")),
+         protocol="socks4", mirrors=_gh_mirrors(_GH + "prxchk/proxy-list/main/socks4.txt")),
     _src("github/prxchk SOCKS5", _GH + "prxchk/proxy-list/main/socks5.txt",
-         protocol="socks5", category="B", mirrors=_gh_mirrors(_GH + "prxchk/proxy-list/main/socks5.txt")),
+         protocol="socks5", mirrors=_gh_mirrors(_GH + "prxchk/proxy-list/main/socks5.txt")),
     _src("github/jetkai HTTP", _GH + "jetkai/proxy-list/main/online-proxies/txt/proxies-http.txt",
-         protocol="http", category="B", mirrors=_gh_mirrors(_GH + "jetkai/proxy-list/main/online-proxies/txt/proxies-http.txt")),
+         protocol="http", mirrors=_gh_mirrors(_GH + "jetkai/proxy-list/main/online-proxies/txt/proxies-http.txt")),
     _src("github/jetkai SOCKS4", _GH + "jetkai/proxy-list/main/online-proxies/txt/proxies-socks4.txt",
-         protocol="socks4", category="B", mirrors=_gh_mirrors(_GH + "jetkai/proxy-list/main/online-proxies/txt/proxies-socks4.txt")),
+         protocol="socks4", mirrors=_gh_mirrors(_GH + "jetkai/proxy-list/main/online-proxies/txt/proxies-socks4.txt")),
     _src("github/jetkai SOCKS5", _GH + "jetkai/proxy-list/main/online-proxies/txt/proxies-socks5.txt",
-         protocol="socks5", category="B", mirrors=_gh_mirrors(_GH + "jetkai/proxy-list/main/online-proxies/txt/proxies-socks5.txt")),
+         protocol="socks5", mirrors=_gh_mirrors(_GH + "jetkai/proxy-list/main/online-proxies/txt/proxies-socks5.txt")),
     _src("github/ALIILAPRO HTTP", _GH + "ALIILAPRO/Proxy/main/http.txt",
-         protocol="http", category="B", mirrors=_gh_mirrors(_GH + "ALIILAPRO/Proxy/main/http.txt")),
-    _src("github/officialputuid HTTP", _GH + "officialputuid/Proxy-List/main/http.txt",
-         protocol="http", category="B", mirrors=_gh_mirrors(_GH + "officialputuid/Proxy-List/main/http.txt")),
-    _src("github/zuoxiaodongai 聚合", _GH + "zuoxiaodongai/proxies/main/all.txt",
-         protocol="http", category="B", mirrors=_gh_mirrors(_GH + "zuoxiaodongai/proxies/main/all.txt")),
+         protocol="http", mirrors=_gh_mirrors(_GH + "ALIILAPRO/Proxy/main/http.txt")),
     _src("github/zloi-user HTTP", _GH + "zloi-user/hideip.me/main/http.txt",
-         protocol="http", category="B", mirrors=_gh_mirrors(_GH + "zloi-user/hideip.me/main/http.txt")),
+         protocol="http", mirrors=_gh_mirrors(_GH + "zloi-user/hideip.me/main/http.txt")),
     _src("github/zloi-user HTTPS", _GH + "zloi-user/hideip.me/main/https.txt",
-         protocol="https", category="B", mirrors=_gh_mirrors(_GH + "zloi-user/hideip.me/main/https.txt")),
+         protocol="https", mirrors=_gh_mirrors(_GH + "zloi-user/hideip.me/main/https.txt")),
     _src("github/zloi-user SOCKS4", _GH + "zloi-user/hideip.me/main/socks4.txt",
-         protocol="socks4", category="B", mirrors=_gh_mirrors(_GH + "zloi-user/hideip.me/main/socks4.txt")),
+         protocol="socks4", mirrors=_gh_mirrors(_GH + "zloi-user/hideip.me/main/socks4.txt")),
     _src("github/zloi-user SOCKS5", _GH + "zloi-user/hideip.me/main/socks5.txt",
-         protocol="socks5", category="B", mirrors=_gh_mirrors(_GH + "zloi-user/hideip.me/main/socks5.txt")),
+         protocol="socks5", mirrors=_gh_mirrors(_GH + "zloi-user/hideip.me/main/socks5.txt")),
     _src("github/roosterkid HTTPS", _GH + "roosterkid/openproxylist/main/HTTPS_RAW.txt",
-         protocol="https", category="B", mirrors=_gh_mirrors(_GH + "roosterkid/openproxylist/main/HTTPS_RAW.txt")),
-    _src("github/roosterkid SOCKS5", _GH + "roosterkid/openproxylist/main/SOCKS5_RAW.txt",
-         protocol="socks5", category="B", mirrors=_gh_mirrors(_GH + "roosterkid/openproxylist/main/SOCKS5_RAW.txt")),
+         protocol="https", mirrors=_gh_mirrors(_GH + "roosterkid/openproxylist/main/HTTPS_RAW.txt")),
     _src("github/vakhov HTTP", _GH + "vakhov/fresh-proxy-list/master/http.txt",
-         protocol="http", category="B", mirrors=_gh_mirrors(_GH + "vakhov/fresh-proxy-list/master/http.txt")),
+         protocol="http", mirrors=_gh_mirrors(_GH + "vakhov/fresh-proxy-list/master/http.txt")),
     _src("github/vakhov SOCKS5", _GH + "vakhov/fresh-proxy-list/master/socks5.txt",
-         protocol="socks5", category="B", mirrors=_gh_mirrors(_GH + "vakhov/fresh-proxy-list/master/socks5.txt")),
+         protocol="socks5", mirrors=_gh_mirrors(_GH + "vakhov/fresh-proxy-list/master/socks5.txt")),
 
-    # ============== C 类：HTML 表格 (2) ==============
-    _src("free-proxy-list.net", "https://free-proxy-list.net/",
-         parser="html_table", protocol="http", category="C", timeout=20_000),
-    _src("sslproxies.org", "https://www.sslproxies.org/",
-         parser="html_table", protocol="https", category="C", timeout=20_000),
-
-    # ============== D 类：TXT/CSV 镜像池 (5) ==============
+    # ============== D 类：TXT/CSV 镜像池 (2) ==============
     _src("openproxylist.xyz HTTP", "https://openproxylist.xyz/http.txt",
-         protocol="http", category="D"),
+         protocol="http"),
     _src("openproxylist.xyz SOCKS5", "https://openproxylist.xyz/socks5.txt",
-         protocol="socks5", category="D"),
-    _src("ProxyScrape SOCKS4",
-         "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks4&timeout=10000&country=all",
-         protocol="socks4", category="D"),
-    _src("ProxyScrape SOCKS5",
-         "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=10000&country=all",
-         protocol="socks5", category="D"),
-    _src("spys.me HTTP", "https://spys.me/proxy.txt",
-         protocol="http", category="D"),
+         protocol="socks5"),
 
     # ============== E 类：订阅源（2026-12 实测可取，全部公开仓库/公开站点） ==============
-    # 说明：这里只放"每天自己会重测并换血"的源，能显著提高开箱即用率；
-    # 失效的源保留在列表里也不影响使用，只是抓不到节点（失败会如实记账）。
+    # 说明：仅保留实测有产出的源；失效/极低产源已剔除，避免无谓超时与池子膨胀。
     _src("sub/haiwanai 每日实测", _GH + "haiwanai/free-nodes/main/sub.yaml",
-         parser="auto", protocol="auto", category="E", timeout=25_000,
+         parser="auto", protocol="auto", timeout=25_000,
          mirrors=_gh_mirrors(_GH + "haiwanai/free-nodes/main/sub.yaml")),
-    _src("sub/free18", _GH + "free18/v2ray/refs/heads/main/c.yaml",
-         parser="auto", protocol="auto", category="E", timeout=25_000),
     _src("sub/anaer", _GH + "anaer/Sub/main/clash.yaml",
-         parser="auto", protocol="auto", category="E", timeout=25_000,
+         parser="auto", protocol="auto", timeout=25_000,
          mirrors=_gh_mirrors(_GH + "anaer/Sub/main/clash.yaml")),
     _src("sub/ermaozi", _GH + "ermaozi/get_subscribe/main/subscribe/v2ray.txt",
-         parser="auto", protocol="auto", category="E", timeout=25_000,
+         parser="auto", protocol="auto", timeout=25_000,
          mirrors=_gh_mirrors(_GH + "ermaozi/get_subscribe/main/subscribe/v2ray.txt")),
     _src("sub/ALIILAPRO", _GH + "ALIILAPRO/v2rayNG-Config/main/sub.txt",
-         parser="auto", protocol="auto", category="E", timeout=25_000,
+         parser="auto", protocol="auto", timeout=25_000,
          mirrors=_gh_mirrors(_GH + "ALIILAPRO/v2rayNG-Config/main/sub.txt")),
     _src("sub/mahdibland", _GH + "mahdibland/ShadowsocksAggregator/master/Eternity",
-         parser="auto", protocol="auto", category="E", timeout=25_000,
+         parser="auto", protocol="auto", timeout=25_000,
          mirrors=_gh_mirrors(_GH + "mahdibland/ShadowsocksAggregator/master/Eternity")),
     _src("sub/roosterkid", _GH + "roosterkid/openproxylist/main/V2RAY_RAW.txt",
-         parser="auto", protocol="auto", category="E", timeout=25_000,
+         parser="auto", protocol="auto", timeout=25_000,
          mirrors=_gh_mirrors(_GH + "roosterkid/openproxylist/main/V2RAY_RAW.txt")),
-    _src("sub/freefq", _GH + "freefq/free/master/v2",
-         parser="auto", protocol="auto", category="E", timeout=25_000,
-         mirrors=_gh_mirrors(_GH + "freefq/free/master/v2")),
-    _src("sub/Pawdroid", _GH + "Pawdroid/Free-servers/main/sub",
-         parser="auto", protocol="auto", category="E", timeout=25_000,
-         mirrors=_gh_mirrors(_GH + "Pawdroid/Free-servers/main/sub")),
     _src("sub/v2rayfree.cc", "https://v2rayfree.cc/sub/clash.yaml",
-         parser="auto", protocol="auto", category="E", timeout=25_000),
+         parser="auto", protocol="auto", timeout=25_000),
+    _src("sub/NoMoreWalls", _GH + "peasoft/NoMoreWalls/master/list.txt",
+         parser="auto", protocol="auto", timeout=25_000,
+         mirrors=_gh_mirrors(_GH + "peasoft/NoMoreWalls/master/list.txt")),
+    _src("sub/V2RayAggregator", _GH + "mahdibland/V2RayAggregator/master/sub/sub_merge.txt",
+         parser="auto", protocol="auto", timeout=25_000,
+         mirrors=_gh_mirrors(_GH + "mahdibland/V2RayAggregator/master/sub/sub_merge.txt")),
 ]
-
-# 分类标签（terminal 展示用）
-CATEGORY_LABELS = {
-    "A": "json/api",
-    "B": "github raw",
-    "C": "html table",
-    "D": "txt/csv pool",
-    "E": "sub(encrypted)",
-    "CUSTOM": "custom",
-}
 
 # 协议标签
 PROTOCOL_LABELS = {
     "http": "HTTP", "https": "HTTPS", "socks4": "SOCKS4", "socks5": "SOCKS5",
     "ss": "SS", "vmess": "VMess", "vless": "VLESS", "trojan": "Trojan",
-    "auto": "AUTO",
 }
 ALL_PROTOCOLS = list(PROTOCOL_LABELS.keys())
 ENCRYPTED_PROTOCOLS = ("ss", "vmess", "vless", "trojan")
+
+# 状态词单一事实源（四端共用口径，窄列短式）
+STATUS_LABELS = {
+    "https": "HTTPS", "http_only": "仅 HTTP", "dead": "不可用", "untested": "未检测",
+}
+STATUS_HINT = "可用 = 隧道内已读到目标站 TLS"
 
 
 # ---------- 代理模式 ----------

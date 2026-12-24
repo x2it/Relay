@@ -28,13 +28,57 @@ class FreeProxyApp : Application() {
     val repository by lazy { ProxyRepository(this) }
     val userPrefs by lazy { UserPreferences(this) }
     val discoverer by lazy { ProxyDiscoverer(this, okhttp, repository) }
-    val speedTester by lazy { SpeedTester(okhttp) }
-    val validationTester by lazy { ValidationTester(okhttp) }
+    val speedTester by lazy {
+        SpeedTester(okhttp) { p -> ensureKernel(p) }
+    }
+    val validationTester by lazy {
+        ValidationTester(okhttp) { p -> ensureKernel(p) }
+    }
+
+    /**
+     * 加密节点内核保障：轻量投影（UI 列表流，无 configJson）拿去启动 sing-box
+     * 会丢 Reality/UUID/传输层参数导致连接失败——统一在入口补全完整实体再启动。
+     * 15 秒超时兜底：sing-box 内部偶发卡死时不让扫描整体冻结。
+     */
+    private suspend fun ensureKernel(p: com.freeproxy.app.data.model.ProxyInfo): Boolean {
+        val full = if (p.configJson == null) {
+            runCatching { repository.getById(p.id) }.getOrNull() ?: p
+        } else p
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.withTimeoutOrNull(15_000) {
+                com.freeproxy.app.vpn.SingBoxManager.ensureRunning(full, this@FreeProxyApp)
+            } ?: false
+        }
+    }
+
+    /**
+     * 批量探测前一次性把整批节点常驻单内核，VPN 主入站继续指向当前连接节点。
+     * 探测走各自 21001+ 端口，全程零切换、不打断用户正在使用的 VPN。
+     */
+    suspend fun readyFleet(nodes: List<com.freeproxy.app.data.model.ProxyInfo>): Boolean {
+        val full = nodes.map { p ->
+            if (p.configJson == null) runCatching { repository.getById(p.id) }.getOrNull() ?: p else p
+        }
+        val vpnNode = com.freeproxy.app.vpn.VpnStateManager.state.value.activeProxy
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.withTimeoutOrNull(25_000) {
+                com.freeproxy.app.vpn.SingBoxManager.ensureFleet(full, vpnNode, this@FreeProxyApp)
+            } ?: false
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         instance = this
         installCrashGuard()
+        // 运行日志落盘通道：内存环形日志随进程消失，进程重启后诊断报告会变成空报告
+        AppLog.init(this)
+        // 进程启动即初始化内核并写环境快照。
+        // 这样「设置 → 日志与诊断 → 诊断报告」里永远有内容：
+        // 环境快照、内核 setup 结果、以及后续所有操作日志。
+        appScope.launch {
+            com.freeproxy.app.vpn.SingBoxManager.bootstrap(this@FreeProxyApp)
+        }
         // 首次启动把内置数据源种子化到数据库（自定义源功能的基础）
         appScope.launch {
             runCatching { repository.seedBuiltinSourcesIfEmpty() }

@@ -123,9 +123,15 @@ def test_web_protocol_filter_is_one_select():
     assert 'data-k="alive"' in html
 
 
-def test_version_is_3311():
+def test_version_follows_semver_and_matches_readme():
+    """版本号只在 config.py 定义一次；这里只校验形态与 README 同步，
+    不再把具体版本写进断言（否则每次发版都要改两处）。
+    """
     from config import APP_VERSION
-    assert APP_VERSION == "3.3.11"
+    parts = APP_VERSION.split(".")
+    assert len(parts) == 3 and all(p.isdigit() for p in parts), APP_VERSION
+    readme = open("README.md", encoding="utf-8").read()
+    assert f"v{APP_VERSION}" in readme
 
 
 # ---------------------------------------------------------------- 底部状态栏
@@ -140,9 +146,9 @@ def test_status_bar_layouts_by_pixels_not_chars():
 
 def test_status_helpers_elide_host_and_url():
     from ui.main_window import _host_of, _mid
-    long_host = "sgp02ngms1.sys-metric-report.com"
+    long_host = "sgp02ngms1.example-node.net"
     short = _mid(long_host, 24)
-    assert short.startswith("sgp02") and "…" in short and short.endswith("report.com")
+    assert short.startswith("sgp02") and "…" in short and short.endswith("node.net")
     assert _mid("1.2.3.4", 24) == "1.2.3.4"
     assert _host_of("https://www.google.com/search?q=1") == "www.google.com"
     assert _host_of("127.0.0.1:8888") == "127.0.0.1"

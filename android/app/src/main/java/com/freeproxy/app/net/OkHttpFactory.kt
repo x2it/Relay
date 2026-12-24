@@ -51,7 +51,13 @@ object OkHttpFactory {
      * - SOCKS4/5 代理：用自定义 SocketFactory（不走全局 Authenticator），在 connect 时自行完成 SOCKS 握手
      * - 四个超时（connect/read/write/call）统一按 timeoutMs 设置
      */
-    fun clientWithProxy(base: OkHttpClient, info: ProxyInfo, timeoutMs: Int = 10000, socketProtector: ((Socket) -> Boolean)? = null): OkHttpClient {
+    fun clientWithProxy(
+        base: OkHttpClient,
+        info: ProxyInfo,
+        timeoutMs: Int = 10000,
+        socketProtector: ((Socket) -> Boolean)? = null,
+        probePort: Int? = null,
+    ): OkHttpClient {
         val b = base.newBuilder()
             .connectTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
@@ -70,7 +76,7 @@ object OkHttpFactory {
                 val proxyHost = if (info.type.isEncryptedNode)
                     com.freeproxy.app.vpn.SingBoxManager.LOCAL_HOST else info.host
                 val proxyPort = if (info.type.isEncryptedNode)
-                    com.freeproxy.app.vpn.SingBoxManager.LOCAL_PORT else info.port
+                    probePort ?: com.freeproxy.app.vpn.SingBoxManager.LOCAL_PORT else info.port
                 val proxy = JvmProxy(JvmProxy.Type.HTTP, InetSocketAddress(proxyHost, proxyPort))
                 b.proxy(proxy)
                 if (socketProtector != null) {

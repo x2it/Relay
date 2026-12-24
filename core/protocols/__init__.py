@@ -21,11 +21,8 @@ TUNNEL_PROTOCOLS = ("socks4", "socks5") + ENCRYPTED_PROTOCOLS
 # 全部支持的协议（用于 UI 过滤 / 排序）
 ALL_PROTOCOLS = ("http", "https", "socks4", "socks5") + ENCRYPTED_PROTOCOLS
 
-# 协议中文名（用于 UI 展示）
-PROTOCOL_LABELS = {
-    "http": "HTTP", "https": "HTTPS", "socks4": "SOCKS4", "socks5": "SOCKS5",
-    "ss": "Shadowsocks", "vmess": "VMess", "vless": "VLess", "trojan": "Trojan",
-}
+# 协议展示名唯一事实源在 config.py；此处仅转出口，避免双套定义
+from config import PROTOCOL_LABELS as PROTOCOL_LABELS  # noqa: E402
 
 
 def connect_proxy(proxy, target_host, target_port, timeout=15):

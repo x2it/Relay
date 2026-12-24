@@ -43,9 +43,9 @@ import kotlin.math.max
 // ========================================================================
 // 新增筛选/排序枚举
 // ========================================================================
-enum class SortKey { COMPOSITE, LATENCY, SPEED, SUCCESS, NEWEST }
+enum class SortKey { COMPOSITE, LATENCY, SPEED, NEWEST, NAME }
 
-enum class QuickChip { ALL, USABLE_L2, HTTP_ONLY, GOOGLE, GITHUB, FACEBOOK, ELITE, HTTPS_TUNNEL, SOCKS5 }
+enum class QuickChip { ALL, USABLE_L2, HTTP_ONLY, UNTESTED, GOOGLE, GITHUB, FACEBOOK }
 
 // ========================================================================
 // ProxyListState 追加字段
@@ -192,18 +192,35 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         }.stateIn(viewModelScope, SharingStarted.Eagerly, ProxyListState())
 
     // ------------------ Chips 过滤 ------------------
+    /**
+     * 筛选语义：**组内并集（OR），组间交集（AND）**。
+     *   - 状态组（可用/仅 HTTP/未检测）：勾选多个＝满足任一状态即显示；
+     *   - 站点组（Google/GitHub/Facebook）：勾选多个＝**任一站点可达**即显示
+    *     （能力位并集）——「能开 Google 或 GitHub 的节点」，而不是要求
+     *     同一节点三站全通（AND 语义勾选多站必得 0 条，是筛选失效的根因）；
+     *   - 状态组与站点组之间：同时勾选＝既满足状态又满足站点。
+     */
     private fun Sequence<ProxyInfo>.applyChips(chips: Set<QuickChip>): Sequence<ProxyInfo> {
         if (chips.isEmpty() || QuickChip.ALL in chips) return this
         var s = this
-        // 「可用」只认 HTTPS 隧道（对齐桌面 core.store.usable），仅 HTTP 单独一档
-        if (QuickChip.USABLE_L2 in chips) s = s.filter { it.tunnelReady() }
-        if (QuickChip.HTTP_ONLY in chips) s = s.filter { it.httpOnly() }
-        if (QuickChip.GOOGLE in chips) s = s.filter { it.validGoogle }
-        if (QuickChip.GITHUB in chips) s = s.filter { it.validYoutube }
-        if (QuickChip.FACEBOOK in chips) s = s.filter { it.validFacebook }
-        if (QuickChip.ELITE in chips) s = s.filter { it.anonymity == AnonymityLevel.ELITE }
-        if (QuickChip.HTTPS_TUNNEL in chips) s = s.filter { it.httpsTunnel }
-        if (QuickChip.SOCKS5 in chips) s = s.filter { it.type == ProxyType.SOCKS5 }
+        // 状态组：可用＝HTTPS 隧道实测通过（对齐桌面 core.store.usable），仅 HTTP / 未检测 各一档
+        val statusFilters = buildList<(ProxyInfo) -> Boolean> {
+            if (QuickChip.USABLE_L2 in chips) add { it.tunnelReady() }
+            if (QuickChip.HTTP_ONLY in chips) add { it.httpOnly() }
+            if (QuickChip.UNTESTED in chips) add { it.lastChecked == 0L }
+        }
+        if (statusFilters.isNotEmpty()) {
+            s = s.filter { p -> statusFilters.any { it(p) } }
+        }
+        // 站点组：按实测可达的站点做能力位并集筛选
+        val siteFilters = buildList<(ProxyInfo) -> Boolean> {
+            if (QuickChip.GOOGLE in chips) add { it.validGoogle }
+            if (QuickChip.GITHUB in chips) add { it.validGithub }
+            if (QuickChip.FACEBOOK in chips) add { it.validFacebook }
+        }
+        if (siteFilters.isNotEmpty()) {
+            s = s.filter { p -> siteFilters.any { it(p) } }
+        }
         return s
     }
 
@@ -218,11 +235,10 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         SortKey.SPEED ->
             compareBy<ProxyInfo> { it.downloadKbps == null }
                 .thenByDescending { it.downloadKbps ?: 0L }
-        SortKey.SUCCESS ->
-            compareByDescending<ProxyInfo> { it.workCount }
-                .thenBy { it.failCount }
         SortKey.NEWEST ->
             compareByDescending { it.createdAt }
+        SortKey.NAME ->
+            compareBy { it.display().lowercase() }
     }
 
     private fun compositeScore(p: ProxyInfo): Double {
@@ -317,7 +333,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
     private fun guarded(action: String, block: suspend () -> Unit) = viewModelScope.launch {
         runCatching { block() }.onFailure { t ->
             com.freeproxy.app.CrashLog.write(appCtx, "节点管理·$action", t)
-            progressText.value = "$action 失败：${t.javaClass.simpleName}"
+            progressText.value = "$action 失败，已保留原数据，请重试"
         }
     }
 
@@ -373,7 +389,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 // 抓取收尾阶段的 OOM/SQLite 等 Error 不在 Exception 范畴，
                 // 只 catch Exception 会直接闪退且不留痕；这里统一记日志并复位状态。
                 com.freeproxy.app.CrashLog.write(appCtx, "任务·$name", t)
-                progressText.value = "「$name」出错：${t.message ?: t::class.java.simpleName}（详见崩溃日志）"
+                progressText.value = "$name 未完成，已保留已有结果，请重试"
             } finally {
                 busy.value = false
                 scanCanCancel.value = false
@@ -403,7 +419,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 it.source?.let { s -> s.contains("sub", true) || s.contains("own", true) } == true
             }
                 .thenByDescending { it.type.isEncryptedNode }
-                .thenByDescending { it.validYoutube }
+                .thenByDescending { it.validGithub }
                 .thenByDescending { it.workCount > 0 }
                 .thenBy { it.latencyMs == null }
                 .thenBy { it.latencyMs ?: Long.MAX_VALUE }
@@ -416,7 +432,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
     // ========================================================================
     // 一键找可用：目标站点 + 够用标准，达标即停（不为找代理而找代理）
     // ========================================================================
-    private val readyFinder = ReadyFinder(repo, validationTester)
+    private val readyFinder = ReadyFinder(repo, validationTester, appCtx::readyFleet)
 
     /** 读取当前「够用标准」：目标网址与够用标准同源，不再有重复的 test url 设置。 */
     suspend fun currentBar(): ReadyBar {
@@ -519,18 +535,19 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                     runCatching {
                         testing.update { it + p.id }
                         try {
-                            // 硬超时兜底：单条卡死不拖垮整轮
-                            withTimeout(HARD_TIMEOUT_MS) {
-                                var r = validationTester.validate(p, levels, timeout)
-                                // 自动识别站点能力：通过 HTTPS 隧道的节点补跑 L4，
-                                // 写回 validYoutube / validFacebook，无需用户手动逐条测试。
-                                if (r.ok && r.okL3 && ValLevel.L4_SITES !in levels) {
-                                    val l4 = validationTester.validate(p, setOf(ValLevel.L4_SITES), timeout)
-                                    r = r.copy(okYt = l4.okYt, okFb = l4.okFb)
-                                }
-                                repo.updateValidation(p.id, r)
-                                Pair(r.ok, r.okYt)
+                            // validate 内置探测硬超时（不含内核锁排队时间），
+                            // 超时/网络异常一律转 ValResult 返回，此处必然拿到结果并写回——
+                            // 不再外层包 withTimeout（那会把内核排队时间计入超时，
+                            // 并把写回一起吞掉，导致付费节点全被判「未检测/不可用」）。
+                            var r = validationTester.validate(p, levels, timeout)
+                            // 自动识别站点能力：通过 HTTPS 隧道的节点补跑 L4，
+                            // 写回 validGithub / validFacebook，无需用户手动逐条测试。
+                            if (r.ok && r.okL3 && ValLevel.L4_SITES !in levels) {
+                                val l4 = validationTester.validate(p, setOf(ValLevel.L4_SITES), timeout)
+                                r = r.copy(okGithub = l4.okGithub, okFb = l4.okFb)
                             }
+                            repo.updateValidation(p.id, r)
+                            Pair(r.ok, r.okGithub)
                         } finally {
                             testing.update { it - p.id }
                         }
@@ -612,10 +629,9 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                     runCatching {
                         testing.update { it + p.id }
                         try {
-                            withTimeout(HARD_TIMEOUT_MS) {
-                                val r = validationTester.validate(p, levels, timeout)
-                                repo.updateValidation(p.id, r)
-                            }
+                            // validate 内置探测硬超时并保证返回 ValResult，结果必写回
+                            val r = validationTester.validate(p, levels, timeout)
+                            repo.updateValidation(p.id, r)
                         } finally {
                             testing.update { it - p.id }
                         }
@@ -692,8 +708,13 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 launch(Dispatchers.IO) {
                     testing.update { it + p.id }
                     try {
-                        withTimeout(HARD_TIMEOUT_MS) {
-                            val r = tester.testHttp(p, testUrl, timeout)
+                        // 结果先拿到再写回：即使超时也不吞掉已完成的测速数据
+                        val r = runCatching {
+                            withTimeout(HARD_TIMEOUT_MS) {
+                                tester.testHttp(p, testUrl, timeout)
+                            }
+                        }.getOrNull()
+                        if (r != null) {
                             repo.updateResult(p.id, r.ok, r.latencyMs, r.downloadKbps)
                         }
                     } catch (t: Throwable) {
@@ -722,8 +743,12 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val timeout = readOnce(prefs.testTimeoutMs, DEFAULT_TIMEOUT_MS)
                 val testUrl = currentBar().targetUrl
-                withTimeout(HARD_TIMEOUT_MS) {
-                    val r = tester.testHttp(p, testUrl, timeout)
+                val r = runCatching {
+                    withTimeout(HARD_TIMEOUT_MS) {
+                        tester.testHttp(p, testUrl, timeout)
+                    }
+                }.getOrNull()
+                if (r != null) {
                     repo.updateResult(p.id, r.ok, r.latencyMs, r.downloadKbps)
                 }
             } catch (t: Throwable) {
@@ -741,9 +766,13 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
             testing.update { it + p.id }
             try {
                 val timeout = readOnce(prefs.testTimeoutMs, DEFAULT_TIMEOUT_MS)
-                withTimeout(HARD_TIMEOUT_MS) {
-                    val r: ValResult = validationTester.testL1(p, timeout)
-                    if (p.id > 0) repo.updateResult(p.id, r.ok, r.latencyMs, null)
+                val r = runCatching {
+                    withTimeout(HARD_TIMEOUT_MS) {
+                        validationTester.testL1(p, timeout)
+                    }
+                }.getOrNull()
+                if (r != null && p.id > 0) {
+                    repo.updateResult(p.id, r.ok, r.latencyMs, null)
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t

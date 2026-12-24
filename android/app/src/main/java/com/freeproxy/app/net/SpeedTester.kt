@@ -2,6 +2,8 @@ package com.freeproxy.app.net
 
 import com.freeproxy.app.data.model.ProxyInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -23,7 +25,13 @@ data class TestResult(
 /**
  * 速度测试：延迟（TCP 握手）+ 真实 HTTP 请求（验证 + 下载速度）
  */
-class SpeedTester(private val baseClient: OkHttpClient) {
+class SpeedTester(
+    private val baseClient: OkHttpClient,
+    /** 加密节点测速前的内核保障：返回 false 表示 sing-box 启动失败 */
+    private val kernelGuard: suspend (ProxyInfo) -> Boolean = { true },
+) {
+    /** sing-box 单例单节点，加密节点的「切换内核 + 测速」原子化 */
+    private val kernelLock = Mutex()
 
     /**
      * 仅测 TCP 握手延迟（快速、省流量）
@@ -49,6 +57,24 @@ class SpeedTester(private val baseClient: OkHttpClient) {
         targetUrl: String,
         timeoutMs: Int = 8000,
         downloadMaxBytes: Long = 64 * 1024, // 默认最多读 64KB 推算速度
+    ): TestResult {
+        // 加密节点经本机 sing-box 出站，必须先以该节点启动内核，否则全测死路
+        if (p.type.isEncryptedNode) {
+            kernelLock.withLock {
+                if (!kernelGuard(p)) {
+                    return TestResult(false, error = "内核启动失败，无法测速")
+                }
+                return doTestHttp(p, targetUrl, timeoutMs, downloadMaxBytes)
+            }
+        }
+        return doTestHttp(p, targetUrl, timeoutMs, downloadMaxBytes)
+    }
+
+    private suspend fun doTestHttp(
+        p: ProxyInfo,
+        targetUrl: String,
+        timeoutMs: Int,
+        downloadMaxBytes: Long,
     ): TestResult = withContext(Dispatchers.IO) {
         runCatching {
             val client = OkHttpFactory.clientWithProxy(baseClient, p, timeoutMs)

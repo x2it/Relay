@@ -60,7 +60,7 @@ object VpnStateManager {
         _recentLogs.value = emptyList()
     }
 
-    /** 追加日志，自动裁剪到 MAX_LOGS 条 */
+    /** 追加日志，自动裁剪到 MAX_LOGS 条；同时落盘（进程重启也不丢） */
     fun appendLog(line: LogLine) {
         val current = _recentLogs.value
         val newList = if (current.size >= MAX_LOGS) {
@@ -75,6 +75,9 @@ object VpnStateManager {
             }
         }
         _recentLogs.value = newList
+        // 同步写文件：内存环形日志随进程消失，而用户导出诊断报告的时机
+        // 常常在「重启 App 之后」——那时报告里只有「(无)」，什么也定位不了。
+        com.freeproxy.app.AppLog.write(line.level.label, line.msg)
     }
 
     fun appendLog(level: LogLevel, msg: String) = appendLog(LogLine(level = level, msg = msg))

@@ -1,5 +1,7 @@
 package com.freeproxy.app.data.model
 
+import androidx.room.ColumnInfo
+
 /**
  * 代理列表轻量投影：排除 configJson / failReason / lastSitesOk 等长文本字段。
  *
@@ -30,7 +32,8 @@ data class ProxyCore(
     val selected: Boolean,
     val createdAt: Long,
     val validGoogle: Boolean,
-    val validYoutube: Boolean,
+    /** L4 GitHub 站点验证结果；DB 列名 validYoutube 为历史遗留 */
+    @ColumnInfo(name = "validYoutube") val validGithub: Boolean,
     val validFacebook: Boolean,
     val httpsTunnel: Boolean,
     val nodeName: String?,
@@ -56,7 +59,7 @@ data class ProxyCore(
         selected = selected,
         createdAt = createdAt,
         validGoogle = validGoogle,
-        validYoutube = validYoutube,
+        validGithub = validGithub,
         validFacebook = validFacebook,
         httpsTunnel = httpsTunnel,
         nodeName = nodeName,

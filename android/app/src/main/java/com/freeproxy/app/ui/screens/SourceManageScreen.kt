@@ -58,6 +58,7 @@ import com.freeproxy.app.discover.ProxySource
 import com.freeproxy.app.ui.RelayRadio
 import com.freeproxy.app.ui.SourceItem
 import com.freeproxy.app.ui.SourceViewModel
+import com.freeproxy.app.ui.components.RelayScrollHint
 import com.freeproxy.app.ui.theme.Bad
 import com.freeproxy.app.ui.theme.Good
 import com.freeproxy.app.ui.theme.OnSurface
@@ -167,7 +168,7 @@ fun SourceManageScreen(
                     .padding(horizontal = 18.dp, vertical = 13.dp),
             ) {
                 Text(
-                    "[+ 新增]",
+                    "[ 新增 ]",
                     color = Color.White,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
@@ -215,7 +216,7 @@ fun SourceManageScreen(
                         )
                     }
                 }
-                RelayScrollHint(listState = listState, modifier = Modifier.align(Alignment.CenterEnd))
+                RelayScrollHint(state = listState, modifier = Modifier.align(Alignment.CenterEnd))
                 }
             }
         }
@@ -364,7 +365,7 @@ private fun SourceRow(
                 )
             }
             Spacer(Modifier.width(10.dp))
-            // [ed] 编辑：内置未入库也可编辑（保存后覆盖为自定义）
+            // 编辑：内置未入库也可编辑（保存后覆盖为自定义）
             Text(
                 "编辑",
                 fontFamily = FontFamily.Monospace,
@@ -376,7 +377,7 @@ private fun SourceRow(
                     .clickable(onClick = onEdit)
                     .padding(6.dp),
             )
-            // [rm] 删除：仅入库源可删（内置条目置灰）
+            // 删除：仅入库源可删（内置条目置灰）
             Text(
                 "删除",
                 fontFamily = FontFamily.Monospace,
