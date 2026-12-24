@@ -34,24 +34,63 @@ def new_proxy(ip: str, port: int, protocol: str = "http",
     }
 
 
+# 上次读盘时文件的状态：用来判断"盘上的节点库有没有被别人改过"
+_DISK_STAMP = {"mtime": 0.0, "keys": frozenset()}
+
+
+def _node_key(p: Dict) -> tuple:
+    return ((p.get("protocol") or "").lower(), p.get("ip") or "", int(p.get("port") or 0))
+
+
 def load_proxies() -> List[Dict]:
     if not os.path.exists(PROXY_DB):
+        _DISK_STAMP["mtime"] = 0.0
+        _DISK_STAMP["keys"] = frozenset()
         return []
     try:
         with open(PROXY_DB, "r", encoding="utf-8") as f:
             data = json.load(f)
-            return data if isinstance(data, list) else []
+        items = data if isinstance(data, list) else []
+        _DISK_STAMP["mtime"] = os.path.getmtime(PROXY_DB)
+        _DISK_STAMP["keys"] = frozenset(_node_key(p) for p in items if isinstance(p, dict))
+        return items
     except Exception:
         return []
 
 
 def save_proxies(proxies: List[Dict]) -> None:
+    """落盘，但不允许"内存里的旧状态"把盘上更新的节点抹掉。
+
+    真实故障：界面一直在跑、内存里 0 个节点，另一个入口（导入/CLI/另一实例）
+    刚写进 35 个达标节点，界面下一次自动保存就把文件覆盖成 []——用户看到的是
+    "导入了但一会儿就没了、数字对不上"。这里写盘前先对一次盘：盘上有、内存里没有
+    的节点按原样补回来，只让内存里更新的状态覆盖同名节点。
+    """
     if not isinstance(proxies, list):
         return
+    try:
+        if os.path.exists(PROXY_DB):
+            mtime = os.path.getmtime(PROXY_DB)
+            if mtime > _DISK_STAMP["mtime"]:
+                with open(PROXY_DB, "r", encoding="utf-8") as f:
+                    disk = json.load(f)
+                if isinstance(disk, list) and disk:
+                    mine = {_node_key(p) for p in proxies if isinstance(p, dict)}
+                    kept = [p for p in disk
+                            if isinstance(p, dict) and _node_key(p) not in mine]
+                    if kept:
+                        proxies = list(proxies) + kept
+    except Exception:
+        pass
     tmp = PROXY_DB + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(proxies, f, ensure_ascii=False, indent=2)
     os.replace(tmp, PROXY_DB)
+    try:
+        _DISK_STAMP["mtime"] = os.path.getmtime(PROXY_DB)
+        _DISK_STAMP["keys"] = frozenset(_node_key(p) for p in proxies if isinstance(p, dict))
+    except OSError:
+        pass
 
 
 def merge_proxies(existing: List[Dict], new_items: List[Dict]) -> tuple:
