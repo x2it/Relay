@@ -963,7 +963,9 @@ class ShortcutDialog(tk.Toplevel):
         RoundedButton(btns, "保存", command=self._save).pack(side="right")
 
         self._render()
-        self.geometry("700x470")
+        # 高度按内容算：标题 50 + 列表(7 行) 250 + 表单 40 + 操作 40 + 提示 30 + 底部 40。
+        # 之前给 470，「保存 / 取消」整行落在可视区之外，等于存不了盘。
+        self.geometry("700x560")
         self.update_idletasks()
         self.geometry(f"+{master.winfo_rootx() + 120}+{master.winfo_rooty() + 90}")
 

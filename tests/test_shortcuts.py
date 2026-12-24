@@ -92,3 +92,16 @@ def test_load_save_roundtrip_and_empty_is_respected(tmp_path, monkeypatch):
     settings_now = store.load_settings()
     assert settings_now["shortcuts"] == []
     assert sc.load(settings_now) == [], "用户清空就是清空，不能回落默认"
+
+
+def test_oneshot_menu_follows_the_editable_list():
+    """菜单不是第二份写死的名单：改清单，菜单跟着变，X 在 Facebook 与 GitHub 之间。"""
+    from ui.main_window import oneshot_entries
+
+    labels = [label for label, _url in oneshot_entries({})]
+    assert labels == ["打开 Google", "打开 YouTube", "打开 Facebook", "打开 X", "打开 GitHub"]
+
+    custom = {"shortcuts": [{"label": "X", "url": "https://x.com/"},
+                            {"label": "Google", "url": "https://www.google.com/"}]}
+    assert [l for l, _u in oneshot_entries(custom)] == ["打开 X", "打开 Google"]
+    assert oneshot_entries({"shortcuts": []}) == []

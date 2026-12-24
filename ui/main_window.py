@@ -24,6 +24,16 @@ from core.protocols import (UI_PROTOCOL_ORDER, PROTOCOL_LABELS, ENCRYPTED_PROTOC
 from config import STATUS_LABELS, STATUS_HINT
 
 
+def oneshot_entries(settings) -> list:
+    """一键流程 ▾ 里「打开 …」那几行：(菜单文案, 网址)。
+
+    单独抽出来是为了让菜单内容可测：顺序严格等于「快捷站点」清单顺序，
+    用户改了什么菜单就是什么，不再有第二份写死的名单。
+    """
+    return [(f"打开 {site['label']}", site["url"])
+            for site in core_shortcuts.load(settings)]
+
+
 def _mid(text: str, limit: int = 24) -> str:
     """长主机名中段省略：保留头尾，比一刀切末尾更好认（sgp02…report.com）。"""
     text = (text or "").strip()
@@ -1399,9 +1409,8 @@ class MainWindow:
         m.add_command(label=label, command=self._on_oneshot)
         m.add_command(label="重新抓取并验证", command=lambda: self._on_oneshot(force=True))
         m.add_separator()
-        for site in core_shortcuts.load(self.settings):
-            m.add_command(label=f"打开 {site['label']}",
-                          command=lambda u=site["url"]: self._open_site(u))
+        for label, url in oneshot_entries(self.settings):
+            m.add_command(label=label, command=lambda u=url: self._open_site(u))
         m.add_command(label="编辑快捷站点…", command=self._edit_shortcuts)
         m.add_separator()
         m.add_command(label="一键配置（开系统代理，全机生效）", command=self._on_quick_config)
