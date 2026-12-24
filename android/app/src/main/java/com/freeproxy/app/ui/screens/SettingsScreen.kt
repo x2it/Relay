@@ -91,6 +91,7 @@ fun SettingsScreen(
     val shownUrl = when (targetSite) {
         "github" -> "https://github.com/"
         "facebook" -> "https://www.facebook.com/"
+        "x" -> "https://x.com/"
         "custom" -> customTargetUrl.ifBlank { "https://" }
         else -> "https://www.google.com/"
     }
@@ -234,9 +235,11 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 listOf(
+                    // 顺序与桌面「一键流程 ▾」一致：Google、Facebook、X、GitHub，自定义收尾
                     "google" to "Google",
-                    "github" to "GitHub",
                     "facebook" to "Facebook",
+                    "x" to "X",
+                    "github" to "GitHub",
                     "custom" to "自定义",
                 ).forEach { (id, label) ->
                     val sel = targetSite == id

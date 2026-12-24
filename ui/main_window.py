@@ -7,15 +7,16 @@ import threading
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
-from config import (APP_VERSION, BRAND_NAME, BRAND_REPO, BRAND_SITE, BRAND_URL,
-                    FONT_FAMILY, FONT_SIZE,
+from config import (APP_VERSION, BRAND_NAME, BRAND_REPO, BRAND_SITE, BRAND_TAGLINE,
+                    BRAND_URL, FONT_FAMILY, FONT_SIZE,
                     MODE_LABELS,
                     theme)
 from ui.style import (LinkLabel, apply_style, RoundedButton, StatusBar, Card, Icon, NavItem,
                       TermLine, RelayEntry, BrandMark, SectionTitle)
 from ui import theme_service
-from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog,
+from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog, ShortcutDialog,
                         SourcesDialog, SubscriptionsDialog, SubscriptionDialog, HelpDialog)
+from core import shortcuts as core_shortcuts
 from core import store, fetcher, checker, session
 from core.local_proxy import LocalProxyServer, ProxyRotator, SystemProxyManager
 from core.protocols import (UI_PROTOCOL_ORDER, PROTOCOL_LABELS, ENCRYPTED_PROTOCOLS,
@@ -136,8 +137,10 @@ class MainWindow:
     def __init__(self, root: tk.Tk):
         self.root = root
         apply_style(root)
-        # 标题栏：产品名 + 出品方。旧标题「节点加速控制台」是功能描述不是身份，
-        # 看过就忘；这里给出可追踪的署名，应用内顶栏也提供同一个入口。
+        # 三层信息各归其位，不互相复读：
+        #   窗口标题 = 产品 + 出品方（操作系统那一栏，用户切窗口/任务管理器都看得见）
+        #   顶栏     = 产品 + 一句它干什么（屏幕里最贵的一行，用来解释自己）
+        #   关于卡   = 版权、许可证、源码（找出处的人才去点）
         root.title(f"Relay · {BRAND_NAME}（{BRAND_SITE}）")
         # 会话状态先读：窗口几何要在建控件之前定好，否则首屏会在默认位置闪一下再跳。
         # 坐标可能来自已经拔掉的副屏（x=-1920），safe_geometry 会把它拉回可见范围。
@@ -239,10 +242,10 @@ class MainWindow:
         brand_row.pack(side="left", padx=(18, 0))
         self.brand = BrandMark(brand_row)
         self.brand.pack(side="left")
-        tk.Label(brand_row, text="·", bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT_FAINT,
-                 font=(FONT_FAMILY, FONT_SIZE - 1)).pack(side="left", padx=7)
-        LinkLabel(brand_row, f"{BRAND_NAME} · {BRAND_SITE}", BRAND_URL,
-                  bg=theme.COLOR_BAR).pack(side="left")
+        # 顶栏只留「产品 + 它干什么」：出品方已经在窗口标题与关于卡里，这里再写一遍
+        # 就是同一行字连着出现两次（截图上那处重复），既不优雅也挤占导航位置。
+        tk.Label(brand_row, text=BRAND_TAGLINE, bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT_FAINT,
+                 font=(FONT_FAMILY, FONT_SIZE - 1)).pack(side="left", padx=(11, 0))
 
         # 导航：中文标签，与视图名共用同一行标题语义
         nav = tk.Frame(top, bg=theme.COLOR_BAR)
@@ -1394,11 +1397,10 @@ class MainWindow:
         m.add_command(label=label, command=self._on_oneshot)
         m.add_command(label="重新抓取并验证", command=lambda: self._on_oneshot(force=True))
         m.add_separator()
-        for name, url in (("打开 Google", "https://www.google.com/"),
-                          ("打开 YouTube", "https://www.youtube.com/"),
-                          ("打开 Facebook", "https://www.facebook.com/"),
-                          ("打开 GitHub", "https://github.com/")):
-            m.add_command(label=name, command=lambda u=url: self._open_site(u))
+        for site in core_shortcuts.load(self.settings):
+            m.add_command(label=f"打开 {site['label']}",
+                          command=lambda u=site["url"]: self._open_site(u))
+        m.add_command(label="编辑快捷站点…", command=self._edit_shortcuts)
         m.add_separator()
         m.add_command(label="一键配置（开系统代理，全机生效）", command=self._on_quick_config)
         m.add_command(label="一键恢复（关系统代理，回到默认）", command=self._on_quick_restore)
@@ -1408,6 +1410,18 @@ class MainWindow:
             m.tk_popup(x, y)
         finally:
             m.grab_release()
+
+    def _edit_shortcuts(self):
+        """编辑一键流程里的「打开 …」那一栏：增删改、调顺序，存盘即生效。"""
+        dlg = ShortcutDialog(self.root, core_shortcuts.load(self.settings))
+        self.root.wait_window(dlg)
+        if dlg.result is None:
+            return
+        self.settings["shortcuts"] = dlg.result
+        store.save_settings(self.settings)
+        n = len(dlg.result)
+        self.status.set("keepalive",
+                        f"快捷站点已更新：{n} 个" if n else "快捷站点已清空（可随时加回来）")
 
     def _open_site(self, url: str):
         """经本地代理打开站点：缺什么就自己补齐，用户点一下即可用。"""

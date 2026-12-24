@@ -17,6 +17,7 @@ enum class TargetSite(val id: String, val label: String, val defaultUrl: String)
     GOOGLE("google", "Google", "https://www.google.com/"),
     GITHUB("github", "GitHub", "https://github.com/"),
     FACEBOOK("facebook", "Facebook", "https://www.facebook.com/"),
+    X("x", "X", "https://x.com/"),
     CUSTOM("custom", "自定义", "");
 
     companion object {

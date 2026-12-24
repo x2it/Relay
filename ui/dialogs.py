@@ -886,6 +886,176 @@ class SubscriptionDialog(tk.Toplevel):
         self.destroy()
 
 
+# ---------- 快捷站点：一键流程里"打开"的那一栏，可增删改排序 ----------
+class ShortcutDialog(tk.Toplevel):
+    """快捷站点清单：菜单里出现什么、按什么顺序，都在这里定。
+
+    交互只用「选中一行 → 右侧改 → 应用修改」，不玩拖拽：
+    tkinter 的拖拽要自己算落点、还要处理鼠标丢失，收益远小于成本。
+    排序给「上移 / 下移」，一步一位，和菜单顺序一一对应。
+    """
+
+    def __init__(self, master, sites):
+        super().__init__(master)
+        from core import shortcuts as core_shortcuts
+        self._core = core_shortcuts
+        self.title("快捷站点")
+        self.configure(bg=theme.COLOR_BG)
+        self.resizable(False, False)
+        self.transient(master)
+        self.grab_set()
+        self.result = None
+        self.sites = core_shortcuts.clean(sites)
+
+        body = tk.Frame(self, bg=theme.COLOR_BG, padx=22, pady=18)
+        body.pack(fill="both", expand=True)
+        DialogTitle(body, "快捷站点",
+                    "一键流程 ▾ 里「打开 …」的那一栏；顺序就是菜单顺序，最多 "
+                    f"{core_shortcuts.MAX_SITES} 条").pack(anchor="w", pady=(0, 12))
+
+        cols = ("idx", "label", "url")
+        wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER,
+                        highlightthickness=1)
+        wrap.pack(fill="both", expand=True)
+        tree = ttk.Treeview(wrap, columns=cols, show="headings", height=7, selectmode="browse")
+        for c, h, w, a in (("idx", "#", 40, "center"),
+                           ("label", "菜单显示", 150, "w"),
+                           ("url", "网址", 400, "w")):
+            tree.heading(c, text=h)
+            tree.column(c, width=w, anchor=a, stretch=(c == "url"))
+        tree.pack(side="left", fill="both", expand=True)
+        vsb = ttk.Scrollbar(wrap, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y")
+        self.tree = tree
+        tree.bind("<<TreeviewSelect>>", lambda e: self._fill_form())
+        tree.bind("<Double-1>", lambda e: self._fill_form())
+
+        form = tk.Frame(body, bg=theme.COLOR_BG)
+        form.pack(fill="x", pady=(14, 0))
+        tk.Label(form, text="名称", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
+                 font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
+        self.e_label = _entry(form, width=14)
+        self.e_label.set_placeholder("留空用域名")
+        self.e_label.pack(side="left", padx=(8, 12))
+        tk.Label(form, text="网址", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
+                 font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
+        self.e_url = _entry(form, width=40)
+        self.e_url.set_placeholder("https://x.com/")
+        self.e_url.pack(side="left", padx=(8, 0), fill="x", expand=True)
+
+        ops = tk.Frame(body, bg=theme.COLOR_BG)
+        ops.pack(fill="x", pady=(12, 0))
+        RoundedButton(ops, "+ 添加", command=self._add, kind="soft").pack(side="left", padx=(0, 6))
+        RoundedButton(ops, "应用修改", command=self._apply, kind="soft").pack(side="left", padx=6)
+        RoundedButton(ops, "删除", command=self._delete, kind="danger").pack(side="left", padx=6)
+        RoundedButton(ops, "↑ 上移", command=lambda: self._move(-1), kind="ghost").pack(side="left", padx=(18, 4))
+        RoundedButton(ops, "↓ 下移", command=lambda: self._move(1), kind="ghost").pack(side="left", padx=4)
+
+        self.hint = tk.Label(body, text="", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+                             font=(FONT_FAMILY, FONT_SIZE - 1), anchor="w", justify="left")
+        self.hint.pack(fill="x", pady=(10, 0))
+
+        btns = tk.Frame(body, bg=theme.COLOR_BG)
+        btns.pack(fill="x", pady=(14, 0))
+        RoundedButton(btns, "恢复默认清单", command=self._reset, kind="ghost").pack(side="left")
+        RoundedButton(btns, "取消", command=self.destroy, kind="ghost").pack(side="right", padx=(8, 0))
+        RoundedButton(btns, "保存", command=self._save).pack(side="right")
+
+        self._render()
+        self.geometry("700x470")
+        self.update_idletasks()
+        self.geometry(f"+{master.winfo_rootx() + 120}+{master.winfo_rooty() + 90}")
+
+    # ---- 渲染与状态 ----
+    def _render(self, select=None):
+        self.tree.delete(*self.tree.get_children())
+        for i, site in enumerate(self.sites):
+            self.tree.insert("", "end", values=(i + 1, site["label"], site["url"]))
+        rows = self.tree.get_children()
+        if not rows:
+            self.hint.configure(text="清单是空的：一键流程里只剩「编辑快捷站点…」，加回来随时可以。")
+            return
+        idx = 0 if select is None else max(0, min(select, len(rows) - 1))
+        self.tree.selection_set(rows[idx])
+        self.tree.focus(rows[idx])
+        self._fill_form()
+
+    def _selected_idx(self):
+        sel = self.tree.selection()
+        return self.tree.index(sel[0]) if sel else None
+
+    def _fill_form(self):
+        idx = self._selected_idx()
+        if idx is None or not (0 <= idx < len(self.sites)):
+            return
+        site = self.sites[idx]
+        self.e_label.delete(0, "end")
+        self.e_label.insert(0, site["label"])
+        self.e_url.delete(0, "end")
+        self.e_url.insert(0, site["url"])
+        self.hint.configure(text=f"菜单里会显示成「打开 {site['label']}」 · {site['url']}")
+
+    def _refresh_inputs(self):
+        self.e_label.delete(0, "end")
+        self.e_url.delete(0, "end")
+
+    def _warn(self, msg):
+        self.hint.configure(text=msg)
+
+    # ---- 动作 ----
+    def _add(self):
+        try:
+            self.sites = self._core.add(self.sites, self.e_label.get(), self.e_url.get())
+        except ValueError as exc:
+            self._warn(str(exc))
+            return
+        self._refresh_inputs()
+        self._render(select=len(self.sites) - 1)
+
+    def _apply(self):
+        idx = self._selected_idx()
+        if idx is None:
+            self._warn("先在上面选一条，再改名称/网址")
+            return
+        try:
+            self.sites = self._core.update(self.sites, idx, self.e_label.get(), self.e_url.get())
+        except ValueError as exc:
+            self._warn(str(exc))
+            return
+        self._render(select=idx)
+
+    def _delete(self):
+        idx = self._selected_idx()
+        if idx is None:
+            self._warn("先选一条再删除")
+            return
+        self.sites = self._core.remove(self.sites, idx)
+        self._refresh_inputs()
+        self._render(select=min(idx, max(0, len(self.sites) - 1)))
+
+    def _move(self, delta):
+        idx = self._selected_idx()
+        if idx is None:
+            self._warn("先选一条再调整顺序")
+            return
+        moved = self._core.move(self.sites, idx, delta)
+        if moved == self.sites:
+            self._warn("已经是第一个/最后一个了")
+            return
+        self.sites = moved
+        self._render(select=idx + delta)
+
+    def _reset(self):
+        self.sites = self._core.defaults()
+        self._refresh_inputs()
+        self._render()
+
+    def _save(self):
+        self.result = self._core.clean(self.sites)
+        self.destroy()
+
+
 # ---------- 帮助对话框：用法说明（可滚动，终端风格） ----------
 class HelpDialog(tk.Toplevel):
     """本地代理用法 + 意义 + 自检清单 + 分流说明。"""

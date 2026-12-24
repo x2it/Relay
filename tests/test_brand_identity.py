@@ -37,6 +37,13 @@ def test_desktop_title_and_about_use_brand_constants():
     assert "BRAND_URL" in src and "GPL-3.0" in src and "BRAND_REPO" in src
 
 
+def test_desktop_does_not_repeat_brand_in_top_bar():
+    """标题栏已经写了出品方，顶栏再写一遍就是同一行字连着出现两次。"""
+    src = _read("ui/main_window.py")
+    assert "BRAND_TAGLINE" in src, "顶栏应改成一句定位语"
+    assert 'f"{BRAND_NAME} · {BRAND_SITE}"' not in src, "顶栏不要再复读品牌"
+
+
 def test_web_console_carries_same_identity():
     html = _read("console/web/index.html")
     css = _read("console/web/style.css")
