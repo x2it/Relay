@@ -278,7 +278,7 @@ class ValidationTester(
         // 失败原因按「最先断掉的那一层」给：连服务器都不通时，
         // 报「目标站 502」只会误导人去查目标站。
         if (notDeployed) {
-            return res.copy(
+            return@withContext res.copy(
                 ok = false,
                 failReason = if (l1Note?.startsWith("通") == true)
                     "未部署进内核（配置残缺），无法经由隧道验证" else "服务器连不上",

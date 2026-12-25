@@ -9,6 +9,7 @@ import android.net.NetworkRequest
 import android.util.Log
 import com.freeproxy.app.data.model.ProxyInfo
 import com.freeproxy.app.data.model.ProxyType
+import com.freeproxy.app.data.model.VpnStatus
 import io.nekohasekai.libbox.BridgeOptions
 import io.nekohasekai.libbox.BridgeSession
 import io.nekohasekai.libbox.CommandServer
@@ -445,14 +446,20 @@ object SingBoxManager {
     // 配置生成：单内核 + 全节点 outbounds + 每个节点独立探测入站
     // ======================================================================
 
-    private fun buildFleetConfig(fleet: List<ProxyInfo>, vpnIndex: Int): String? {
+    private fun buildFleetConfig(fleet: List<ProxyInfo>, vpnIndex: Int): String? =
+        buildFleetConfig(fleet, vpnIndex, vpnIndex in fleet.indices && ProxyVpnService.instance != null)
+
+    /**
+     * 配置生成本体（纯函数）。
+     *
+     * tunActive 显式传进来而不是在函数里读 ProxyVpnService.instance：
+     * 这样才能在 JVM 单元测试里直接生成配置并断言规则顺序——
+     * 3.7.2 之前「嗅探缺失导致整机断网」这类错误，只要有这层断言就进不了包。
+     */
+    internal fun buildFleetConfig(fleet: List<ProxyInfo>, vpnIndex: Int, tunActive: Boolean): String? {
         val outbounds = JSONArray()
         val inbounds = JSONArray()
         val rules = JSONArray()
-
-        // TUN 入站只在 VPN 真的在跑时加：探测阶段 ProxyVpnService 还没起来，
-        // 加了内核会直接报「ProxyVpnService 未运行，无法建立 TUN」并把整轮探测废掉。
-        val tunActive = vpnIndex in fleet.indices && ProxyVpnService.instance != null
 
         // TUN 入站：交给 sing-box 内核（gvisor 栈）直接处理 IP 包。
         //
