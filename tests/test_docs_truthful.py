@@ -118,3 +118,33 @@ def test_changelog_is_an_index_not_a_novel():
     """已淘汰版本的细节留在 git 历史，正文不该再长回去。"""
     lines = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
     assert len(lines) <= 200, f"CHANGELOG 已 {len(lines)} 行，请把旧版压回索引表"
+
+
+def test_documented_api_routes_exist():
+    """文档里写的接口必须真的挂着——过期的路径比没有文档更坑人。"""
+    import re
+    import tempfile
+    import os
+
+    os.environ.setdefault("RELAY_DATA_DIR", tempfile.mkdtemp())
+    from console.api import build_default_app
+
+    app = build_default_app()
+    live = set()
+    for _method, path, _fn in app.router._routes:
+        live.add(re.sub(r":[A-Za-z_]+", "*", path))
+
+    texts = [(_p.name, _p.read_text(encoding="utf-8"))
+             for _p in ([ROOT / "README.md"] + sorted((ROOT / "docs").glob("*.md")))]
+    missing = []
+    for name, text in texts:
+        for m in re.finditer(r"`(/(?:api|sub|pac|go)[A-Za-z0-9_/:\-?=&*.%:]*)`", text):
+            path = m.group(1).split("?")[0]
+            if "{" in path or path.endswith("*"):
+                continue
+            if re.fullmatch(r"/api/v[0-9]+", path):   # 「破坏性变更走 /api/v2」这类未来路径
+                continue
+            norm = re.sub(r":[A-Za-z_]+", "*", path).rstrip("/")
+            if norm and norm not in live and norm + "/" not in live:
+                missing.append(f"{name}: {path}")
+    assert not missing, "文档写了但服务端没有的接口：\n" + "\n".join(sorted(set(missing)))

@@ -1680,7 +1680,15 @@ class LocalProxyServer:
         return (new_head + "\r\n").encode("latin-1") + first.split(b"\r\n", 1)[1]
 
     # ----- 生命周期 -----
+    LOOPBACK = ("127.0.0.1", "localhost", "::1", "")
+
     def start(self):
+        # 绑到 0.0.0.0 / 局域网地址又不设口令 = 把代理和节点池交给整个网段，
+        # 谁都能拿来当跳板。这种配置没有任何正当用途，直接拒绝启动并说清原因。
+        if self.host not in self.LOOPBACK and not self.auth_token:
+            raise PermissionError(
+                "拒绝启动：绑定 %s 时必须设置访问口令（auth_token），"
+                "否则同网段任何人都能把这个代理当跳板" % self.host)
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._sock.bind((self.host, self.port))

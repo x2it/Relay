@@ -173,6 +173,10 @@ class MainWindow:
     def __init__(self, root: tk.Tk):
         self.root = root
         apply_style(root)
+        # 内核切换只允许一个在飞：UI 线程（一键流程）与开站线程可能同时要求换出口，
+        # 两次 ENGINE.start 会各自拉起一份进程，后一个把前一个的端口抢走。
+        self._engine_lock = threading.Lock()
+        self._engine_key = ""
         # 三层信息各归其位，不互相复读：
         #   窗口标题 = 产品 + 出品方（操作系统那一栏，用户切窗口/任务管理器都看得见）
         #   顶栏     = 产品 + 一句它干什么（屏幕里最贵的一行，用来解释自己）
@@ -1427,12 +1431,12 @@ class MainWindow:
                 try:
                     self.root.after(0, lambda: self._fetch_done(items))
                 except Exception:
-                    self._set_busy(False)
+                    self._ui_async(self._set_busy, False)
             except Exception as e:
                 try:
                     self.root.after(0, lambda err=e: self._fetch_error(err))
                 except Exception:
-                    self._set_busy(False)
+                    self._ui_async(self._set_busy, False)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1530,12 +1534,12 @@ class MainWindow:
                 try:
                     self.root.after(0, self._check_done, alive0, cancelled, done_count, total, source_label)
                 except Exception:
-                    self._set_busy(False)
+                    self._ui_async(self._set_busy, False)
             except Exception as e:
                 try:
                     self.root.after(0, self._check_error, e)
                 except Exception:
-                    self._set_busy(False)
+                    self._ui_async(self._set_busy, False)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1835,12 +1839,12 @@ class MainWindow:
                 try:
                     self.root.after(0, lambda: self._fetch_done_cb(items, cb))
                 except Exception:
-                    self._set_busy(False)
+                    self._ui_async(self._set_busy, False)
             except Exception as e:
                 try:
                     self.root.after(0, lambda err=e: self._fetch_error(err))
                 except Exception:
-                    self._set_busy(False)
+                    self._ui_async(self._set_busy, False)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1928,12 +1932,12 @@ class MainWindow:
                 try:
                     self.root.after(0, lambda: self._oneshot_check_done(alive0, cb))
                 except Exception:
-                    self._set_busy(False)
+                    self._ui_async(self._set_busy, False)
             except Exception as e:
                 try:
                     self.root.after(0, lambda err=e: self._check_error(err))
                 except Exception:
-                    self._set_busy(False)
+                    self._ui_async(self._set_busy, False)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1966,7 +1970,10 @@ class MainWindow:
             else:
                 node = self.server.rotator.lock_best_https()
                 if node:
-                    self._engine_apply_blocking(node)
+                    # 这里在 UI 线程上。切内核要等最多 6 秒，同步做的话
+                    # 这几秒里整个窗口是死的（Windows 会加「未响应」）。
+                    threading.Thread(target=self._engine_apply_blocking, args=(node,),
+                                     name="engine-apply", daemon=True).start()
                     if locked is not None:
                         self.status.set(
                             "keepalive",
@@ -2404,10 +2411,13 @@ class MainWindow:
 
     # ---------------- 外接内核（sing-box） ----------------
     def _engine_apply_blocking(self, node, timeout: float = 6.0) -> bool:
-        """把内核出站切到指定节点，并等到它真的生效（同步版，供开站自检用）。
+        """把内核出站切到指定节点，并等到它真的生效（同步版，只能在后台线程调）。
 
-        _engine_sync 是异步的：刚锁定新节点时内核 socket 还指着旧节点，
-        立刻按浏览器视角自检必然失败，看起来像"换了节点照样打不开"。
+        刚锁定新节点时内核 socket 还指着旧节点，立刻按浏览器视角自检必然失败，
+        看起来像「换了节点照样打不开」——所以要等 engine_alive()。
+
+        线程约束：内部要等最多 timeout 秒，绝不能在 Tk 主线程调用；
+        多个线程同时要求换出口时靠 _engine_lock 串行，后到的复用前一个的结果。
         """
         try:
             from core.engine import ENGINE
@@ -2415,6 +2425,30 @@ class MainWindow:
             return False
         if not node or not self.server or not getattr(ENGINE, "binary", ""):
             return False
+        key = self._engine_key_of(node)
+        if key and key == self._engine_key and self.server.engine_alive():
+            return True
+        try:
+            self._engine_lock.acquire(timeout=timeout)
+        except Exception:
+            return False
+        try:
+            # 拿到锁之后再判一次：等锁期间另一个线程可能已经切好
+            if key and key == self._engine_key and self.server.engine_alive():
+                return True
+            return self._engine_start_locked(node, timeout)
+        finally:
+            try:
+                self._engine_lock.release()
+            except RuntimeError:
+                pass
+
+    @staticmethod
+    def _engine_key_of(node) -> str:
+        return "%s://%s:%s" % (node.get("protocol"), node.get("ip"), node.get("port"))
+
+    def _engine_start_locked(self, node, timeout: float = 6.0) -> bool:
+        from core.engine import ENGINE
         try:
             st = ENGINE.start(node)
         except Exception:
@@ -2424,7 +2458,7 @@ class MainWindow:
             return False
         host, port = st.socks.split(":")
         self.server.set_engine((host, int(port)))
-        self._engine_key = "%s://%s:%s" % (node.get("protocol"), node.get("ip"), node.get("port"))
+        self._engine_key = self._engine_key_of(node)
         deadline = time.time() + timeout
         while time.time() < deadline:
             if self.server.engine_alive():
@@ -2759,7 +2793,7 @@ class MainWindow:
             try:
                 self.root.after(0, lambda: self._subscription_done(items, notes, feeds))
             except Exception:
-                self._set_busy(False)
+                self._ui_async(self._set_busy, False)
 
         threading.Thread(target=work, daemon=True).start()
 

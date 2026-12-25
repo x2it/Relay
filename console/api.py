@@ -626,7 +626,13 @@ class ConsoleApp:
         if rel in ("index.html", "app.js", "style.css"):
             pass
         full = os.path.normpath(os.path.join(WEB_DIR, rel))
-        if not full.startswith(WEB_DIR) or not os.path.isfile(full):
+        # 用 commonpath 而不是 startswith：'/a/web' 与 '/a/webX' 前缀相同但不同目录
+        try:
+            inside = os.path.commonpath([os.path.abspath(full),
+                                        os.path.abspath(WEB_DIR)]) == os.path.abspath(WEB_DIR)
+        except ValueError:
+            inside = False
+        if not inside or not os.path.isfile(full):
             return Response(b"404 not found", 404, "text/plain; charset=utf-8")
         ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):

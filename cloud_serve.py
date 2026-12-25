@@ -85,7 +85,9 @@ def main() -> int:
     httpd = serve(app, "0.0.0.0", port)
     print(f"[Relay Cloud] listening 0.0.0.0:{port} demo={demo} data={DATA_DIR}", flush=True)
     print(f"[Relay Cloud] settings={SETTINGS_FILE}", flush=True)
-    print(f"[Relay Cloud] token={token}", flush=True)
+    # 口令只回显前 4 位：平台日志是多人可见的，整串打出去等于公开的后台入口。
+    # 需要完整值时读 .cloud-data/settings.json 里的 auth_token。
+    print(f"[Relay Cloud] token={token[:4]}… （完整值见 {SETTINGS_FILE}）", flush=True)
     print("[Relay Cloud] 抓取/验证能力：已接入", flush=True)
     try:
         httpd.serve_forever()

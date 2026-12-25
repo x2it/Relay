@@ -5,8 +5,6 @@ import time
 from typing import List, Dict, Callable, Optional
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-import requests
-
 # 抑制 InsecureRequestWarning（部分源站点证书不全）
 try:
     import urllib3
@@ -29,12 +27,32 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
 
 
+# 免费节点清单站点的证书质量参差，但"默认关掉校验"等于给中间人开门：
+# 篡改回来的 IP 会直接进节点池、成为用户的出口。所以默认校验；
+# 只有证书本身不可信（SSLError）时才降级一次，并把降级事实记下来给诊断用。
+INSECURE_FALLBACKS: "set[str]" = set()
+
+
+def _host_of(url: str) -> str:
+    try:
+        from urllib.parse import urlsplit
+        return urlsplit(url).hostname or url
+    except Exception:
+        return url
+
+
 def _get(url: str, timeout: int = FETCH_TIMEOUT) -> str:
+    import requests as _rq
+
     last_err = None
     for attempt in range(FETCH_RETRIES + 1):
         try:
-            r = requests.get(url, headers={"User-Agent": UA}, timeout=timeout,
-                             verify=False)
+            r = _rq.get(url, headers={"User-Agent": UA}, timeout=timeout, verify=True)
+            return r.text
+        except _rq.exceptions.SSLError:
+            # 证书链本身坏了：降级重试，但留痕，前端诊断能看到是哪一家
+            INSECURE_FALLBACKS.add(_host_of(url))
+            r = _rq.get(url, headers={"User-Agent": UA}, timeout=timeout, verify=False)
             return r.text
         except Exception as e:
             last_err = e
