@@ -63,15 +63,24 @@ def test_docs_index_complete_and_unique():
 
 
 def test_web_uses_ui_prefix_for_all_assets_and_apis():
-    """Web 前端一律使用 /ui 前缀，避免子路径挂载时样式与脚本加载失败。"""
+    """Web 前端一律使用 /ui 前缀，避免子路径挂载时样式与脚本加载失败。
+
+    样式表、图标 sprite、图标清单已由 tools/gen_tokens.py 内联进 index.html
+    （外链在发布平台网关后会被 403，且部分 WebView 不渲染外链 sprite），
+    所以断言从「必须有外链样式」改为「资源引用要么内联、要么带 /ui 前缀」。
+    """
     html = _read(WEB, "index.html")
     js = _read(WEB, "app.js")
     for token in ('href="/style.css"', 'src="/app.js"', 'href="/pac"',
                   'href="/api/', "('/api/", '"/api/', '`/api/', "'/go", '"/go'):
         assert token not in html, f"index.html 仍含根路径 {token}"
         assert token not in js, f"app.js 仍含根路径 {token}"
-    assert 'href="/ui/style.css"' in html
-    assert 'src="/ui/app.js"' in html
+    # 仍走网络的脚本必须带 /ui 前缀
+    assert "'/ui/app.js'" in html or '"/ui/app.js"' in html
+    # 样式与图标必须内联，不许外链
+    assert '<link rel="stylesheet"' not in html, "样式应内联进 index.html"
+    assert '<symbol id="i-' in html, "图标 sprite 应内联进 index.html"
+    assert "RELAY_ICONS" in html, "图标名清单应内联进 index.html"
 
 
 def test_web_no_implementation_jargon_in_ui():

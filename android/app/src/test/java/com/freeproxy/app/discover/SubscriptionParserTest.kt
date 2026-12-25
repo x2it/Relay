@@ -22,7 +22,7 @@ class SubscriptionParserTest {
         proxies:
           - { name: '剩余流量：193.9 GB', type: ss, server: edge.example.com, port: 21553, cipher: chacha20-ietf-poly1305, password: pw-123, udp: true }
           - { name: '🇭🇰 香港A[BGP]', type: ss, server: edge.example.com, port: 9060, cipher: aes-256-gcm, password: pw-456, udp: true }
-          - { name: '🇺🇸 美国01[直连]', type: vless, server: us01.example.com, port: 8443, uuid: 3a7874a3-164b-465e-b595-481c5fdfa1c7, alterId: 0, cipher: auto, udp: true, flow: xtls-rprx-vision, tls: true, servername: us.cdn.com, reality-opts: { public-key: PzyJcvgFu_4ueH9Kn98ON3QNyq-_k5XLu3idksyu7BY, short-id: 60319abe }, client-fingerprint: chrome }
+          - { name: '🇺🇸 美国01[直连]', type: vless, server: us01.example.com, port: 8443, uuid: 00000000-0000-4000-8000-000000000001, alterId: 0, cipher: auto, udp: true, flow: xtls-rprx-vision, tls: true, servername: us.cdn.com, reality-opts: { public-key: PzyJcvgFu_4ueH9Kn98ON3QNyq-_k5XLu3idksyu7BY, short-id: 60319abe }, client-fingerprint: chrome }
           - { name: '🇯🇵 日本02', type: vmess, server: jp02.example.com, port: 443, uuid: uuid-jp, alterId: 0, cipher: auto, tls: true, servername: jp.cdn.com, network: ws, ws-opts: { path: /ws, headers: { Host: jp.cdn.com } } }
           - { name: '🇩🇪 德国', type: trojan, server: de.example.com, port: 443, password: tj-pw, sni: de.cdn.com }
         proxy-groups:
@@ -282,9 +282,9 @@ class SubscriptionParserTest {
             allow-lan: true
             mode: rule
             proxies:
-              - { name: '剩余流量：193.9 GB', type: ss, server: edge.example.com, port: 21553, cipher: chacha20-ietf-poly1305, password: 3a7874a3, udp: true }
-              - { name: '🇺🇸 美国01[直连]', type: vless, server: us01.example.com, port: 8443, uuid: 3a7874a3, alterId: 0, cipher: auto, udp: true, flow: xtls-rprx-vision, tls: true, servername: us.cdn.com, reality-opts: { public-key: Pk123, short-id: 60319abe }, client-fingerprint: chrome }
-              - { name: '🇩🇪 德国01[直连]', type: vless, server: de01.example.com, port: 443, uuid: 3a7874a3, alterId: 0, cipher: auto, udp: true, tls: true, servername: dapp.cdn.com, reality-opts: { public-key: Pk456, short-id: 5f553442 }, client-fingerprint: safari }
+              - { name: '剩余流量：193.9 GB', type: ss, server: edge.example.com, port: 21553, cipher: chacha20-ietf-poly1305, password: uuid-0001, udp: true }
+              - { name: '🇺🇸 美国01[直连]', type: vless, server: us01.example.com, port: 8443, uuid: uuid-0001, alterId: 0, cipher: auto, udp: true, flow: xtls-rprx-vision, tls: true, servername: us.cdn.com, reality-opts: { public-key: Pk123, short-id: 60319abe }, client-fingerprint: chrome }
+              - { name: '🇩🇪 德国01[直连]', type: vless, server: de01.example.com, port: 443, uuid: uuid-0001, alterId: 0, cipher: auto, udp: true, tls: true, servername: dapp.cdn.com, reality-opts: { public-key: Pk456, short-id: 5f553442 }, client-fingerprint: safari }
             proxy-groups:
               - { name: '🔰 节点选择', type: select, proxies: ['🇺🇸 美国01[直连]'] }
             rules:

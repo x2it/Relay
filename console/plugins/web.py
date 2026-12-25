@@ -152,13 +152,23 @@ p{{margin:8px 0;color:#b9bfd0}}</style>
                         "application/x-ns-proxy-autoconfig; charset=utf-8")
 
     def presets(c):
+        """给前端的预设清单：地址要按「访问者此刻用的地址」生成。
+
+        写死 127.0.0.1 的话，在别的机器/别的环境里复制出来的链接全都连不上。
+        这里按访问来源生成，并带上凭据。
+        """
+        from console import publicurl
+
         addr = _proxy_addr()
-        port = int((app.settings or {}).get("port") or (addr[1] if addr else 8888))
+        base = publicurl.public_base(c)
+        cred = publicurl.credential_query(app)
         return json_res({
             "items": PRESETS,
             "gateway": f"{addr[0]}:{addr[1]}" if addr else None,
-            "pac": f"http://127.0.0.1:{port}/pac",
-            "go": "http://127.0.0.1:%d/go?url=" % port,
+            "base": base,
+            # 凭据接在路径之后：base?cred/pac 是错的（参数会被当成路径）
+            "pac": f"{base}/pac{cred}",
+            "go": f"{base}/go{cred}?url=",
         })
 
     def agent_fetch(c):

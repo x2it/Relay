@@ -1,0 +1,2 @@
+/* 由 tools/gen_tokens.py 生成，请勿手改。图标名清单与 sprite 一一对应。 */
+window.RELAY_ICONS = ["activity", "bot", "check", "chevron-down", "chevron-right", "close", "compass", "copy", "dot-bad", "dot-ok", "download", "export", "file", "globe", "grid", "import", "info", "layers", "link", "lock", "moon", "play", "plus", "puzzle", "qr", "refresh", "search", "send", "settings", "share", "shield", "signal", "stop", "sun", "trash", "unlock", "upload", "warning"];

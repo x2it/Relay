@@ -5,7 +5,7 @@ description: 当需要访问在当前网络下打不开的网址（被墙、超�
 
 # Relay · 网络可达性能力
 
-Relay 在本地跑着一个代理与节点池（默认 `http://127.0.0.1:8888`）。它替你解决两件事：
+Relay 在本地跑着一个代理与节点池（默认 `{{URL_BASE}}`）。它替你解决两件事：
 
 1. **某个 URL 打不开** → 走它的节点取回来，你拿到正文。
 2. **需要可用节点 / 订阅** → 给它格式，它返回可直接导入的订阅地址。
@@ -33,7 +33,7 @@ MCP 客户端配置：
 
 ```json
 {"mcpServers": {"relay": {"command": "python",
-  "args": ["-m", "relayctl", "mcp", "--api", "http://127.0.0.1:8888"]}}}
+  "args": ["-m", "relayctl", "mcp", "--api", "{{URL_BASE}}{{CRED}}"]}}}
 ```
 
 ## 命令行（没有 MCP 时）
@@ -49,9 +49,9 @@ python -m relayctl sub --target shadowrocket --content # 直接拿内容
 ## HTTP 直连（任意语言/Agent 运行时）
 
 ```bash
-curl "http://127.0.0.1:8888/api/agent/fetch?url=https://example.com"      # JSON
-curl "http://127.0.0.1:8888/api/agent/fetch?url=https://example.com&format=text"
-curl "http://127.0.0.1:8888/api/v1/meta"                                  # 能力清单
+curl "{{URL_BASE}}/api/agent/fetch{{CRED}}&url=https://example.com"      # JSON
+curl "{{URL_BASE}}/api/agent/fetch{{CRED}}&url=https://example.com&format=text"
+curl "{{URL_BASE}}/api/v1/meta{{CRED}}"                                  # 能力清单
 ```
 
 `/api/agent/fetch` 返回：`{ok, status, content_type, bytes, text, truncated, error}`。
@@ -59,8 +59,8 @@ curl "http://127.0.0.1:8888/api/v1/meta"                                  # 能�
 
 ## 浏览器里用
 
-- 单页：`http://127.0.0.1:8888/go?url=<encodeURIComponent(目标)>`
-- 整站：系统/浏览器代理设为「自动配置脚本」，PAC 地址 `http://127.0.0.1:8888/pac`
+- 单页：`{{URL_BASE}}/go{{CRED}}?url=<encodeURIComponent(目标)>`
+- 整站：系统/浏览器代理设为「自动配置脚本」，PAC 地址 `{{URL_BASE}}/pac{{CRED}}`
 
 ## 资源（MCP resources）
 

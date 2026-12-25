@@ -130,15 +130,22 @@ class Api:
     """薄 HTTP 客户端：所有工具都走本地控制台 API，不重复实现业务逻辑。"""
 
     def __init__(self, base: str, timeout: float = 60.0):
-        self.base = base.rstrip("/")
+        parts = urllib.parse.urlsplit(base.rstrip("/"))
+        # 线上部署时 --api 可能带访问凭据（如 ?sharecode=...），
+        # 拼路径时必须原样保留，否则每个请求都会被发布层的鉴权挡成 403。
+        self._base_query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+        self.base = urllib.parse.urlunsplit(
+            (parts.scheme, parts.netloc, parts.path.rstrip("/"), "", "")
+        )
         self.timeout = timeout
 
+    def _url(self, path: str, query: Optional[Dict[str, Any]] = None) -> str:
+        extra = [(k, str(v)) for k, v in (query or {}).items() if v not in (None, "")]
+        qs = urllib.parse.urlencode(self._base_query + extra)
+        return self.base + path + ("?" + qs if qs else "")
+
     def get(self, path: str, query: Optional[Dict[str, Any]] = None) -> Any:
-        url = self.base + path
-        if query:
-            clean = {k: v for k, v in query.items() if v not in (None, "")}
-            if clean:
-                url += "?" + urllib.parse.urlencode(clean)
+        url = self._url(path, query)
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
@@ -158,10 +165,7 @@ class Api:
         return body.decode("utf-8", "replace")
 
     def delete(self, path: str, query: Optional[Dict[str, Any]] = None) -> Any:
-        url = self.base + path
-        clean = {k: v for k, v in (query or {}).items() if v not in (None, "")}
-        if clean:
-            url += "?" + urllib.parse.urlencode(clean)
+        url = self._url(path, query)
         req = urllib.request.Request(url, method="DELETE",
                                      headers={"Accept": "application/json"})
         try:
@@ -177,7 +181,7 @@ class Api:
 
     def post(self, path: str, payload: Dict[str, Any]) -> Any:
         data = json.dumps(payload).encode()
-        req = urllib.request.Request(self.base + path, data=data, method="POST",
+        req = urllib.request.Request(self._url(path), data=data, method="POST",
                                      headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:

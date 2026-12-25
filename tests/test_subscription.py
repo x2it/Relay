@@ -230,3 +230,23 @@ def test_explicit_zero_still_disables_threshold(pool):
     body, _, _ = sub.build("clash", pool + [untested],
                            max_latency_ms=0, min_speed_kbps=0)
     assert "13.13.13.13" in body, "显式 0 时应放行"
+
+
+def test_console_params_keep_default_export_thresholds():
+    """/sub、/api/sub/preview、/api/export 的 _params 不得把导出门槛清零。
+
+    回归守卫：曾经 _params 把 max_latency_ms / min_speed_kbps 默认置 0，
+    静默绕过了 core.subscription.build 的「够用标准」默认门槛，
+    导致对外供应把未测速 / 低速 / 高延迟节点也吐给第三方客户端。
+    """
+    from console.plugins.subscription import _params
+
+    p = _params({"query": {}, "body": b"", "headers": {}})
+    assert p["max_latency_ms"] == sub.DEFAULT_EXPORT_MAX_LATENCY_MS
+    assert p["min_speed_kbps"] == sub.DEFAULT_EXPORT_MIN_KBPS
+
+    # 显式传 0 仍可关闭门槛（排查/特殊需求）
+    p0 = _params({"query": {"max_latency": "0", "min_speed": "0"},
+                  "body": b"", "headers": {}})
+    assert p0["max_latency_ms"] == 0
+    assert p0["min_speed_kbps"] == 0.0

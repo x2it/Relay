@@ -11,56 +11,58 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// —— 暗色主题配色：深色底 + 低饱和蓝 + 细腻语义色 ——
-val Seed       = Color(0xFF6B8AFF)   // 主色：暗色下调亮的蓝紫
-val SeedPress  = Color(0xFF5A7AFF)   // 按下态
-val SeedDim    = Color(0xFF263258)   // 主色淡底（chip/cell 用）
-val SeedText   = Color(0xFFA7B8FF)
-val Surface    = Color(0xFF0F1216)   // 页面底：深灰黑
-val Surface2   = Color(0xFF171B21)   // 卡片底：深灰
-val Surface3   = Color(0xFF1F242B)   // 次级底
-val OnSurface  = Color(0xFFE7E9EC)   // 主文字：接近白
-val OnSurfaceDim  = Color(0xFF9AA2AC) // 次文字：中性灰
-val OnSurfaceMute = Color(0xFF6B7280) // 更弱的辅助文字
-val Outline    = Color(0xFF2C323B)   // 描边：深灰
-val Divider    = Color(0xFF1F242B)
+// —— 颜色全部来自生成的设计令牌（Tokens.kt），源：assets/design/tokens.json ——
+// 桌面端 ui/tokens.py、Web 端 console/web/tokens.css 出自同一份定义，
+// 三端改色只改源，不会出现「一端改了另一端没改」的割裂。
+val Seed       = RelayPrimaryDark
+val SeedPress  = RelayPrimaryPressDark
+val SeedDim    = RelayPrimarySoftDark
+val SeedText   = RelayPrimaryDark
+val Surface    = RelayBgDark
+val Surface2   = RelaySurfaceDark
+val Surface3   = RelaySurface2Dark
+val OnSurface  = RelayTextDark
+val OnSurfaceDim  = RelayTextMutedDark
+val OnSurfaceMute = RelayTextFaintDark
+val Outline    = RelayBorderDark
+val Divider    = RelayDividerDark
 
 // 语义色：同样低饱和、克制
-val Good = Color(0xFF2BA47A)   // Emerald 降饱和
-val Warn = Color(0xFFD9822B)   // Orange 降饱和
-val Bad  = Color(0xFFD64545)   // Red 降饱和
+val Good = RelaySuccessDark
+val Warn = RelayWarnDark
+val Bad  = RelayDangerDark
 
 private val LightScheme = lightColorScheme(
-    primary = Seed,
-    onPrimary = Color.White,
-    primaryContainer = SeedDim,
-    onPrimaryContainer = SeedText,
-    secondary = OnSurfaceDim,
+    primary = RelayPrimaryLight,
+    onPrimary = RelayOnPrimaryLight,
+    primaryContainer = RelayPrimarySoftLight,
+    onPrimaryContainer = RelayPrimaryHoverLight,
+    secondary = RelayTextMutedLight,
     onSecondary = Color.White,
-    background = Surface,
-    onBackground = OnSurface,
-    surface = Surface2,
-    onSurface = OnSurface,
-    surfaceVariant = Surface3,
-    onSurfaceVariant = OnSurfaceDim,
-    outline = Outline,
-    outlineVariant = Divider,
-    error = Bad,
+    background = RelayBgLight,
+    onBackground = RelayTextLight,
+    surface = RelaySurfaceLight,
+    onSurface = RelayTextLight,
+    surfaceVariant = RelaySurface2Light,
+    onSurfaceVariant = RelayTextMutedLight,
+    outline = RelayBorderLight,
+    outlineVariant = RelayDividerLight,
+    error = RelayDangerLight,
     onError = Color.White,
 )
 
 private val DarkScheme = darkColorScheme(
-    primary = Color(0xFFA7B8FF),
-    onPrimary = Color(0xFF0D1428),
-    primaryContainer = Color(0xFF263258),
-    background = Color(0xFF0F1216),
-    onBackground = Color(0xFFE7E9EC),
-    surface = Color(0xFF171B21),
-    onSurface = Color(0xFFE7E9EC),
-    surfaceVariant = Color(0xFF1F242B),
-    onSurfaceVariant = Color(0xFF9AA2AC),
-    outline = Color(0xFF2C323B),
-    error = Color(0xFFE06969),
+    primary = RelayPrimaryDark,
+    onPrimary = RelayOnPrimaryDark,
+    primaryContainer = RelayPrimarySoftDark,
+    background = RelayBgDark,
+    onBackground = RelayTextDark,
+    surface = RelaySurfaceDark,
+    onSurface = RelayTextDark,
+    surfaceVariant = RelaySurface2Dark,
+    onSurfaceVariant = RelayTextMutedDark,
+    outline = RelayBorderDark,
+    error = RelayDangerDark,
 )
 
 val AppTypography = Typography(

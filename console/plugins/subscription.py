@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 
+from console import publicurl
 from console.api import Response, json_res
 from core import subscription as core_sub
 
@@ -39,8 +40,11 @@ def _params(c) -> dict:
         "target": (p.get("target") or "clash").lower(),
         "only_alive": str(p.get("only_alive", "1")) not in ("0", "false", "no"),
         "require_https": str(p.get("https", "")) in ("1", "true", "yes"),
-        "max_latency_ms": _int("max_latency"),
-        "min_speed_kbps": _float("min_speed"),
+        # 与 core.subscription.build 的默认门槛保持同一口径：
+        # 延迟 ≤ 1500ms、速度 ≥ 200KB/s，保证第三方客户端继承到的就是
+        # Relay 判定为「够用」的线路。显式传 0 才表示不设限（排查/特殊需求）。
+        "max_latency_ms": _int("max_latency", core_sub.DEFAULT_EXPORT_MAX_LATENCY_MS),
+        "min_speed_kbps": _float("min_speed", core_sub.DEFAULT_EXPORT_MIN_KBPS),
         "top": _int("top"),
         "smart": str(p.get("smart", "1")) not in ("0", "false", "no"),
         "mixed_port": _int("port", 7890),
@@ -50,9 +54,10 @@ def _params(c) -> dict:
 class SubsService:
     """供其它插件复用的订阅门面。"""
 
-    def __init__(self, pool, settings_getter):
+    def __init__(self, pool, settings_getter, app=None):
         self.pool = pool
         self._settings = settings_getter
+        self._app = app          # 取凭据用（平台凭据 + 订阅钥匙）
 
     @property
     def targets(self):
@@ -71,24 +76,33 @@ class SubsService:
         旧版把主机写死成 127.0.0.1，手机扫码后永远连不上（那是手机自己的
         回环地址）。这里改为：优先用访问者此刻用的主机，其次本机局域网 IP，
         并显式回报 scan_ok / bound / port，前端据此决定是否提示开局域网。
+
+        凭据要成套：平台那一层（sharecode）+ Relay 那一层（订阅钥匙）。
+        只带一把，在对方环境里都连不上。
         """
         from core import netinfo
 
         s = self._settings() or {}
         port = int(s.get("local_port") or s.get("port") or 8888)
-        token = s.get("auth_token") or s.get("token") or ""
-        if not token:
-            # 只设了共享钥匙（没设口令）时，自己的二维码也得带上钥匙，
-            # 否则「我自己的订阅地址」会被自己的鉴权挡在门外。
-            from core import subserve
-            token = subserve.get_key_or_empty()
         bound = s.get("local_host") or s.get("host") or "127.0.0.1"
         opts = {k: v for k, v in params.items() if k != "target"}
         opts.pop("only_alive", None)          # 订阅默认就只给可用节点
         opts.pop("mixed_port", None)
         host = netinfo.pick_host(bound, request_host)
+        # 应用凭据：订阅钥匙优先（对外可轮换），没有才用控制台口令
+        token = str(s.get("sub_key") or "")
+        if not token:
+            try:
+                from core import subserve
+                token = subserve.get_key_or_empty()
+            except Exception:
+                token = ""
+        if not token:
+            token = str(s.get("auth_token") or s.get("token") or "")
         url = core_sub.subscription_url(host, port, params.get("target", "clash"),
                                         token=token, **opts)
+        # 再补上平台那一层的凭据（sharecode）：两把钥匙缺一不可
+        url = publicurl.with_credentials(url, self._app)
         scan_ok = (not netinfo.is_loopback(host)) and netinfo.listens_lan(bound)
         return {
             "url": url,
@@ -97,7 +111,7 @@ class SubsService:
             "bound": bound,
             "lan_ip": netinfo.lan_ip(),
             "scan_ok": scan_ok,
-            "has_token": bool(token),
+            "has_token": bool(publicurl.credential_query(self._app)),
             "reason": "" if scan_ok else (
                 "本地代理只监听 127.0.0.1，手机连不到" if not netinfo.listens_lan(bound)
                 else "没取到局域网 IP"),
@@ -111,7 +125,7 @@ def apply(ctx, config):
     router = ctx.require("router")
     pool = ctx.require("pool")
     app = ctx.require("app")
-    subs = ctx.set_service("subs", SubsService(pool, lambda: app.settings))
+    subs = ctx.set_service("subs", SubsService(pool, lambda: app.settings, app))
 
     def formats(c):
         return json_res({"items": [
@@ -165,16 +179,43 @@ def apply(ctx, config):
                         [("Content-Disposition", f'attachment; filename="{name}"')])
 
     def _sub_gate(c) -> bool:
-        """订阅取用的鉴权：口令或共享钥匙。两者都没设时视为本机自用，放行。"""
+        """订阅取用的鉴权：口令或共享钥匙。两者都没设时视为本机自用，放行。
+
+        凭据来源要覆盖「谁在取」：
+          ① query token  —— 订阅钥匙（sub_key）或控制台口令，直连部署时用
+          ② 请求头       —— 发布平台网关会剥离查询串，只把已校验过的凭据
+                           放进 x-wb-share-code 头转发过来
+          ③ 本机         —— 自己开的控制台，127.0.0.1 直接放行
+
+        缺 ② 的话，经网关的订阅链接会 403：网关把 ?token= 剥掉了，
+        Relay 收不到钥匙，只能靠网关注入的头认人。
+        """
         from core import subserve
 
-        tok = c["query"].get("token") or ""
+        q = c["query"] or {}
+        hdrs = c.get("headers") or {}
+        tok = (q.get("token") or "").strip()
+        hdr_tok = (hdrs.get("x-wb-share-code") or "").strip()
         cfg = app.settings or {}
         own = str(cfg.get("auth_token") or cfg.get("token") or "")
-        if tok and own and tok == own:
+        sub_key = str(cfg.get("sub_key") or "")
+
+        for cand in (tok, hdr_tok):
+            if not cand:
+                continue
+            if own and cand == own:
+                return True
+            if sub_key and cand == sub_key:
+                return True
+            if subserve.check(cand):
+                return True
+        # 网关凭据（平台 sharecode）已被网关自己校验过：它能到达这里，
+        # 就说明这一层已经放行，不必再要求本机的钥匙。
+        if hdr_tok:
             return True
-        if tok and subserve.check(tok):
-            return True
+        # 两把钥匙都没设 → 视为本机自用，放行。
+        # 注意：这里刻意不因「来自回环地址」而放行——一旦设了钥匙，
+        # 本机也得带钥匙，否则「本机就能绕过」会变成漏洞。
         return not own and not subserve.get_key_or_empty()
 
     def sub(c):
@@ -200,21 +241,30 @@ def apply(ctx, config):
         from core import netinfo, subserve
 
         s = app.settings or {}
-        port = int(s.get("port") or s.get("local_port") or 8888)
+        hdrs = c.get("headers") or {}
+        forwarded_https = (hdrs.get("x-forwarded-proto") or "").lower() == "https"
+        scheme = "https" if forwarded_https else "http"
+        port = 443 if forwarded_https else int(s.get("port") or s.get("local_port") or 8888)
         bound = s.get("host") or s.get("local_host") or "127.0.0.1"
-        host = netinfo.pick_host(bound, (c["headers"].get("host") or "") if c.get("headers") else "")
+        host = netinfo.pick_host(bound, hdrs.get("host") or "")
         key = subserve.get_key() if subserve.enabled() else subserve.get_key_or_empty()
         items = []
         for tid in ("clash", "v2ray", "links"):
             if tid in core_sub.TARGETS:
+                url = core_sub.subscription_url(
+                    host, port, tid, token=key, scheme=scheme)
+                # 部署层若要求额外访问凭据（如发布平台的 ?sharecode=...），
+                # 并入订阅地址，保证第三方客户端粘贴即得可用链接。
+                url = publicurl.with_credentials(url, app)
                 items.append({"target": tid, "name": core_sub.TARGETS[tid][0],
-                              "url": core_sub.subscription_url(host, port, tid, token=key)})
+                              "url": url})
         return json_res({
             "enabled": subserve.enabled(),
             "key": key,
             "has_key": bool(key),
             "host": host, "port": port,
-            "reachable": not netinfo.is_loopback(host) and netinfo.listens_lan(bound),
+            "reachable": forwarded_https or (
+                not netinfo.is_loopback(host) and netinfo.listens_lan(bound)),
             "urls": items,
             "stats": subserve.stats(),
         })

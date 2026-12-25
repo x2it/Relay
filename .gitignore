@@ -18,6 +18,13 @@ data/sources.json
 data/feeds.json
 data/settings.json
 data/proxies.json
+data/meta.json
+data/subserve.json
+
+# 云端部署的运行时数据目录：含访问口令、订阅钥匙、真实节点池。
+# 这些只属于「我自己这台机器的运行状态」，绝不能进开源仓库。
+.cloud-data/
+.cloud-data-*
 
 # IDE
 .vscode/

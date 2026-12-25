@@ -2,6 +2,7 @@
 """把 ConsoleApp 挂到标准库 HTTP 服务上（独立运行 / 测试用）。"""
 from __future__ import annotations
 
+import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Tuple
@@ -29,6 +30,20 @@ def make_handler(app: ConsoleApp):
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else b""
             headers = {k.lower(): v for k, v in self.headers.items()}
+            # 反向代理透传：让对外供应等能力拿到外部真实域名与协议，
+            # 而不是代理内部的 127.0.0.1:8765（否则生成的订阅地址外部连不上）。
+            xf_host = headers.get("x-forwarded-host", "").strip()
+            if xf_host and not xf_host.lower().startswith(("127.", "localhost")):
+                headers["host"] = xf_host.split(",")[0].strip()
+            xf_proto = headers.get("x-forwarded-proto", "").strip()
+            if xf_proto:
+                headers["x-forwarded-proto"] = xf_proto.split(",")[0].strip()
+            # 显式部署配置：发布层不透传 Host 时，用它指定外部可访问域名，
+            # 保证对外供应生成的订阅链接指向真实公网地址而非 127.0.0.1。
+            public_host = os.environ.get("RELAY_CLOUD_PUBLIC_HOST", "").strip()
+            if public_host:
+                headers["host"] = public_host
+                headers["x-forwarded-proto"] = "https"
             resp = app.handle(method, path, query, body, headers,
                               peer=self.client_address[0] if self.client_address else None)
             if isinstance(resp, StreamResponse):

@@ -136,22 +136,43 @@ def apply(ctx, config):
 
     # ---------------- MCP ----------------
     def mcp_config(c):
+        """生成可直接粘贴的 MCP 配置。
+
+        这份配置是要**交给别的机器、别的 Agent 运行时**用的，所以地址必须
+        是对方连得上的那个，凭据必须齐（平台那一层 + Relay 那一层）。
+        以前写死 http://127.0.0.1:8888，粘到别处就废——配置本身看不出
+        问题，它看起来完全正常。这里按「当前这次访问」的地址生成。
+        """
+        from console import publicurl
+
         srv = getattr(app, "proxy_server", None)
         port = getattr(srv, "port", 8888) if srv else 8888
         repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        # 本机自用：Relay 就在这台机器上，直接用回环地址最稳（也最安全）
+        local = f"http://127.0.0.1:{port}"
+        # 跨机器：走公网地址，并带上全部需要的凭据
+        remote = publicurl.public_base(c) + publicurl.credential_query(app)
+        # 两者都给出，由使用者挑：同机用 local，异机用 remote
         cfg = {
             "mcpServers": {
                 "relay": {
                     "command": "python",
-                    "args": ["-m", "relayctl", "mcp", "--api",
-                             f"http://127.0.0.1:{port}"],
+                    "args": ["-m", "relayctl", "mcp", "--api", remote],
                     "cwd": repo,
                 }
             }
         }
-        return json_res({"config": cfg, "tools": ["relay_fetch", "relay_nodes",
-                                                  "relay_status", "relay_subscription"],
-                         "note": "把 config 整段贴进 Claude Desktop / Cursor 的 MCP 配置即可"})
+        return json_res({
+            "config": cfg,
+            "tools": ["relay_fetch", "relay_nodes", "relay_status", "relay_subscription"],
+            "local_api": local,
+            "remote_api": remote,
+            "note": (
+                "把 config 整段贴进 Claude Desktop / Cursor 的 MCP 配置即可。"
+                "地址已带上访问凭据，换到别的机器/别的 Agent 运行时也能连；"
+                "凭据失效时用「分发 → 对外供应」轮换钥匙后重新复制。"
+            ),
+        })
 
     ctx.effect(lambda: router.add("GET", "/api/v1/meta", meta), lambda off: off())
     ctx.effect(lambda: router.add("GET", "/api/v1/federation/bundle", bundle_get),
@@ -236,7 +257,15 @@ def apply(ctx, config):
         return json_res(spec)
 
     def skill(c):
-        """把 Skill 文档直接发给客户端，Agent/人都能拿到同一份说明。"""
+        """把 Skill 文档直接发给客户端，Agent/人都能拿到同一份说明。
+
+        文档里的地址是占位符（{{BASE}} / {{CRED}}），这里按「下载这一刻的
+        访问来源」填成真正连得上的地址——否则对方拿到的是一份写着
+        127.0.0.1 的文档，在别的机器上照抄照用，全都连不上。
+        """
+        from console import publicurl
+        from console.api import Response
+
         repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         path = os.path.join(repo, "skills", "relay-proxy", "SKILL.md")
         try:
@@ -244,7 +273,26 @@ def apply(ctx, config):
                 body = f.read()
         except OSError:
             body = "# Relay Skill\n（未找到 skills/relay-proxy/SKILL.md）"
-        from console.api import Response
+
+        srv = getattr(app, "proxy_server", None)
+        port = getattr(srv, "port", 8888) if srv else 8888
+        base = publicurl.public_base(c)
+        # 凭据是一整段 "?a=b&c=d"（或空），模板里它接在「路径之后」：
+        #   {{URL_BASE}}/api/v1/meta{{CRED}}
+        # 这样拼出来的地址一定是「路径 + 查询串」的合法顺序。
+        cred = publicurl.credential_query(app)
+        body = (body.replace("{{URL_BASE}}", base)
+                    .replace("{{CRED}}", cred))
+        # 补一段「这个地址是怎么来的」，让对方知道凭据失效时该找谁
+        note = (
+            f"\n---\n\n"
+            f"<!-- 本文件由 Relay 控制台按当前访问地址生成 -->\n"
+            f"- 接入基址：`{base}`\n"
+            f"- 访问凭据：{'已随地址附带（' + cred[:40] + '…）' if cred else '无（本机自用）'}\n"
+            f"- 凭据失效：回控制台「分发 → 对外供应」轮换钥匙后重新下载\n"
+            f"- 同机使用可把基址换成 `http://127.0.0.1:{port}`（更快，且不依赖公网）\n"
+        )
+        body = body.rstrip() + "\n" + note
         return Response(body.encode("utf-8"), 200, "text/markdown; charset=utf-8",
                         [("Content-Disposition", 'inline; filename="SKILL.md"')])
 

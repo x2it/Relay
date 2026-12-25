@@ -356,8 +356,8 @@ class ProxyVpnService : VpnService() {
         val dstPort = buf.getShort(tcpStart + 2).toInt() and 0xFFFF
         val seqNum = buf.getInt(tcpStart + 4).toLong() and 0xFFFFFFFFL
         val ackNum = buf.getInt(tcpStart + 8).toLong() and 0xFFFFFFFFL
-        val dataOffset = (buf.getShort(tcpStart + 12).toInt() shr 4) and 0xF
-        val flags = buf.getShort(tcpStart + 13).toInt() and 0xFF
+        val dataOffset = TunPacketCodec.tcpDataOffset(buf, tcpStart)
+        val flags = buf.get(tcpStart + 13).toInt() and 0xFF
         // 读取 window (2 bytes)
         val windowRaw = buf.getShort(tcpStart + 14).toInt() and 0xFFFF
         val payloadStart = tcpStart + dataOffset * 4
@@ -587,49 +587,16 @@ class ProxyVpnService : VpnService() {
         payload: ByteArray? = null,
         window: Short = 0x2000,
     ) {
-        val payLen = payload?.size ?: 0
-        val ipHdr = 20; val tcpHdr = 20
-        val total = ipHdr + tcpHdr + payLen
-        val bb = ByteBuffer.allocate(total)
-
-        val verIhl = (4 shl 4) or 5
-        bb.put(verIhl.toByte())
-        bb.put(0)
-        bb.putShort(total.toShort())
-        bb.putShort(sessionId.incrementAndGet().toShort())
-        bb.putShort(0)
-        bb.put(64)
-        bb.put(6)
-        bb.putShort(0)
-        bb.putInt(srcIp)
-        bb.putInt(dstIp)
-        bb.putShort(0, checksum(bb.array(), 0, ipHdr).toShort())
-
-        bb.putShort(srcPort.toShort())
-        bb.putShort(dstPort.toShort())
-        bb.putInt(seq.toInt())
-        bb.putInt(ack.toInt())
-        val dataOff = (5 shl 4)
-        bb.put((dataOff or 0).toByte())
-        bb.put((flags and 0xFF).toByte())
-        bb.putShort(window)
-        bb.putShort(0)
-        bb.putShort(0)
-
-        if (payload != null) bb.put(payload)
-
-        val ph = ByteBuffer.allocate(12)
-        ph.putInt(srcIp); ph.putInt(dstIp)
-        ph.put(0); ph.put(6); ph.putShort((tcpHdr + payLen).toShort())
-        val tcpCk = tcpChecksum(bb.array(), ipHdr, tcpHdr + payLen, ph.array())
-        bb.putShort(ipHdr + 16, tcpCk.toShort())
-
+        val pkt = TunPacketCodec.buildTcpReply(
+            srcIp, dstIp, srcPort, dstPort, seq, ack, flags, payload, window,
+            identification = sessionId.incrementAndGet().toInt(),
+        )
         runCatching {
             synchronized(out) {
-                out.write(bb.array(), 0, total)
+                out.write(pkt, 0, pkt.size)
                 out.flush()
             }
-            bytesOut.addAndGet(total.toLong())
+            bytesOut.addAndGet(pkt.size.toLong())
         }
     }
 
@@ -638,75 +605,17 @@ class ProxyVpnService : VpnService() {
         srcIp: Int, dstIp: Int, srcPort: Int, dstPort: Int,
         payload: ByteArray,
     ) {
-        val payLen = payload.size
-        val ipHdr = 20; val udpHdr = 8
-        val udpTotal = udpHdr + payLen
-        val total = ipHdr + udpTotal
-        val bb = ByteBuffer.allocate(total)
-
-        // IPv4 header
-        val verIhl = (4 shl 4) or 5
-        bb.put(verIhl.toByte())
-        bb.put(0)
-        bb.putShort(total.toShort())
-        bb.putShort(sessionId.incrementAndGet().toShort())
-        bb.putShort(0)
-        bb.put(64)
-        bb.put(17) // UDP
-        bb.putShort(0)
-        bb.putInt(srcIp)
-        bb.putInt(dstIp)
-        bb.putShort(0, checksum(bb.array(), 0, ipHdr).toShort())
-
-        // UDP header: srcPort, dstPort, length, checksum(0 先占位)
-        bb.putShort(srcPort.toShort())
-        bb.putShort(dstPort.toShort())
-        bb.putShort(udpTotal.toShort())
-        bb.putShort(0) // checksum placeholder
-        bb.put(payload)
-
-        // UDP checksum (含 pseudo header)
-        val ph = ByteBuffer.allocate(12)
-        ph.putInt(srcIp); ph.putInt(dstIp)
-        ph.put(0); ph.put(17); ph.putShort(udpTotal.toShort())
-        val udpCk = tcpChecksum(bb.array(), ipHdr, udpTotal, ph.array())
-        bb.putShort(ipHdr + 6, udpCk.toShort()) // 写回 UDP checksum
-
+        val pkt = TunPacketCodec.buildUdpReply(
+            srcIp, dstIp, srcPort, dstPort, payload,
+            identification = sessionId.incrementAndGet().toInt(),
+        )
         runCatching {
             synchronized(out) {
-                out.write(bb.array(), 0, total)
+                out.write(pkt, 0, pkt.size)
                 out.flush()
             }
-            bytesOut.addAndGet(total.toLong())
+            bytesOut.addAndGet(pkt.size.toLong())
         }
-    }
-
-    private fun checksum(data: ByteArray, off: Int, len: Int): Int {
-        var sum = 0L
-        var i = off
-        while (i < off + len - 1) {
-            sum += ((data[i].toInt() and 0xFF shl 8) or (data[i+1].toInt() and 0xFF))
-            i += 2
-        }
-        if (i < off + len) sum += (data[i].toInt() and 0xFF shl 8)
-        while ((sum shr 16) != 0L) sum = (sum and 0xFFFF) + (sum shr 16)
-        return (sum.inv() and 0xFFFF).toInt()
-    }
-
-    private fun tcpChecksum(tcp: ByteArray, tcpOff: Int, tcpLen: Int, pseudo: ByteArray): Int {
-        var sum = 0L
-        fun add(bs: ByteArray, off: Int, len: Int) {
-            var i = off
-            while (i < off + len - 1) {
-                sum += ((bs[i].toInt() and 0xFF shl 8) or (bs[i+1].toInt() and 0xFF))
-                i += 2
-            }
-            if (i < off + len) sum += (bs[i].toInt() and 0xFF shl 8)
-        }
-        add(pseudo, 0, pseudo.size)
-        add(tcp, tcpOff, tcpLen)
-        while ((sum shr 16) != 0L) sum = (sum and 0xFFFF) + (sum shr 16)
-        return (sum.inv() and 0xFFFF).toInt()
     }
 
     // ==================== Tunnel：把 app 的 TCP 流桥接到上游代理或直连目标 ====================

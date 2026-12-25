@@ -2,6 +2,19 @@
 
 按版本倒序。每一版只写「改了什么、为什么」，不写宣传语。
 
+## v3.6.0
+这一版把「四端各写一遍」和「地址只有本机能用」两件事一起收口。
+
+① 设计令牌与图标改成一套源文件：`assets/design/tokens.json` 与 `assets/icons/*.svg` 是唯一源头，`tools/gen_tokens.py` 生成 Web 的 `tokens.css` / sprite、桌面端 `ui/tokens.py` / `ui/icons.py`、Android 的 `colors.xml` / `Tokens.kt` / VectorDrawable。以前改一个色值要动三处、必然漂移，浅色主题隔行反色就是这么来的；现在 `python tools/gen_tokens.py --check` 在 CI 里挡住漂移，下游产物禁止手改。Web 端图标不再用 Unicode 符号与字母缩写顶着。
+
+② 对外地址按「访问者此刻用的主机」生成（`console/publicurl.py`）：MCP 配置、PAC、`/go`、订阅、Skill 文档以前写死 `127.0.0.1`，复制到另一台机器或另一个智能体运行时必然连不上，而配置本身看不出问题。现在地址取访问者主机，其次部署层声明的公网域名，最后局域网 IP；凭据一次带齐平台门票（sharecode）与应用门票（token / sub_key），缺一个都不算可用。
+
+③ 新增服务端入口 `cloud_serve.py`：单端口跑控制台与 API，独立数据目录，默认不注入演示节点，对外绑定必须带口令。服务器/容器里没有桌面 GUI，也要能起一套完整能力。
+
+④ Android 端：新增 `TunPacketCodec`（IPv4/TCP/UDP 组包与头部解析集中一处，附单元测试），修掉校验和写到偏移 0 覆盖 version/IHL、以及 16 位 short 右移 4 位取 TCP dataOffset 得 0 这两个一次性毁掉整条 TUN 的缺陷；`ProxyVpnService` 收掉 EBADF 后的忙等。`Theme.kt` 改为引用令牌，不再自己写 `Color(0xFF6B8AFF)`。
+
+⑤ 前端加静态审计测试（`tests/test_web_ui_audit.py`）：启动期引用不存在的函数、原生 `prompt/confirm`、移动端 `td` 缺 `data-label`、图标用字符顶替、导航项被压成竖排——这五类都是上线后才被用户看见的破版，现在提交前就拦。
+
 ## v3.5.1
 只做减法与收口，不加功能。
 

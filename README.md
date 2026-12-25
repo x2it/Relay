@@ -25,8 +25,8 @@
 
 | 版本 | 平台 | 路径 | 当前版本 |
 |------|------|------|------|
-| Relay Desktop | Windows 桌面 | 根目录 | v3.5.1 |
-| Relay Android | Android | `android/` | v3.5.1（源码版本） |
+| Relay Desktop | Windows 桌面 | 根目录 | v3.6.0 |
+| Relay Android | Android | `android/` | v3.6.0（源码版本） |
 
 ### 三端能力对照
 
@@ -92,6 +92,7 @@ python -m relayctl fetch https://x.com --raw
 python -m relayctl sub --target clash --top 5
 python -m relayctl mcp                    # MCP stdio，Claude/Cursor 直接接
 python -m relayctl serve --port 8888      # 无界面常驻
+python cloud_serve.py                     # 服务端入口：监听 $PORT，读 .cloud-data/
 ```
 
 - **MCP**：4 个只读工具 + 3 个 resource，带 `annotations` 与 `outputSchema`，配置从控制台 Agent 页一键复制
@@ -125,10 +126,11 @@ pip install -r requirements.txt
 python main.py
 ```
 
-> 当前桌面版 **v3.5.1**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)，这里只放最近三版的一句话。
+> 当前桌面版 **v3.6.0**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)，这里只放最近三版的一句话。
 
 | 版本 | 一句话 |
 |---|---|
+| v3.6.0 | 四端共用一套设计令牌与图标源（`assets/` + 生成器），Web/桌面/Android 不再各写一遍色值；新增无界面服务端入口 `cloud_serve.py`；修 Android TUN 组包与接口上报 |
 | v3.5.1 | 去掉重复的旧状态看板（改为一句指路）；README 更新日志抽到 CHANGELOG；文档层级与导语整理 |
 | v3.5.0 | 桌面端补齐「对外供应」；三端能力对照入 README；文档 15 篇收成 6 篇 |
 | v3.4.0 | 新增「对外供应」（把本机节点池当订阅给出去）；出口自检与快筛改 POST；修控制台查询串解析 |
@@ -219,12 +221,16 @@ CI 中由 GitHub Actions 自动执行上述两步。
 ├── ui/                   # 桌面版界面（tkinter，token 化的样式层）
 ├── console/              # Web 控制台（api/ 服务层 · plugins/ 能力插件 · web/ 前端）
 ├── relayctl/             # 命令行 + MCP stdio 服务（cap/events/engine/doctor/serve…）
+├── assets/design/        # 设计令牌唯一源头（tokens.json）
+├── assets/icons/         # 图标唯一源头（svg，四端复用）
+├── tools/gen_tokens.py   # 生成 Web/桌面/Android 的令牌与图标产物
 ├── bin/sing-box          # 外接内核（可选，下载后即启用）
 ├── skills/relay-proxy/   # Agent Skill（给 Claw / Codex 这类智能体用）
 ├── docs/                 # 六篇：架构 / 接口 / 视觉 / 多端 / 验证 / 安全（见 docs/README.md）
 ├── .github/workflows/    # CI（Python 检查 + Android 构建）
 ├── config.py             # 全局配置与常量
 ├── main.py               # 桌面版入口
+├── cloud_serve.py        # 服务端入口（无 GUI，容器/服务器用）
 └── README.md
 ```
 

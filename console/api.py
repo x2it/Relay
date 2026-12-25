@@ -474,6 +474,25 @@ def _is_loopback(peer: Optional[str]) -> bool:
     return p in ("127.0.0.1", "::1", "localhost") or p.startswith("127.")
 
 
+def _platform_credential() -> str:
+    """部署层（发布平台）的访问凭据值。
+
+    云端部署时，平台网关已经用 ?sharecode=... 校验过外部请求；
+    Relay 若再要一套 token，就是双重鉴权——用户从分享链接进来第一件事
+    却是被要求输一个他根本不知道在哪的口令（这正是线上 401 的由来）。
+    网关校验过的凭据，Relay 直接认，不再重复设卡。
+    """
+    raw = os.environ.get("RELAY_PUBLIC_ACCESS_QUERY", "").strip().lstrip("?&")
+    if not raw:
+        return ""
+    for part in raw.split("&"):
+        if "=" in part:
+            _, _, val = part.partition("=")
+            if val.strip():
+                return val.strip()
+    return ""
+
+
 class ConsoleApp:
     """把内核 + 内置服务 + 插件 + 静态资源组装成一个可直接 serve 的应用。"""
 
@@ -533,20 +552,39 @@ class ConsoleApp:
     # ---- 请求分发 ----
     def _auth_ok(self, query: Dict[str, List[str]], headers: Dict[str, str],
                  peer: Optional[str] = None) -> bool:
-        """配了 token 就校验；没配 token 只允许本机访问（见 server.serve 的绑定约束）。"""
+        """配了 token 就校验；没配 token 只允许本机访问（见 server.serve 的绑定约束）。
+
+        凭据逐个独立比对，不能「先到先得」——发布平台网关会往请求里注入自己的
+        authorization 头，若把它当成用户凭据先占住，后面的平台凭据分支就永远走不到。
+        """
         token = str(self.settings.get("token") or "")
         if not token:
             return True
-        given = ((query.get("token") or [""])[0]
-                 or headers.get("authorization", "").removeprefix("Bearer ").strip()
-                 or headers.get("x-relay-token", "").strip())
-        if not given:
-            # 本机自己开的控制台不需要口令：127.0.0.1 只有这台机器上的人能连，
-            # 之前一律要口令，用户开了「手机访问」后连自己的控制台都被拦在
-            # 一个猜口令的弹窗外面（口令存在设置里，界面上根本没处看）。
-            return _is_loopback(peer)
         import hmac
-        return hmac.compare_digest(given, token)
+
+        # 平台网关已校验过的访问凭据：与本机 token 等价，不再重复设卡。
+        # 这样从分享链接打开的人不会被要求再输一个他看不到的口令。
+        # 凭据有两个来源，都要认：
+        #   ① 查询串 ?sharecode=xxx —— 直连部署时用
+        #   ② 请求头 x-wb-share-code —— 发布平台网关会剥离查询串，
+        #      只把已校验过的凭据放进这个头（实测 query 会被清空）
+        plat = _platform_credential()
+        if plat:
+            for cand in ((query.get("sharecode") or [""])[0],
+                         headers.get("x-wb-share-code", "").strip()):
+                if cand and hmac.compare_digest(cand, plat):
+                    return True
+
+        for cand in ((query.get("token") or [""])[0],
+                     headers.get("x-relay-token", "").strip(),
+                     headers.get("authorization", "").removeprefix("Bearer ").strip()):
+            if cand and hmac.compare_digest(cand, token):
+                return True
+
+        # 本机自己开的控制台不需要口令：127.0.0.1 只有这台机器上的人能连，
+        # 之前一律要口令，用户开了「手机访问」后连自己的控制台都被拦在
+        # 一个猜口令的弹窗外面（口令存在设置里，界面上根本没处看）。
+        return _is_loopback(peer)
 
     def handle(self, method: str, path: str, query: Dict[str, List[str]],
                body: bytes = b"", headers: Optional[Dict[str, str]] = None,

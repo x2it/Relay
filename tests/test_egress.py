@@ -273,13 +273,25 @@ def test_no_hardcoded_listen_addr_in_diagnostic():
 
 
 def test_result_marks_share_one_vocabulary_across_surfaces():
-    """成/败标记四端必须同一套字符：通过 ✓、未通过 ○，不许一端一个样。"""
+    """成/败标记四端必须同一套语义：通过 check/✓、未通过 dot-bad/○，不许一端一个样。
+
+    桌面端输出到文本流，用字符 ✓/○；Web/Android 是图形界面，用同一语义的
+    矢量图标（assets/icons/check.svg 与 dot-bad.svg）。两者的对应关系由
+    本测试守住：Web 里通过必须映射到 check，未通过必须映射到 dot-bad。
+    """
     from pathlib import Path
     ui = Path("ui/main_window.py").read_text(encoding="utf-8")
     web = Path("console/web/app.js").read_text(encoding="utf-8")
     assert 'post(f"  ✓ {t}", "pass")' in ui
     assert 'post(f"  ○ {t}", "fail")' in ui
-    assert "? '✓' : '○'" in web or "?'✓':'○'" in web
+    # Web：出口自检的成败标记必须是 check / dot-bad 这一对
+    assert "icon(i.ok ? 'check' : 'dot-bad'" in web, \
+        "Web 端成败标记必须映射到 check / dot-bad 图标，与桌面端同义"
+    # 图标源里这两个文件必须存在
+    icons = Path("assets/icons")
+    for name in ("check.svg", "dot-bad.svg"):
+        assert (icons / name).is_file(), f"缺图标源 {name}"
+    # 不许出现别的野字符标记
     for stray in ("✕", "✗", "ℹ"):
         assert stray not in web, stray
 

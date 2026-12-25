@@ -39,8 +39,6 @@ const state = {
   pollTimer: null,
 };
 
-const FMT_ICON = { clash: 'C', surge: 'Sg', surfboard: 'Sb', quantumultx: 'QX', shadowrocket: 'SR', v2ray: 'V2', hiddify: 'Hi', links: '↗' };
-
 const VIEW_META = {
   overview: ['总览', '代理池健康度与一键流程'],
   nodes: ['节点', '筛选、锁定、批量验证与导出'],
@@ -52,6 +50,121 @@ const VIEW_META = {
   plugins: ['插件', '热插拔：关掉即卸载'],
 };
 
+/* ---------------- 图标 ---------------- */
+/* 全站唯一图标体系：assets/icons/*.svg → console/web/icons.svg（由 tools/gen_tokens.py 生成）。
+   页面里用 <svg class="ico"><use href="#i-xxx"></use></svg>；
+   JS 里用 icon('check') 生成同样的标记。禁止再出现字母缩写或 Unicode 符号当图标。 */
+function icon(name, cls = '') {
+  return `<svg class="ico ${cls}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
+}
+
+/* 客户端格式 → 图标名。同一份图标语义表，桌面/移动/APP 共用（docs/04 §3.2）。 */
+const FMT_ICON = {
+  clash: 'layers', surge: 'activity', surfboard: 'globe', quantumultx: 'compass',
+  shadowrocket: 'send', v2ray: 'share', hiddify: 'shield', links: 'link',
+};
+/* 兼容旧图标名：新表里没有的映射到语义最接近的图标，绝不留空 */
+const FMT_ICON_FALLBACK = 'file';
+
+/* ---------------- 对话框 ---------------- */
+/* 替代原生 prompt / confirm / alert。
+   原生弹窗的问题：移动端是系统样式、与主题割裂；按钮文案固定成「确定/取消」，
+   没法写清后果（docs/03 §9 要求确认按钮写清后果）；也无法统一图标与排版。 */
+function dlg(opts) {
+  const o = Object.assign({
+    title: '', desc: '', icon: 'info', body: '',
+    confirmText: '确定', cancelText: '取消', danger: false,
+    showCancel: true, input: null, inputPlaceholder: '', onMount: null,
+  }, opts);
+  return new Promise(resolve => {
+    const prev = document.activeElement;
+    const backdrop = document.createElement('div');
+    backdrop.className = 'dlg-backdrop';
+    backdrop.setAttribute('role', 'presentation');
+
+    const dlg = document.createElement('div');
+    dlg.className = 'dlg';
+    dlg.setAttribute('role', 'dialog');
+    dlg.setAttribute('aria-modal', 'true');
+    dlg.setAttribute('aria-label', o.title || '对话框');
+
+    const head = document.createElement('div');
+    head.className = 'dlg-head';
+    head.innerHTML = `${icon(o.icon)}<div><div class="dlg-title">${esc(o.title)}</div>`
+      + (o.desc ? `<p class="dlg-desc">${esc(o.desc)}</p>` : '') + '</div>';
+    dlg.appendChild(head);
+
+    let inputEl = null;
+    if (o.body || o.input !== null) {
+      const body = document.createElement('div');
+      body.className = 'dlg-body';
+      if (o.body) body.innerHTML = o.body;
+      if (o.input !== null) {
+        inputEl = document.createElement('input');
+        inputEl.className = 'input';
+        inputEl.type = 'text';
+        inputEl.value = o.input || '';
+        inputEl.placeholder = o.inputPlaceholder || '';
+        inputEl.setAttribute('aria-label', o.title || '输入');
+        body.appendChild(inputEl);
+      }
+      dlg.appendChild(body);
+    }
+
+    const foot = document.createElement('div');
+    foot.className = 'dlg-foot';
+    if (o.showCancel) {
+      const cancel = document.createElement('button');
+      cancel.className = 'btn ghost';
+      cancel.type = 'button';
+      cancel.textContent = o.cancelText;
+      foot.appendChild(cancel);
+    }
+    const ok = document.createElement('button');
+    ok.className = 'btn ' + (o.danger ? 'danger' : 'primary');
+    ok.type = 'button';
+    ok.textContent = o.confirmText;
+    foot.appendChild(ok);
+    dlg.appendChild(foot);
+
+    backdrop.appendChild(dlg);
+    document.body.appendChild(backdrop);
+
+    let done = false;
+    function close(val) {
+      if (done) return;
+      done = true;
+      document.removeEventListener('keydown', onKey, true);
+      backdrop.remove();
+      if (prev && prev.focus) { try { prev.focus(); } catch (e) {} }
+      resolve(val);
+    }
+    function onKey(e) {
+      if (e.key === 'Escape') { e.stopPropagation(); close(o.showCancel ? null : false); }
+      else if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') {
+        e.preventDefault(); e.stopPropagation();
+        close(o.input !== null ? (inputEl.value.trim() || null) : true);
+      }
+    }
+    document.addEventListener('keydown', onKey, true);
+    backdrop.addEventListener('click', e => { if (e.target === backdrop) close(o.showCancel ? null : false); });
+    foot.querySelector('.btn.ghost').onclick = () => close(null);
+    ok.onclick = () => close(o.input !== null ? (inputEl.value.trim() || null) : true);
+
+    if (o.onMount) o.onMount(dlg);
+    if (inputEl) { inputEl.focus(); inputEl.select(); }
+    else ok.focus();
+  });
+}
+
+/* 危险操作的二次确认：按钮文案写清后果，不写「确定」（docs/03 §9） */
+function confirmDanger(title, desc, confirmText) {
+  return dlg({
+    title, desc, icon: 'warning', danger: true,
+    confirmText: confirmText || '删除', cancelText: '取消',
+  }).then(v => v === true);
+}
+
 /* ---------------- 基础工具 ---------------- */
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -60,6 +173,21 @@ function uiToken() {
   let t = '';
   try { t = sessionStorage.getItem('relay-token') || ''; } catch (e) {}
   return t;
+}
+/* 部署层（发布平台）的访问凭据，如 ?sharecode=XXX。
+   平台网关已经用它校验过外部请求，Relay 侧也认这个凭据，
+   所以从分享链接进来的人不必再手输一套口令（这是线上 401 的根因）。 */
+function platformCredential() {
+  let c = '';
+  try { c = sessionStorage.getItem('relay-access') || ''; } catch (e) {}
+  if (!c) {
+    try {
+      const u = new URL(location.href);
+      c = u.searchParams.get('sharecode') || '';
+      if (c) sessionStorage.setItem('relay-access', c);
+    } catch (e) {}
+  }
+  return c;
 }
 /* 局域网访问链接里直接带了 ?token=xxx：接过来存进本标签页，再把地址栏还原干净，
    这样手机点链接就是登录态，不用弹窗猜口令。 */
@@ -73,10 +201,62 @@ function adoptTokenFromUrl() {
   history.replaceState(null, '', u.pathname + (q ? '?' + q : '') + u.hash);
 }
 function withToken(path) {
+  const parts = [];
   const t = uiToken();
-  if (!t) return path;
-  return path + (path.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(t);
+  if (t) parts.push('token=' + encodeURIComponent(t));
+  const c = platformCredential();
+  if (c) parts.push('sharecode=' + encodeURIComponent(c));
+  if (!parts.length) return path;
+  return path + (path.includes('?') ? '&' : '?') + parts.join('&');
 }
+/* ---------------- 访问凭据门禁 ---------------- */
+/* 手机从别的设备打开控制台时，接口会返回 401。以前的做法是弹 window.prompt，
+   那是系统样式、按钮只能写「确定/取消」，而且用户根本不知道口令在哪。
+   现在改成整页门禁：说清来由、给出口令位置、失败有原地提示。 */
+let gatePromise = null;
+function requestCredential() {
+  if (gatePromise) return gatePromise;
+  const gate = $('#gate');
+  const form = $('#gateForm');
+  const input = $('#gateInput');
+  const err = $('#gateErr');
+  if (!gate) return Promise.resolve(null);
+  gate.hidden = false;
+  err.textContent = '';
+  input.value = '';
+  setTimeout(() => input.focus(), 60);
+  gatePromise = new Promise(resolve => {
+    function finish(val) {
+      gate.hidden = true;
+      gatePromise = null;
+      form.onsubmit = null;
+      resolve(val);
+    }
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const v = (input.value || '').trim();
+      if (!v) { err.textContent = '请输入访问口令'; return; }
+      const prev = uiToken();
+      try { sessionStorage.setItem('relay-token', v); } catch (err2) {}
+      // 立刻验一次：口令错了要在这里说，不能等到下一次请求才报错
+      try {
+        const res = await fetch(withToken('/ui/api/v1/health'), { headers: {} });
+        if (res.status === 401) {
+          try { sessionStorage.setItem('relay-token', prev); } catch (err3) {}
+          err.textContent = '口令不对，请检查后重试';
+          input.select();
+          return;
+        }
+        finish(v);
+      } catch (e) {
+        try { sessionStorage.setItem('relay-token', prev); } catch (err4) {}
+        err.textContent = '连不上控制台服务，请检查网络';
+      }
+    };
+  });
+  return gatePromise;
+}
+
 async function api(path, opts = {}, retried = false) {
   const init = { method: opts.method || 'GET', headers: {} };
   if (opts.body !== undefined) {
@@ -89,11 +269,10 @@ async function api(path, opts = {}, retried = false) {
   if (ct.includes('json')) data = await res.json();
   else data = await res.text();
   if (res.status === 401 && !retried) {
-    const t = window.prompt('这是另一台设备在访问本机控制台，需要访问口令。\n口令在电脑端「设置 → 局域网访问」里，也可以用手机扫订阅二维码那张卡片上的链接直接进来。');
-    if (t) {
-      try { sessionStorage.setItem('relay-token', t.trim()); } catch (e) {}
-      return api(path, opts, true);
-    }
+    // 云端部署时平台网关已经校验过 sharecode，Relay 不该再要第二套口令：
+    // 带上门禁给的凭据重试一次，仍是 401 才提示用户。
+    const t = await requestCredential();
+    if (t) return api(path, opts, true);
   }
   if (!res.ok) {
     const detail = data && data.detail ? data.detail : (typeof data === 'string' ? data : `HTTP ${res.status}`);
@@ -108,7 +287,7 @@ let toastSeq = 0;
 function toast(msg, kind = '') {
   const el = document.createElement('div');
   el.className = 'toast ' + kind;
-  el.innerHTML = `<span class="ic">${kind === 'ok' ? '✓' : kind === 'bad' ? '○' : '·'}</span><span>${esc(msg)}</span>`;
+  el.innerHTML = `<span class="ic">${icon(kind === 'ok' ? 'check' : kind === 'bad' ? 'warning' : 'info')}</span><span>${esc(msg)}</span>`;
   $('#toasts').appendChild(el);
   const id = ++toastSeq;
   setTimeout(() => { if (el.parentNode) el.remove(); }, 3200);
@@ -168,7 +347,7 @@ async function runEgress() {
     const r = await api('/ui/api/v1/egress', { method: 'POST', body: {} });
     list.innerHTML = r.items.map(i => `
       <div class="egress-row ${i.ok ? 'ok' : 'bad'}">
-        <span class="egress-mark">${i.ok ? '✓' : '○'}</span>
+        <span class="egress-mark">${icon(i.ok ? 'check' : 'dot-bad', 'sm')}</span>
         <span class="egress-site">${esc(i.site)}</span>
         <span class="egress-meta">${i.ok
           ? `${i.status} · ${fmtBytes(i.bytes)} · ${i.seconds}s · ${esc(i.title || '')}`
@@ -329,21 +508,21 @@ function renderNodes() {
       const sel = state.selected.has(p.id);
       return `<tr data-id="${p.id}" class="${sel ? 'selected' : ''}">
         <td class="cb"><input type="checkbox" ${sel ? 'checked' : ''} aria-label="选择节点"></td>
-        <td>
+        <td data-label="节点">
           <div class="node-addr">${esc(p.ip)}:${p.port}</div>
           <div class="node-sub">${p.last_check ? esc(p.last_check) : '未测速'}${p.source ? ' · ' + esc(p.source) : ''}</div>
         </td>
-        <td><span class="badge">${esc((p.protocol || '').toUpperCase())}</span></td>
-        <td>${esc(p.country || '—')}</td>
-        <td class="num"><span class="pill ${latClass(p.latency_ms)}"><i class="d"></i>${fmtMs(p.latency_ms)}</span></td>
-        <td class="num">${fmtSpeed(p.speed_kbps)}</td>
-        <td>
+        <td data-label="协议"><span class="badge">${esc((p.protocol || '').toUpperCase())}</span></td>
+        <td data-label="国家">${esc(p.country || '—')}</td>
+        <td class="num" data-label="延迟"><span class="pill ${latClass(p.latency_ms)}"><i class="d"></i>${fmtMs(p.latency_ms)}</span></td>
+        <td class="num" data-label="速度">${fmtSpeed(p.speed_kbps)}</td>
+        <td data-label="评分">
           <div class="score-bar">
             <span class="score-track"><span class="score-fill" style="width:${Math.max(2, p.score)}%"></span></span>
             <span class="score-num">${p.score}</span>
           </div>
         </td>
-        <td>
+        <td data-label="状态">
           ${state.nodes.locked === p.id
             ? '<span class="badge ok">已锁定</span>'
             : !p.last_check ? '<span class="badge">未检测</span>'
@@ -351,7 +530,7 @@ function renderNodes() {
             : p.alive ? '<span class="badge warn">仅 HTTP</span>'
             : '<span class="badge bad">不可用</span>'}
         </td>
-        <td class="num">
+        <td class="num" data-label="操作">
           <button class="btn ghost sm" data-act="lock" data-id="${p.id}">${state.nodes.locked === p.id ? '解锁' : '锁定'}</button>
         </td>
       </tr>`;
@@ -387,7 +566,7 @@ async function initDistribute() {
 function renderFormats() {
   $('#formatGrid').innerHTML = state.formats.map(f => `
     <button class="format-card ${f.id === state.target ? 'active' : ''}" data-target="${f.id}">
-      <span class="format-ico">${esc(FMT_ICON[f.id] || f.id.slice(0, 2).toUpperCase())}</span>
+      <span class="format-ico">${icon(FMT_ICON[f.id] || FMT_ICON_FALLBACK, 'sm')}</span>
       <span>
         <span class="format-name">${esc(f.name)}</span>
         <span class="format-sub">${esc(f.capability.join(' · '))}</span>
@@ -644,7 +823,7 @@ function bindSourceActions() {
       if (f) openSrcForm('feed', f);
     });
     if (t.dataset.feedDel) return run(async () => {
-      if (!window.confirm('移除这条订阅？由它导入的节点会从池里清掉。')) return;
+      if (!await confirmDanger('移除这条订阅', '由它导入的节点会一并从节点池里清掉，且无法恢复。', '移除订阅')) return;
       await api('/ui/api/feeds?id=' + encodeURIComponent(t.dataset.feedDel), { method: 'DELETE' });
       await loadFeeds();
     });
@@ -658,7 +837,7 @@ function bindSourceActions() {
       if (s) openSrcForm('source', s);
     });
     if (t.dataset.srcDel) return run(async () => {
-      if (!window.confirm('删除这条抓取源？')) return;
+      if (!await confirmDanger('删除这条抓取源', '删除后不再从该来源抓取节点，已有节点不受影响。', '删除来源')) return;
       await api('/ui/api/sources?index=' + t.dataset.srcDel, { method: 'DELETE' });
       await loadSources();
     });
@@ -679,7 +858,7 @@ function bindSourceActions() {
     } catch (err) { toast(err.message, 'bad'); }
   };
   $('#btnShareRotate').onclick = async () => {
-    if (!window.confirm('换一把钥匙？已经发出去的旧链接会立刻失效。')) return;
+    if (!await confirmDanger('轮换供应钥匙', '已经发出去的旧链接会立刻失效，拿到旧链接的人将无法再订阅。', '换一把钥匙')) return;
     try {
       await api('/ui/api/sub/share', { method: 'POST', body: { rotate: true } });
       toast('已换钥匙', 'ok');
@@ -854,7 +1033,7 @@ async function openDrawer(id) {
     renderTasks([{ name: '验证节点', progress: 0, total: 1 }], true);
   };
   $('#drawerDel').onclick = async () => {
-    if (!confirm('删除这个节点？')) return;
+    if (!await confirmDanger('删除这个节点', '该节点会从节点池中移除，且无法恢复。', '删除节点')) return;
     await api('/ui/api/nodes/delete', { method: 'POST', body: { ids: [p.id] } });
     $('#drawer').hidden = true;
     toast('已删除', 'ok');
@@ -993,7 +1172,7 @@ function bind() {
   });
   $('#bulkClear').onclick = () => { state.selected.clear(); renderNodes(); };
   $('#bulkDelete').onclick = async () => {
-    if (!confirm(`删除选中的 ${state.selected.size} 个节点？`)) return;
+    if (!await confirmDanger(`删除选中的 ${state.selected.size} 个节点`, '这些节点会从节点池中移除，且无法恢复。', '删除这些节点')) return;
     const d = await api('/ui/api/nodes/delete', { method: 'POST', body: { ids: [...state.selected] } });
     toast(`已删除 ${d.removed} 个`, 'ok');
     state.selected.clear();
@@ -1051,7 +1230,11 @@ function bind() {
     $('#btnCopyPac').onclick = () => copy(state.pac || (location.origin + '/ui/pac'));
   }
   if ($('#btnCopyMcp')) $('#btnCopyMcp').onclick = () => copy(state.mcpConfig || '');
-  if ($('#btnSkill')) $('#btnSkill').onclick = () => window.open('/ui/api/skill', '_blank', 'noopener');
+  if ($('#btnSkill')) $('#btnSkill').onclick = () => {
+    // 下载带凭据的 Skill：文档里的地址要能在对方环境里直接用
+    const url = withToken('/ui/api/skill');
+    window.open(url, '_blank', 'noopener');
+  };
   if ($('#btnBundle')) $('#btnBundle').onclick = exportBundle;
   if ($('#btnReloadCaps')) $('#btnReloadCaps').onclick = loadExtensions;
   if ($('#peerFile')) $('#peerFile').onchange = e => {
@@ -1169,6 +1352,15 @@ async function loadAgent() {
     const text = JSON.stringify(d.config, null, 2);
     $('#mcpConfig').textContent = text;
     state.mcpConfig = text;
+    // 同机 / 跨机器两个地址都摆出来：粘贴到别的 Agent 运行时要用带凭据的那个，
+    // 只写死 127.0.0.1 的配置粘到别处必然连不上。
+    const box = $('#mcpAddrs');
+    if (box) {
+      box.innerHTML = `
+        <div class="addr-row"><span>同机使用</span><b>${esc(d.local_api || '—')}</b></div>
+        <div class="addr-row"><span>跨机器使用</span><b>${esc(d.remote_api || '—')}</b></div>
+        <p class="hint" style="margin-top:8px">跨机器地址已带访问凭据，换台电脑、换个 Agent 运行时照样能连。凭据失效后到「分发 → 对外供应」轮换钥匙，再回来重新复制一次。</p>`;
+    }
     $('#mcpTools').innerHTML = (d.tools || []).map(t => `
       <div class="tool-card">
         <code>${esc(t)}</code>
@@ -1316,9 +1508,7 @@ async function loadMeta() {
   adoptTokenFromUrl();   // 必须在第一个请求之前：否则带 ?token 的链接仍会先吃一个 401
   loadUI();
   bind();
-  bindSourceActions();
-  $('#btnFeedAdd').onclick = addFeed;
-  $('#btnSourceAdd').onclick = addSource;
+  bindSourceActions();   // 「添加订阅/添加抓取源」按钮在这里绑内联表单
   setView(location.hash.slice(1) || 'overview', false);
   loadMeta();
   loadState().catch(e => toast('无法连接控制台服务：' + e.message, 'bad'));

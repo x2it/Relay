@@ -40,12 +40,35 @@ def test_no_hardcoded_colors_in_table_tags():
 
 
 def test_web_light_theme_declares_every_color_token():
-    """Web 端浅色主题漏声明变量时，会悄悄沿用深色值（发灰、看不清）。"""
-    css = (Path(__file__).resolve().parents[1] / "console/web/style.css").read_text(encoding="utf-8")
+    """浅色主题漏声明变量时，会悄悄沿用深色值（发灰、看不清）。
+
+    颜色令牌的唯一真相是 assets/design/tokens.json（docs/04 §3.1），
+    生成的 tokens.css 里深浅两套必须一一对应。所以校验源头，
+    而不是校验某一份生成产物——源头错了，产物必然跟着错。
+    """
+    import json
+    from pathlib import Path
+    tokens_path = Path(__file__).resolve().parents[1] / "assets" / "design" / "tokens.json"
+    data = json.loads(tokens_path.read_text(encoding="utf-8"))
+    dark = set(data["color"]["dark"])
+    light = set(data["color"]["light"])
+    assert dark, "深色令牌为空"
+    missing = dark - light
+    assert not missing, f"浅色主题缺颜色令牌：{sorted(missing)}"
+    extra = light - dark
+    assert not extra, f"浅色主题多出深色没有的令牌：{sorted(extra)}"
+
+    # 生成产物也要同步：tokens.css 的深浅两套变量名必须一致
+    css_path = Path(__file__).resolve().parents[1] / "console" / "web" / "tokens.css"
+    css = css_path.read_text(encoding="utf-8")
     root = re.search(r":root\s*\{(.*?)\}", css, re.S).group(1)
-    light = re.search(r'\[data-theme="light"\]\s*\{(.*?)\}', css, re.S).group(1)
+    light_css = re.search(r'\[data-theme="light"\]\s*\{(.*?)\}', css, re.S).group(1)
     rv = set(re.findall(r"(--[\w-]+)\s*:", root))
-    lv = set(re.findall(r"(--[\w-]+)\s*:", light))
-    structural = {"--font", "--mono", "--r-sm", "--r-md", "--r-lg", "--r-xl"}
-    missing = {v for v in rv - lv if v not in structural}
-    assert not missing, f"浅色主题缺颜色变量：{sorted(missing)}"
+    lv = set(re.findall(r"(--[\w-]+)\s*:", light_css))
+    structural = {"--font", "--mono", "--r-sm", "--r-md", "--r-lg", "--r-xl", "--r-pill",
+                  "--sp-xs", "--sp-sm", "--sp-md", "--sp-lg", "--sp-xl", "--sp-2xl",
+                  "--size-control", "--size-control-compact", "--size-control-touch",
+                  "--size-row", "--size-icon", "--size-icon-sm",
+                  "--dur-fast", "--dur-base", "--dur-slow", "--dur-ease"}
+    missing_css = {v for v in rv - lv if v not in structural}
+    assert not missing_css, f"tokens.css 浅色主题缺颜色变量：{sorted(missing_css)}"

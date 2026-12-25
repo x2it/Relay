@@ -22,9 +22,9 @@ def test_mask_url_hides_token_in_path():
 
 
 def test_redact_text_masks_credentials():
-    line = "connect uuid=3a7874a3-164b-465e-b595-481c5fdfa1c7 password=secret123 failed"
+    line = "connect uuid=00000000-0000-4000-8000-000000000001 password=secret123 failed"
     out = redact.redact_text(line)
-    assert "3a7874a3-164b-465e-b595-481c5fdfa1c7" not in out
+    assert "00000000-0000-4000-8000-000000000001" not in out
     assert "secret123" not in out
 
 

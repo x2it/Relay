@@ -34,10 +34,15 @@ def find_subscription() -> str | None:
     env = os.environ.get("RELAY_SUB")
     if env and Path(env).exists():
         return env
-    for cand in (
-        ROOT / "fixtures" / "sub_clash.yaml",
-        Path("/root/.codebuddy/artifact/2f8a7d30-9c21-4f0b-1da3-867c38f0c000/e2e/sub_clash.yaml"),
-    ):
-        if cand.exists():
-            return str(cand)
+    cand = ROOT / "fixtures" / "sub_clash.yaml"
+    if cand.exists():
+        return str(cand)
+    # 沙箱兜底：扫 ~/.codebuddy/artifact 下的 e2e 快照（会话目录名是随机 UUID，
+    # 不能硬编码——换一台机器必然失效）。仅取第一个命中项。
+    import glob as _glob
+    for pat in ("/root/.codebuddy/artifact/*/e2e/sub_clash.yaml",
+                "~/.codebuddy/artifact/*/e2e/sub_clash.yaml"):
+        hits = sorted(_glob.glob(os.path.expanduser(pat)))
+        if hits:
+            return hits[0]
     return None

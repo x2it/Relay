@@ -740,7 +740,7 @@ def build(target: str, proxies: List[Dict], *, only_alive: bool = True,
 
 
 def subscription_url(host: str, port: int, target: str, token: str = "",
-                     **opts) -> str:
+                     scheme: str = "http", **opts) -> str:
     """拼出可直接粘贴进第三方客户端的订阅地址（参数名对客户端友好）。"""
     q = {"target": target}
     if token:
@@ -756,7 +756,12 @@ def subscription_url(host: str, port: int, target: str, token: str = "",
         if isinstance(value, bool):
             value = 1 if value else 0
         q[name] = value
-    return f"http://{host}:{port}/sub?{urlencode(q)}"
+    try:
+        port_num = int(port)
+    except (TypeError, ValueError):
+        port_num = 0
+    authority = f"{host}:{port_num}" if port_num and port_num not in (80, 443) else host
+    return f"{scheme}://{authority}/sub?{urlencode(q)}"
 
 
 def all_targets() -> List[Dict[str, str]]:

@@ -23,7 +23,7 @@ import sys
 
 # 应用基础信息
 APP_NAME = "Relay"
-APP_VERSION = "3.5.1"
+APP_VERSION = "3.6.0"
 
 # ---------- 出品方身份（唯一来源：标题栏、顶栏署名、关于卡、Web 页脚都读这里） ----------
 BRAND_NAME = "知行工作室"
@@ -54,7 +54,9 @@ if getattr(sys, "frozen", False):
 else:
     _BASE = os.path.dirname(os.path.abspath(__file__))
 
-DATA_DIR = os.path.join(_BASE, "data")
+# 部署隔离：设置 RELAY_DATA_DIR 可把状态文件放到独立目录，
+# 便于线上实例与本机数据分开，不误带本机订阅凭据。默认仍是项目下的 data/。
+DATA_DIR = os.environ.get("RELAY_DATA_DIR") or os.path.join(_BASE, "data")
 os.makedirs(DATA_DIR, exist_ok=True)
 
 # 代理列表持久化文件
@@ -87,72 +89,98 @@ FETCH_WORKERS = 6            # 并发抓取源数
 FETCH_RETRIES = 2            # 单源失败重试次数
 
 # ---------- terminal 暗色主题（对齐 Android Theme.kt） ----------
-COLOR_BG = "#0F1216"              # 页面底：深灰黑
-COLOR_CARD = "#171B21"            # 卡片底：深灰
+# 色板来自 assets/design/tokens.json（跨端唯一真相），由 tools/gen_tokens.py 生成到
+# ui/tokens.py。桌面/Web/Android 三端读同一份定义，因此不会出现「一端改色、另一端没改」
+# 的割裂感。需要改色：改 tokens.json 后重跑 python3 tools/gen_tokens.py。
+try:
+    from ui.tokens import THEME_TOKENS as _TOKENS
+except Exception:  # 冻结打包或未生成时退回内置值，不让应用起不来
+    _TOKENS = {}
+
+_COLOR_BG = "#0F1216"
+COLOR_CARD = "#171B21"
 COLOR_BAR = "#0F1216"
-COLOR_HOVER = "#1F242B"           # 次级底
-COLOR_PRIMARY = "#6B8AFF"         # 主色：蓝紫
-COLOR_PRIMARY_HOVER = "#5A7AFF"   # 主色按下/悬停
-COLOR_PRIMARY_SOFT = "#263258"    # 主色淡底
-COLOR_PRIMARY_DARK = "#2F5BD6"    # 主色深（按钮 hover 深一档）
-COLOR_ON_PRIMARY = "#FFFFFF"      # 主色上的文字
+COLOR_HOVER = "#1F242B"
+COLOR_PRIMARY = "#6B8AFF"
+COLOR_PRIMARY_HOVER = "#5A7AFF"
+COLOR_PRIMARY_SOFT = "#263258"
+COLOR_PRIMARY_DARK = "#2F5BD6"
+COLOR_ON_PRIMARY = "#FFFFFF"
 COLOR_DANGER = "#D64545"
 COLOR_DANGER_HOVER = "#B93B3B"
-COLOR_DANGER_STRONG = "#E5484D"   # 停止/关闭等强警示红
+COLOR_DANGER_STRONG = "#E5484D"
 COLOR_DANGER_STRONG_HOVER = "#C93A3F"
-COLOR_TEXT = "#E7E9EC"            # 主文字：接近白
-COLOR_TEXT_MUTED = "#9AA2AC"      # 次文字：中性灰
-COLOR_TEXT_FAINT = "#6B7280"      # 更弱辅助
-COLOR_BORDER = "#2C323B"          # 描边：深灰
-COLOR_ROW_ALT = "#1B2129"          # 斑马行：必须和卡片底拉开一档，否则整片黑看不出行
+COLOR_TEXT = "#E7E9EC"
+COLOR_TEXT_MUTED = "#9AA2AC"
+COLOR_TEXT_FAINT = "#6B7280"
+COLOR_BORDER = "#2C323B"
+COLOR_ROW_ALT = "#1B2129"
 COLOR_ROW_HOVER = "#1F242B"
-COLOR_GOOD = "#2BA47A"            # 可用绿（降饱和）
-COLOR_BAD = "#D64545"             # 不可用红
-COLOR_WARN = "#D9822B"            # 警告橙
+COLOR_GOOD = "#2BA47A"
+COLOR_BAD = "#D64545"
+COLOR_WARN = "#D9822B"
 
 # ---------- 主题系统：暗色(默认) / 浅色，运行时可切换 ----------
-_THEMES = {
-    "dark": {
-        "COLOR_BG": "#0F1216", "COLOR_CARD": "#171B21", "COLOR_BAR": "#0F1216",
-        "COLOR_HOVER": "#1F242B",
-        "COLOR_PRIMARY": "#6B8AFF", "COLOR_PRIMARY_HOVER": "#5A7AFF",
-        "COLOR_PRIMARY_SOFT": "#263258", "COLOR_PRIMARY_SOFT_HOVER": "#2E3D6E",
-        "COLOR_PRIMARY_DARK": "#2F5BD6", "COLOR_ON_PRIMARY": "#FFFFFF",
-        "COLOR_DANGER": "#D64545", "COLOR_DANGER_HOVER": "#B93B3B",
-        "COLOR_DANGER_STRONG": "#E5484D", "COLOR_DANGER_STRONG_HOVER": "#C93A3F",
-        "COLOR_TEXT": "#E7E9EC", "COLOR_TEXT_MUTED": "#9AA2AC",
-        "COLOR_TEXT_FAINT": "#6B7280", "COLOR_BORDER": "#2C323B",
-        "COLOR_ROW_ALT": "#1B2129", "COLOR_ROW_HOVER": "#232A33",
-        # 滚动条：握把必须比轨道亮一档，否则等于"隐形滚动条"（数据量大时最要命）
-        "COLOR_SCROLL": "#3E4653", "COLOR_SCROLL_TRACK": "#12161B",
-        "COLOR_GOOD": "#2BA47A", "COLOR_BAD": "#D64545", "COLOR_WARN": "#D9822B",
-        "COLOR_ENTRY_BG": "#1B2027", "COLOR_MENU_BG": "#171B21",
-        "COLOR_SCROLL_HOVER": "#6B8AFF",
-    },
-    "light": {
-        # 严格色阶（和 dark 语义一一对应，不混色）：
-        # BG=页面底（最浅）→ BAR=导航条/标题栏 → CARD=卡片容器（比 BG 白+细描边）→ HOVER=悬停行
-        "COLOR_BG": "#F7F9FC", "COLOR_CARD": "#FFFFFF", "COLOR_BAR": "#EEF2F7",
-        "COLOR_HOVER": "#EEF2F7",
-        # 主色：不刺眼的商务蓝（比 dark 降一档饱和，保持克制）
-        "COLOR_PRIMARY": "#3A63E0", "COLOR_PRIMARY_HOVER": "#2E53C9",
-        "COLOR_PRIMARY_SOFT": "#E1EAFF", "COLOR_PRIMARY_SOFT_HOVER": "#D1DDFD",
-        "COLOR_PRIMARY_DARK": "#2747B8", "COLOR_ON_PRIMARY": "#FFFFFF",
-        # 警示色：红/橙保持不调整（语义色要明确）
-        "COLOR_DANGER": "#D64545", "COLOR_DANGER_HOVER": "#B93B3B",
-        "COLOR_DANGER_STRONG": "#E5484D", "COLOR_DANGER_STRONG_HOVER": "#C93A3F",
-        # 文字：深→浅三级，严格单调递减（不做跳色）
-        "COLOR_TEXT": "#1A1F26", "COLOR_TEXT_MUTED": "#5B6472",
-        "COLOR_TEXT_FAINT": "#949DA9",
-        # 描边：只比 CARD 深半档（细腻不突出）
-        "COLOR_BORDER": "#E1E6EE",
-        "COLOR_ROW_ALT": "#F3F6FA", "COLOR_ROW_HOVER": "#EEF2F7",
-        "COLOR_SCROLL": "#C3CBD8", "COLOR_SCROLL_TRACK": "#EEF2F7",
-        "COLOR_GOOD": "#1E9E6A", "COLOR_BAD": "#D64545", "COLOR_WARN": "#D9822B",
-        "COLOR_ENTRY_BG": "#FFFFFF", "COLOR_MENU_BG": "#FFFFFF",
-        "COLOR_SCROLL_HOVER": "#3A63E0",
-    },
-}
+# 色板从 ui/tokens.py（由 assets/design/tokens.json 生成）读入，与 Web 端
+# console/web/tokens.css、Android colors.xml 出自同一份定义。
+def _build_themes():
+    """把生成的主题令牌映射成桌面端需要的 COLOR_* 键。
+
+    桌面端有些键是 Web/Android 没有的（滚动条、菜单、行斑马），这些保留原有
+    手工值；共享语义的键（背景/卡片/主色/文字/描边/语义色）一律取令牌，
+    这样四端改一处就一起变。
+    """
+    base = {
+        "dark": {
+            "COLOR_SCROLL": "#3E4653", "COLOR_SCROLL_TRACK": "#12161B",
+            "COLOR_SCROLL_HOVER": "#6B8AFF",
+            "COLOR_ENTRY_BG": "#1B2027", "COLOR_MENU_BG": "#171B21",
+            "COLOR_ROW_ALT": "#1B2129", "COLOR_ROW_HOVER": "#232A33",
+            "COLOR_DANGER_STRONG": "#E5484D", "COLOR_DANGER_STRONG_HOVER": "#C93A3F",
+            "COLOR_PRIMARY_DARK": "#2F5BD6",
+        },
+        "light": {
+            "COLOR_SCROLL": "#C3CBD8", "COLOR_SCROLL_TRACK": "#EEF2F7",
+            "COLOR_SCROLL_HOVER": "#3A63E0",
+            "COLOR_ENTRY_BG": "#FFFFFF", "COLOR_MENU_BG": "#FFFFFF",
+            "COLOR_ROW_ALT": "#F3F6FA", "COLOR_ROW_HOVER": "#EEF2F7",
+            "COLOR_DANGER_STRONG": "#E5484D", "COLOR_DANGER_STRONG_HOVER": "#C93A3F",
+            "COLOR_PRIMARY_DARK": "#2747B8",
+        },
+    }
+    # 令牌名 → 桌面 COLOR_* 名
+    mapping = {
+        "bg": "COLOR_BG", "surface": "COLOR_CARD", "surface_2": "COLOR_HOVER",
+        "surface_3": "COLOR_ROW_HOVER",
+        "border": "COLOR_BORDER", "divider": "COLOR_ROW_ALT",
+        "text": "COLOR_TEXT", "text_muted": "COLOR_TEXT_MUTED",
+        "text_faint": "COLOR_TEXT_FAINT",
+        "primary": "COLOR_PRIMARY", "primary_hover": "COLOR_PRIMARY_HOVER",
+        "primary_soft": "COLOR_PRIMARY_SOFT",
+        "primary_soft_hover": "COLOR_PRIMARY_SOFT_HOVER",
+        "on_primary": "COLOR_ON_PRIMARY",
+        "danger": "COLOR_DANGER", "danger_hover": "COLOR_DANGER_HOVER",
+        "success": "COLOR_GOOD", "warn": "COLOR_WARN",
+    }
+    out = {}
+    for theme, extra in base.items():
+        d = dict(extra)
+        src = (_TOKENS or {}).get(theme) or {}
+        for token, key in mapping.items():
+            # ui/tokens.py 里的键是 COLOR_<TOKEN>（如 COLOR_SURFACE_2）
+            val = src.get("COLOR_" + token.upper())
+            if val:
+                d[key] = val
+        # 导航条与页面底同色（桌面端原本如此），保持不变
+        d["COLOR_BAR"] = d["COLOR_BG"]
+        # 斑马行：比卡片底深/浅一档，保证表格能看清行
+        d["COLOR_ROW_ALT"] = d.get("COLOR_ROW_ALT", d["COLOR_HOVER"])
+        d["COLOR_BAD"] = d["COLOR_DANGER"]
+        out[theme] = d
+    return out
+
+
+_THEMES = _build_themes()
 
 
 class _Theme:

@@ -1,0 +1,85 @@
+/* 本文件由 tools/gen_tokens.py 生成，请勿手改。
+   源：assets/design/tokens.json（唯一真相）。改色请改源后重跑生成器。 */
+
+:root {
+  --bg: #0F1216;
+  --surface: #171B21;
+  --surface-2: #1F242B;
+  --surface-3: #232A33;
+  --border: #2C323B;
+  --divider: #1F242B;
+  --text: #E7E9EC;
+  --text-muted: #9AA2AC;
+  --text-faint: #6B7280;
+  --primary: #6B8AFF;
+  --primary-hover: #5A7AFF;
+  --primary-press: #4A6BE0;
+  --primary-soft: #263258;
+  --primary-soft-hover: #2E3D6E;
+  --on-primary: #FFFFFF;
+  --success: #2BA47A;
+  --success-soft: #1B3A30;
+  --warn: #D9822B;
+  --warn-soft: #3A2A17;
+  --danger: #D64545;
+  --danger-hover: #B93B3B;
+  --danger-soft: #3A1E1E;
+  --info: #3E8FB0;
+  --info-soft: #1B2E38;
+  --shadow: #000000;
+  --overlay: #05070A;
+
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 20px;
+  --r-pill: 999px;
+  --sp-xs: 4px;
+  --sp-sm: 8px;
+  --sp-md: 12px;
+  --sp-lg: 16px;
+  --sp-xl: 24px;
+  --sp-2xl: 32px;
+  --size-control: 34px;
+  --size-control-compact: 28px;
+  --size-control-touch: 44px;
+  --size-row: 32px;
+  --size-icon: 20px;
+  --size-icon-sm: 16px;
+  --dur-fast: 120ms;
+  --dur-base: 160ms;
+  --dur-slow: 200ms;
+  --dur-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --dur-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Source Han Sans SC", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+[data-theme="light"] {
+  --bg: #F7F9FC;
+  --surface: #FFFFFF;
+  --surface-2: #EEF2F7;
+  --surface-3: #E4E9F1;
+  --border: #E1E6EE;
+  --divider: #EDEFF5;
+  --text: #1A1F26;
+  --text-muted: #5B6472;
+  --text-faint: #949DA9;
+  --primary: #3A63E0;
+  --primary-hover: #2E53C9;
+  --primary-press: #2747B8;
+  --primary-soft: #E1EAFF;
+  --primary-soft-hover: #D1DDFD;
+  --on-primary: #FFFFFF;
+  --success: #1E9E6A;
+  --success-soft: #DDF3EA;
+  --warn: #B45409;
+  --warn-soft: #FBEEDC;
+  --danger: #C93A3F;
+  --danger-hover: #B93B3B;
+  --danger-soft: #FBE4E4;
+  --info: #2563EB;
+  --info-soft: #E1EBFD;
+  --shadow: #1A1F26;
+  --overlay: #1A1F26;
+}

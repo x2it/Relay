@@ -1,15 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 进入箭头：向右 -->
+<!-- 由 tools/gen_tokens.py 生成，请勿手改 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path
-        android:strokeColor="@android:color/white"
-        android:fillColor="@android:color/transparent"
-        android:strokeWidth="1.8"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M9,6 L15.5,12 L9,18"/>
+    android:viewportHeight="24"
+    android:tint="@color/relay_icon">
+    <path android:fillColor="@android:color/transparent" android:strokeColor="@android:color/white" android:strokeWidth="1.75" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="m9 6 6 6-6 6"/>
 </vector>
