@@ -2333,6 +2333,11 @@ class MainWindow:
             # 站点打不开时自动换出口：用户只管点，不管配置
             self.server.on_egress_fail = self._on_egress_fail
             self.server.start()
+        except PermissionError as e:
+            # 绑了局域网地址却没口令：这不是"端口被占用"，别让用户去改端口
+            ui_notify.error("启动失败", str(e))
+            self.server = None
+            return
         except OSError as e:
             ui_notify.error("启动失败", f"端口 {port} 可能被占用\n{e}")
             self.server = None
