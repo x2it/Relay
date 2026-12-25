@@ -9,6 +9,20 @@
 **Relay** is a free proxy toolbox: fetch from open sources, validate in layers, forward through a local HTTP proxy or a VPN tunnel. Windows desktop, Web console and Android, one engine.
 
 
+## 下载
+
+装包在 [Releases](https://github.com/x2it/Relay/releases/latest) 里，下面两条是**固定直链**，永远指向最新一版（文件名不带版本号，所以链接不会过期）：
+
+| 平台 | 直接下载 | 大小 | 跑起来需要 |
+|---|---|---|---|
+| Windows 10/11 x64 | [`Relay-win64.zip`](https://github.com/x2it/Relay/releases/latest/download/Relay-win64.zip) | ~50MB | 解压即用，包内自带 `sing-box.exe`，不需要装 Python |
+| Android 8.0+ | [`Relay-android.apk`](https://github.com/x2it/Relay/releases/latest/download/Relay-android.apk) | ~40MB | 直接安装；签名固定，可直接覆盖升级 |
+
+同一页面另有带版本号的 `Relay-<版本>-*.zip/apk` 与对应 `.sha256`，需要留档或核对时用那一份。
+校验：`certutil -hashfile Relay-win64.zip SHA256`（Windows）/ `sha256sum`（Linux/macOS）。
+
+源码就在这个仓库里：桌面端在根目录（`main.py`），Android 在 `android/`，Web 控制台在 `console/`。
+
 ## 安全与合规
 
 - 控制台默认只监听 `127.0.0.1`；绑定外部地址必须设置访问口令，否则启动即失败。
@@ -23,11 +37,13 @@
 
 ## 版本
 
-| 版本 | 平台 | 路径 | 当前版本 |
-|------|------|------|------|
-| Relay Desktop | Windows 桌面 | 根目录 | v3.8.1 | TUN 参数以内核 `openTun(TunOptions)` 为唯一来源（对齐 Hiddify / 官方 SFA）；`with_clash_api` 编进内核，换出口只切 selector |
-| v3.7.2 |
-| Relay Android | Android | `android/` | v3.8.1（源码版本） |
+| 目标 | 平台 | 源码位置 | 版本 |
+|------|------|----------|------|
+| Relay Desktop | Windows 桌面 | 根目录（`main.py`） | v3.8.1 |
+| Relay Android | Android | `android/` | v3.8.1 |
+| Relay Console | Web 控制台 / HTTP API / CLI·MCP | `console/`、`relayctl/` | 随桌面端一致 |
+
+安装包见上「下载」；逐版改了什么见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ### 三端能力对照
 
@@ -57,8 +73,7 @@ Python + tkinter。抓取、验证、转发、订阅导出、Web 控制台都在
 
 ### 下载（Windows）
 
-到 [Releases](../../releases/latest) 取 `Relay-<版本>-win64.zip`：解压后直接运行 `Relay.exe`，
-压缩包内已带 `bin\sing-box.exe` 内核，无需另装 Python 或依赖。
+见文首[下载](#下载)：`Relay-win64.zip` 解压后直接运行 `Relay.exe`，包内已带 `bin\sing-box.exe` 内核，无需另装 Python 或依赖。
 
 > 首次启动会自己监听 `127.0.0.1:8888`；点「一键流程」抓取并验证节点后，
 > 浏览器代理指向该地址即可使用，或点顶栏「系统代理」让整机生效。
@@ -127,28 +142,17 @@ pip install -r requirements.txt
 python main.py
 ```
 
-> 当前桌面版 **v3.8.1**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)，这里只放最近三版的一句话。
+> 当前桌面版 **v3.8.1**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)，这里只留最近三版。
 
 | 版本 | 一句话 |
 |---|---|
-| v3.7.7 | 对齐 Hiddify / 官方 SFA 的成熟路径：`tun.auto_route=true`，地址/MTU/DNS/路由全部由内核算好后经 `openTun(TunOptions)` 交给宿主，宿主照单建 VpnService（不再自带第二份参数）；内核编入 `with_clash_api`，换出口改走本地控制口只切 selector、零重建 |
-| v3.7.6 | 出口由 selector 承担（换节点只改指向，不重建 TUN）；指纹按集合计算不看顺序、重复启动幂等、「维持」要连续两次不达标才换 —— 修「连上就一直脱机」 |
-| v3.7.5 | 智能模式真正分流：CN 域名/IP（`geosite-cn` / `geoip-cn` 规则集，随包发布）在内核里直连、CN 域名交国内解析器回答，海外才走节点；修「连上之后连 www.baidu.com 都打不开」 |
-| v3.7.4 | 连接中禁止重载内核（真机日志显示 4 分钟重载 62 次，每次重建 TUN，于是「一连上就断网」）；连接时一次性把候选池部署进内核，连接后探测不再动内核 |
-| v3.7.3 | 连接与探测彻底分家：连接不再把内核缩成单节点、测速验证不再借 2080（当前出口）代测、tun fd 每次重建（不再复用失效 fd）、IPv6 与 QUIC 显式拒绝不再黑洞 |
-| v3.7.2 | 锁定的死节点两次失败即让位（不再让浏览器一直 ERR_TUNNEL_CONNECTION_FAILED）；开站自检移出 UI 线程（不再「未响应」）；Android 双栈 TUN 收编 IPv6 |
-| v3.7.2 | ① 覆盖安装后自动接管旧进程（旧程序占着单实例锁时结束它），界面版本号立刻是新的；② 安卓 libbox 默认编入 `with_gvisor`，TUN 入站才建得起来；③ tun 入站只在 VPN 服务运行时注入，探测不再被 `ProxyVpnService 未运行` 废掉 |
-| v3.6.3 | 写盘改原子写、系统代理强杀后可自愈、失败留痕（诊断第 7 节）；智能模式改「默认直连、境外才走节点」并双向兜底；检测/抓取可随时停止；不再弹黑色命令行窗口；exe 版本资源与界面同源 |
-| v3.6.2 | 节点表头与单元格统一对齐；「达标」改「可用」并就地解释；国家/来源可筛选；新增「补全国家」；明文代理测速不再恒为「未测得」 |
-| v3.6.1 | Android 出站改 IPv4 优先（修「隧道已连接却打不开网页」）；DNS 加备用上游 |
-| v3.6.0 | 四端共用一套设计令牌与图标源（`assets/` + 生成器），Web/桌面/Android 不再各写一遍色值；新增无界面服务端入口 `cloud_serve.py`；修 Android TUN 组包与接口上报 |
-| v3.5.0 | 桌面端补齐「对外供应」；三端能力对照入 README；文档 15 篇收成 6 篇 |
-| v3.4.0 | 新增「对外供应」（把本机节点池当订阅给出去）；出口自检与快筛改 POST；修控制台查询串解析 |
-| v3.3.36 | 修 `error_res` 参数位错用（409/404 一律变 400）；抓取源改部分更新；来源编辑不再用浏览器弹窗 |
+| v3.8.1 | 品牌与图标收成一份源：渐变方圆形 + 几何 R 的母版生成 ico / favicon / Android 三层自适应图标；14 个手写 Android 图标迁回 `assets/icons`，52 个字形四端同源 |
+| v3.8.0 | 把「看着能用其实没用」的地方改成真的：控制台排序真正实现（此前忽略 `sort` 参数）、桌面延迟/速度列尊重方向、安卓排序补并列兜底与数据不足提示；删掉只存不读的 `keepTopN` |
+| v3.7.7 | TUN 参数以内核 `openTun(TunOptions)` 为唯一来源（对齐 Hiddify / 官方 SFA）；`tun.auto_route=true`、DNS 改 fake-ip，修「连上就整机脱机」 |
 
-更早的版本（v3.3.24 起）在 [`CHANGELOG.md`](CHANGELOG.md) 与 [Releases](https://github.com/x2it/Relay/releases) 里。
+更早的版本（3.7.6 及以前）在 [`CHANGELOG.md`](CHANGELOG.md) 里，不在这里复述——同一段历史写两遍必然对不上。
 
-### 测试
+## 测试
 
 ```bash
 pip install -r requirements-dev.txt
@@ -187,9 +191,9 @@ Kotlin + Compose。同一份能力的手机形态：抓取、验证、一键连 
 - **节点导入**：订阅解析、二维码扫描、分享链接
 - **正式签名**：release APK 使用独立 keystore 签名（keystore 不入库）
 
-### 下载
+### 下载（Android）
 
-前往 [Releases](../../releases) 下载最新 APK。
+见文首[下载](#下载)：`Relay-android.apk` 直接安装，签名固定，可覆盖升级旧版本。
 
 ### 技术栈
 
