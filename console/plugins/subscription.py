@@ -236,12 +236,14 @@ def apply(ctx, config):
                         [("Cache-Control", "no-store")])
 
     ctx.effect(lambda: router.add("GET", "/sub", sub), lambda off: off())
-    def share_state(c):
-        """对外供应的现状：能不能被外部取、链接长什么样、被取过几次。"""
+    def _share_payload(hdrs):
+        """对外供应的现状：能不能被外部取、链接长什么样、被取过几次。
+
+        抽成纯函数：HTTP 路由与能力注册表（CLI / MCP / 控制台）读同一份，
+        不会出现「网页上能看、CLI 里看不到」的两套实现。"""
         from core import netinfo, subserve
 
         s = app.settings or {}
-        hdrs = c.get("headers") or {}
         forwarded_https = (hdrs.get("x-forwarded-proto") or "").lower() == "https"
         scheme = "https" if forwarded_https else "http"
         port = 443 if forwarded_https else int(s.get("port") or s.get("local_port") or 8888)
@@ -258,7 +260,7 @@ def apply(ctx, config):
                 url = publicurl.with_credentials(url, app)
                 items.append({"target": tid, "name": core_sub.TARGETS[tid][0],
                               "url": url})
-        return json_res({
+        return {
             "enabled": subserve.enabled(),
             "key": key,
             "has_key": bool(key),
@@ -267,7 +269,10 @@ def apply(ctx, config):
                 not netinfo.is_loopback(host) and netinfo.listens_lan(bound)),
             "urls": items,
             "stats": subserve.stats(),
-        })
+        }
+
+    def share_state(c):
+        return json_res(_share_payload(c.get("headers") or {}))
 
     def share_toggle(c):
         from core import subserve
@@ -285,6 +290,49 @@ def apply(ctx, config):
         if body.get("rotate"):
             subserve.rotate()
         return share_state(c)
+
+    from core import capabilities as caps
+
+    def cap_subshare(args, _ctx):
+        return _share_payload({})
+
+    def cap_subshare_set(args, _ctx):
+        from core import subserve
+        if "enabled" in args and args["enabled"] is not None:
+            subserve.set_enabled(bool(args["enabled"]))
+            if args["enabled"]:
+                subserve.get_key()
+        if args.get("rotate"):
+            subserve.rotate()
+        return _share_payload({})
+
+    def _add(cap):
+        try:
+            caps.REGISTRY.add(cap)
+        except ValueError:
+            pass
+
+    _add(caps.Capability(
+        id="relay.subshare", title="对外供应", desc="把节点池当订阅对外供应的开关、钥匙、地址与取用次数",
+        kind="query", handler=cap_subshare,
+        surfaces=("http", "cli", "mcp", "ui"),
+        schema={"type": "object", "properties": {}},
+        ui=[{"type": "stats", "fields": [
+                {"key": "enabled", "label": "开关"},
+                {"key": "reachable", "label": "外部可达"},
+                {"key": "stats.hits", "label": "取用次数"},
+                {"key": "stats.last_at", "label": "最近取用"}]}],
+        tags=("subs",)))
+    _add(caps.Capability(
+        id="relay.subshare.set", title="设置对外供应", desc="开关对外供应；rotate=true 换钥匙（旧链接立刻失效）",
+        kind="action", handler=cap_subshare_set,
+        surfaces=("http", "cli", "mcp"),
+        schema={"type": "object", "properties": {
+            "enabled": {"type": "boolean"},
+            "rotate": {"type": "boolean", "default": False}}},
+        annotations={"readOnlyHint": False, "destructiveHint": False,
+                     "idempotentHint": False, "openWorldHint": False},
+        tags=("subs",)))
 
     ctx.effect(lambda: router.add("GET", "/api/sub/share", share_state), lambda off: off())
     ctx.effect(lambda: router.add("POST", "/api/sub/share", share_toggle), lambda off: off())

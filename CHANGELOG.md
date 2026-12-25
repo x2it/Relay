@@ -2,6 +2,29 @@
 
 按版本倒序。每一版只写「改了什么、为什么」，不写宣传语。
 
+## v3.8.0
+这一版只做一件事：**把「看着能用、其实没用」的地方全部变成真的**。
+
+### 1. 排序：三端此前都不真
+| 位置 | 之前 | 现在 |
+|---|---|---|
+| 控制台 `relay.nodes` | 下拉有 5 个选项，后端 `_rows()` 直接忽略 `sort`，永远按评分排 | 统一走 `core/sorting.py`，5 个键全部实现 |
+| 控制台 schema | 手写 `enum: ["score","latency"]`，与界面对不上 | 由 `core.sorting.SORT_KEYS` 生成，界面选项只能取真实现的键 |
+| 桌面表头 | 「延迟」「速度」两列把方向写死（`reverse` 被忽略），点表头只换箭头不换顺序 | 方向一律听 `_sort_desc`；「可用」列按语义固定为可用优先、组内按延迟 |
+| Android 节点页 | 同一份 `compareBy` 没有并列兜底，全部未测时排序等于原序，且没有任何说明 | 同值按地址兜底；数据不足时列表上方直说「这 35 条都还没测过延迟，顺序是原样」 |
+
+排序规则只有一份：`core/sorting.py`。可用优先、缺数据垫底、方向可翻转、同值按 (协议, 地址, 端口) 稳定。
+
+### 2. 假配置
+- `keepTopN`（智能筛选保留 Top N）：只存不读、界面也没有入口 → 删除。
+- `autoPickTopN`（连接前自动挑的候选数）：设置里能存，代码里被 `val n = 10` 写死 → 改为读用户设置。
+- 新增静态防线 `tests/test_no_fake.py`（11 条）：下拉选项必须真实现、表头列必须有排序分支、每个 `SortKey` 必须有标签和 comparator、设置项必须有人读、引导文案里的按钮必须真的存在、不许有空点击与「敬请期待」式空承诺。
+
+### 3. 视觉与四端对齐
+- 设计令牌 `assets/design/tokens.json` 成为唯一来源，新增完整字阶（`display/title/body/label/caption`，含字号、字重、字距、行高），由 `tools/gen_tokens.py` 生成 `tokens.css` / `ui/tokens.py` / `Tokens.kt` / `colors.xml`；重写暗/亮两套配色（暗色底 `#0C0E12`、主色 `#7C8BFF`；亮色底 `#F5F6F8`、主色 `#3B5BDB`），语义色 success/warn/danger/info 统一。
+- Android `AppTypography` 全部引用字阶令牌；桌面新增 `FONT_FAMILY` / `FONT_MONO` / `FONT_SCALE`，标题与表头按字阶取值。
+- 能力注册表补齐 `relay.subshare` / `relay.subscription` / `relay.bundle` / `relay.fetch` / `relay.sources` 的 ui 面板与 mcp 映射，「对外供应订阅」第一次有了 CLI/MCP/控制台入口（此前只有一条 HTTP 路由）；`tests/test_surface_parity.py` 钉住「声明 ui 必须有块、只读能力必须四端齐、action 必须 http+cli」。
+
 ## v3.7.7
 同一份 CokeCloud 订阅，Hiddify 5.9.15（开源客户端）能正常上网，Relay 不能 —— 说明差别不在节点，在**隧道怎么建**。把 Hiddify 的内核（`hiddify/hiddify-core`，`v2/config/builder.go`）和官方 SFA（`SagerNet/sing-box-for-android`，`VPNService.kt`）放在一起读，差异只有一处，但很关键：
 

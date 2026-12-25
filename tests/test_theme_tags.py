@@ -65,10 +65,25 @@ def test_web_light_theme_declares_every_color_token():
     light_css = re.search(r'\[data-theme="light"\]\s*\{(.*?)\}', css, re.S).group(1)
     rv = set(re.findall(r"(--[\w-]+)\s*:", root))
     lv = set(re.findall(r"(--[\w-]+)\s*:", light_css))
-    structural = {"--font", "--mono", "--r-sm", "--r-md", "--r-lg", "--r-xl", "--r-pill",
-                  "--sp-xs", "--sp-sm", "--sp-md", "--sp-lg", "--sp-xl", "--sp-2xl",
-                  "--size-control", "--size-control-compact", "--size-control-touch",
-                  "--size-row", "--size-icon", "--size-icon-sm",
-                  "--dur-fast", "--dur-base", "--dur-slow", "--dur-ease"}
+    # 非颜色变量（排版/间距/圆角/尺寸/动效）只在 :root 声明一次，不随主题切换；
+    # 这里按令牌源推出来，避免新增阶梯时一个个补白名单。
+    structural = {"--font", "--mono", "--dur-ease"}
+    for k in data["radius"]:
+        if not k.startswith("$"):
+            structural.add("--r-" + k)
+    for k in data["space"]:
+        if not k.startswith("$"):
+            structural.add("--sp-" + k)
+    for k in data["size"]:
+        if not k.startswith("$"):
+            structural.add("--size-" + k.replace("_", "-"))
+    for k in data["motion"]:
+        if not k.startswith("$"):
+            structural.add("--dur-" + k)
+    for name in data.get("type", {}):
+        if name.startswith("$"):
+            continue
+        n = name.replace("_", "-")
+        structural |= {f"--fs-{n}", f"--lh-{n}", f"--fw-{n}", f"--tr-{n}"}
     missing_css = {v for v in rv - lv if v not in structural}
     assert not missing_css, f"tokens.css 浅色主题缺颜色变量：{sorted(missing_css)}"

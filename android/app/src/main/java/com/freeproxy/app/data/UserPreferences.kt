@@ -29,7 +29,6 @@ class UserPreferences(private val ctx: Context) {
         private val KEY_EXCLUDED_APPS = stringSetPreferencesKey("excluded_apps")
         private val KEY_SUGGESTED_EXCLUDED_CHECKED = booleanPreferencesKey("suggested_excluded_checked")
         private val KEY_AUTO_PICK_BEFORE_CONNECT = booleanPreferencesKey("auto_pick_before_connect")
-        private val KEY_KEEP_TOP_N = intPreferencesKey("keep_top_n")
         private val KEY_AUTO_TEST_LEVELS = stringSetPreferencesKey("auto_test_levels")
         private val KEY_AUTO_PICK_TOP_N = intPreferencesKey("auto_pick_top_n")
         private val KEY_RETEST_INTERVAL_MIN = intPreferencesKey("retest_interval_min")
@@ -93,12 +92,6 @@ class UserPreferences(private val ctx: Context) {
     suspend fun setAutoPickBeforeConnect(v: Boolean) =
         ctx.dataStore.edit { it[KEY_AUTO_PICK_BEFORE_CONNECT] = v }
 
-    /** 智能筛选保留 Top N（默认 50，范围 10..300） */
-    val keepTopN: Flow<Int> = ctx.dataStore.data.map {
-        (it[KEY_KEEP_TOP_N] ?: 50).coerceIn(10, 300)
-    }
-    suspend fun setKeepTopN(v: Int) =
-        ctx.dataStore.edit { it[KEY_KEEP_TOP_N] = v.coerceIn(10, 300) }
 
     /** 重测间隔（分钟）：上次验证未超此间隔的代理跳过，默认 30 分钟，范围 5..1440 */
     val retestIntervalMin: Flow<Int> = ctx.dataStore.data.map {

@@ -23,7 +23,7 @@ import sys
 
 # 应用基础信息
 APP_NAME = "Relay"
-APP_VERSION = "3.7.7"
+APP_VERSION = "3.8.0"
 
 # ---------- 出品方身份（唯一来源：标题栏、顶栏署名、关于卡、Web 页脚都读这里） ----------
 BRAND_NAME = "知行工作室"
@@ -215,8 +215,33 @@ THEME_OPTIONS = ["dark", "light"]
 THEME_LABELS = {"dark": "暗色", "light": "浅色"}
 DEFAULT_THEME = "dark"
 
-FONT_FAMILY = "Consolas"          # 等宽：terminal 感
-FONT_SIZE = 10
+# 界面字体与数字字体分开：正文用系统 UI 字体（中文按雅黑渲染，不出「方块感」），
+# 数字/地址/端口用等宽（对齐、好扫读）。字号阶梯来自 assets/design/tokens.json 的
+# type 段（px → pt 取近似整数），与 Web 的 --fs-*、Android 的 Type* 同源。
+FONT_FAMILY = "Microsoft YaHei UI"
+FONT_FAMILY_FALLBACK = "Segoe UI"
+FONT_MONO = "Consolas"            # 数字 / 地址 / 端口 / 日志
+
+
+def _pt(px: str) -> int:
+    """px 字号换算成 tkinter 的 pt（16px ≈ 12pt，取整数避免半像素发虚）。"""
+    try:
+        return max(8, round(float(str(px).replace("px", "")) * 0.75))
+    except (TypeError, ValueError):
+        return 10
+
+
+try:
+    from ui.tokens import TYPE as _TYPE
+except Exception:                             # 未生成时用与令牌一致的兜底值
+    _TYPE = {"display": {"size": "28px"}, "title_l": {"size": "22px"},
+             "title_m": {"size": "17px"}, "title_s": {"size": "15px"},
+             "body": {"size": "15px"}, "body_s": {"size": "13px"},
+             "label": {"size": "13px"}, "caption": {"size": "11px"}}
+
+FONT_SCALE = {name: _pt(spec["size"]) for name, spec in (_TYPE or {}).items()
+              if isinstance(spec, dict) and "size" in spec}
+FONT_SIZE = FONT_SCALE.get("body_s", 10)       # 兼容旧调用点：列表/表格正文
 
 
 # ---------- 内置数据源 ----------

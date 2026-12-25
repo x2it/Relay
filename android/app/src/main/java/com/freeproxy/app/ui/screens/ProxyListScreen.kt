@@ -366,6 +366,7 @@ fun ProxyListScreen(
                             activeFilterCount = activeFilterCount,
                             onToggleFilters = { showFilters = !showFilters },
                             sortKey = state.sortKey,
+                            sortHint = state.sortHint,
                             onSort = onSort,
                         )
                     }
@@ -574,6 +575,7 @@ private fun SearchAndFilterBar(
     activeFilterCount: Int,
     onToggleFilters: () -> Unit,
     sortKey: SortKey,
+    sortHint: String? = null,
     onSort: (SortKey) -> Unit,
 ) {
     var sortExpanded by remember { mutableStateOf(false) }
@@ -648,6 +650,17 @@ private fun SearchAndFilterBar(
                     }
                 }
             }
+        }
+        // 排序能否真的改变顺序，取决于测过多少条。数据不够就直说，
+        // 不能让用户点了之后对着没动的列表猜「是不是按钮坏了」。
+        sortHint?.let { h ->
+            Text(
+                h,
+                color = OnSurfaceDim,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                modifier = Modifier.padding(top = 2.dp),
+            )
         }
     }
 }

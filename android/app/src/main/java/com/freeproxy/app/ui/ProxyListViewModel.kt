@@ -79,6 +79,8 @@ data class ProxyListState(
     val shown: Int = 0,
     /** 列表是否还有更多可加载 */
     val hasMoreItems: Boolean = false,
+    /** 排序是否真的能区分顺序：数据不足时如实提示，不做「看起来排了」的假象 */
+    val sortHint: String? = null,
     /** 库中真实总条数（UI 仅加载前 1500 条轻量投影，避免 CursorWindow 溢出） */
     val dbCount: Int = 0,
 )
@@ -175,6 +177,20 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 com.freeproxy.app.CrashLog.write(appCtx, "列表重排", t)
                 Triple(emptyList<ProxyInfo>(), 0, 0)
             }
+            val measured = when (sk) {
+                SortKey.LATENCY -> filtered.count { it.latencyMs != null }
+                SortKey.SPEED -> filtered.count { it.downloadKbps != null }
+                else -> -1
+            }
+            val hint = when {
+                measured == 0 && sk == SortKey.LATENCY -> "这 ${filtered.size} 条都还没测过延迟，顺序是原样。点「找可用」开始实测。"
+                measured == 0 && sk == SortKey.SPEED -> "这 ${filtered.size} 条都还没测过速度，顺序是原样。点「找可用」开始实测。"
+                measured in 1..1 && sk != SortKey.COMPOSITE && sk != SortKey.NEWEST && sk != SortKey.NAME ->
+                    "只有 1 条测过，排序只能定它在最前，其余保持原序。"
+                measured > 1 && measured < filtered.size / 2 && (sk == SortKey.LATENCY || sk == SortKey.SPEED) ->
+                    "已测 ${measured} 条，其余 ${filtered.size - measured} 条排在后面未参与比较。"
+                else -> null
+            }
             val visible = filtered.take(page)
             ProxyListState(
                 items = visible, busy = bs, progressText = pt, progressPct = pp,
@@ -183,6 +199,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 stage = stg, alive = alv, canCancel = cancelable,
                 hasMore = more, notice = note,
                 total = filtered.size, usable = usable, httpOnly = httpOnly,
+                sortHint = hint,
                 shown = visible.size, hasMoreItems = filtered.size > visible.size,
                 dbCount = dbc,
             )
@@ -229,12 +246,17 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         SortKey.COMPOSITE ->
             compareByDescending<ProxyInfo> { (it.workCount + it.failCount) > 0 }
                 .thenByDescending { compositeScore(it) }
+        // 缺数据垫底；同值按地址兜底。没有兜底时同值行的相对顺序来自数据库
+        // 返回顺序，用户点排序会看到「列表没动」——那是稳定排序，不是没生效，
+        // 但观感就是失败，所以一律给确定的次序。
         SortKey.LATENCY ->
             compareBy<ProxyInfo> { it.latencyMs == null }
                 .thenBy { it.latencyMs ?: Long.MAX_VALUE }
+                .thenBy { it.display().lowercase() }
         SortKey.SPEED ->
             compareBy<ProxyInfo> { it.downloadKbps == null }
                 .thenByDescending { it.downloadKbps ?: 0L }
+                .thenBy { it.display().lowercase() }
         SortKey.NEWEST ->
             compareByDescending { it.createdAt }
         SortKey.NAME ->

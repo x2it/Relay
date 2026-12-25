@@ -21,6 +21,7 @@ val SeedText   = RelayPrimaryDark
 val Surface    = RelayBgDark
 val Surface2   = RelaySurfaceDark
 val Surface3   = RelaySurface2Dark
+val Surface4   = RelaySurface3Dark
 val OnSurface  = RelayTextDark
 val OnSurfaceDim  = RelayTextMutedDark
 val OnSurfaceMute = RelayTextFaintDark
@@ -65,15 +66,37 @@ private val DarkScheme = darkColorScheme(
     error = RelayDangerDark,
 )
 
+/** 令牌里存的是数字字重（700/600/500/400），Compose 侧映射成枚举常量。 */
+private fun fw(weight: Int): FontWeight = when {
+    weight >= 700 -> FontWeight.Bold
+    weight >= 600 -> FontWeight.SemiBold
+    weight >= 500 -> FontWeight.Medium
+    else -> FontWeight.Normal
+}
+
 val AppTypography = Typography(
-    titleLarge   = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
-    titleMedium  = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp),
-    titleSmall   = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-    bodyLarge    = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Normal, lineHeight = 22.sp),
-    bodyMedium   = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Normal, lineHeight = 18.sp),
-    labelLarge   = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium),
-    labelMedium  = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium),
-    labelSmall   = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+    // 全部来自 assets/design/tokens.json 的 type 段（tools/gen_tokens.py 生成），
+    // 与 Web 的 --fs-*/--lh-*、桌面的 ui/tokens.TYPE 同源，不再三端各写一套。
+    displayLarge  = TextStyle(fontSize = TypeDisplaySize, lineHeight = TypeDisplayLine,
+        fontWeight = fw(TypeDisplayWeight), letterSpacing = TypeDisplayTracking),
+    headlineMedium = TextStyle(fontSize = TypeTitleLSize, lineHeight = TypeTitleLLine,
+        fontWeight = fw(TypeTitleLWeight), letterSpacing = TypeTitleLTracking),
+    titleLarge    = TextStyle(fontSize = TypeTitleLSize, lineHeight = TypeTitleLLine,
+        fontWeight = fw(TypeTitleLWeight), letterSpacing = TypeTitleLTracking),
+    titleMedium   = TextStyle(fontSize = TypeTitleMSize, lineHeight = TypeTitleMLine,
+        fontWeight = fw(TypeTitleMWeight), letterSpacing = TypeTitleMTracking),
+    titleSmall    = TextStyle(fontSize = TypeTitleSSize, lineHeight = TypeTitleSLine,
+        fontWeight = fw(TypeTitleSWeight), letterSpacing = TypeTitleSTracking),
+    bodyLarge     = TextStyle(fontSize = TypeBodySize, lineHeight = TypeBodyLine,
+        fontWeight = fw(TypeBodyWeight), letterSpacing = TypeBodyTracking),
+    bodyMedium    = TextStyle(fontSize = TypeBodySSize, lineHeight = TypeBodySLine,
+        fontWeight = fw(TypeBodySWeight), letterSpacing = TypeBodySTracking),
+    labelLarge    = TextStyle(fontSize = TypeLabelSize, lineHeight = TypeLabelLine,
+        fontWeight = fw(TypeLabelWeight), letterSpacing = TypeLabelTracking),
+    labelMedium   = TextStyle(fontSize = TypeBodySSize, lineHeight = TypeBodySLine,
+        fontWeight = fw(TypeBodySWeight)),
+    labelSmall    = TextStyle(fontSize = TypeCaptionSize, lineHeight = TypeCaptionLine,
+        fontWeight = fw(TypeCaptionWeight), letterSpacing = TypeCaptionTracking),
 )
 
 @Composable

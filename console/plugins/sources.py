@@ -185,6 +185,16 @@ def apply(ctx, config):
         kind="query", handler=cap_sources, surfaces=("http", "cli", "mcp", "ui"),
         annotations={"readOnlyHint": True, "openWorldHint": False},
         schema={"type": "object", "properties": {}},
+        ui=[{"type": "stats", "fields": [
+                {"key": "total", "label": "来源总数"},
+                {"key": "enabled", "label": "启用"}]},
+            {"type": "table", "source": "items", "columns": [
+                {"key": "name", "label": "名称"},
+                {"key": "url", "label": "地址", "mono": True},
+                {"key": "parser", "label": "解析器"},
+                {"key": "enabled", "label": "启用"},
+                {"key": "last_status", "label": "上次"},
+                {"key": "last_count", "label": "节点数"}]}],
     ))
 
     ctx.effect(lambda: router.add("GET", "/api/sources", list_route), lambda _=None: None)

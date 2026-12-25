@@ -69,6 +69,14 @@ def gen_web_css(t: dict) -> str:
     out.append(f"  --dur-ease: {t['motion']['ease']};")
     out.append(f"  --font: {t['font']['family']};")
     out.append(f"  --mono: {t['font']['mono']};")
+    for name, spec in t["type"].items():
+        if name.startswith("$"):
+            continue
+        k = name.replace("_", "-")
+        out.append(f"  --fs-{k}: {spec['size']};")
+        out.append(f"  --lh-{k}: {spec['line']};")
+        out.append(f"  --fw-{k}: {spec['weight']};")
+        out.append(f"  --tr-{k}: {spec['tracking']};")
     out.append("}")
     out.append("")
     out.append('[data-theme="light"] {')
@@ -278,6 +286,8 @@ def gen_desktop_py(t: dict) -> str:
         {k: v for k, v in t["space"].items() if not k.startswith("$")}, ensure_ascii=False))
     lines.append("SIZE = " + json.dumps(
         {k: v for k, v in t["size"].items() if not k.startswith("$")}, ensure_ascii=False))
+    lines.append("TYPE = " + json.dumps(
+        {k: v for k, v in t["type"].items() if not k.startswith("$")}, ensure_ascii=False))
     lines.append("MOTION = " + json.dumps(
         {k: v for k, v in t["motion"].items() if not k.startswith("$")}, ensure_ascii=False))
     lines.append("")
@@ -305,6 +315,7 @@ def gen_android_kotlin(t: dict) -> str:
         "",
         "import androidx.compose.ui.graphics.Color",
         "import androidx.compose.ui.unit.dp",
+        "import androidx.compose.ui.unit.sp",
         "",
         "/** Relay 设计令牌（Android 侧）——由 tools/gen_tokens.py 生成，请勿手改。",
         "",
@@ -334,6 +345,17 @@ def gen_android_kotlin(t: dict) -> str:
         lines.append(f"val {name} = {num}.dp")
     lines.append("")
     # 动效：与 Web tokens.css 的 --dur-* 同值（毫秒）
+    # 排版：与 Web tokens.css 的 --fs-* / --lh-* / --fw-* / --tr-* 同值
+    lines.append("// —— 排版（与 Web tokens.css 的 --fs-*/--lh-* 同值）——")
+    for name, spec in t["type"].items():
+        if name.startswith("$"):
+            continue
+        camel = "".join(p.capitalize() for p in name.split("_"))
+        lines.append(f"val Type{camel}Size = {spec['size'].replace('px', '')}.sp")
+        lines.append(f"val Type{camel}Line = {spec['line'].replace('px', '')}.sp")
+        lines.append(f"val Type{camel}Weight = {spec['weight']}")
+        lines.append(f"val Type{camel}Tracking = {spec['tracking'].replace('px', '')}.sp")
+    lines.append("")
     lines.append("// —— 动效（与 Web tokens.css 的 --dur-* 同值，毫秒）——")
     dur_map = {"fast": "DurationFast", "base": "DurationBase", "slow": "DurationSlow"}
     for k, name in dur_map.items():
@@ -382,7 +404,9 @@ def _render(svg_path: str, size: int) -> str:
          f"--export-width={size}", f"--export-height={size}"],
     ):
         try:
-            if subprocess.run(cmd, capture_output=True, timeout=20).returncode == 0 and os.path.isfile(out):
+            # 必须走 core.proc：Windows 上直接 subprocess 会弹黑色命令行窗口。
+            from core import proc as _proc
+            if _proc.run(cmd, capture_output=True, timeout=20).returncode == 0 and os.path.isfile(out):
                 return out
         except (OSError, subprocess.SubprocessError):
             continue

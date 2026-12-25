@@ -25,9 +25,9 @@
 
 | 版本 | 平台 | 路径 | 当前版本 |
 |------|------|------|------|
-| Relay Desktop | Windows 桌面 | 根目录 | v3.7.7 | TUN 参数以内核 `openTun(TunOptions)` 为唯一来源（对齐 Hiddify / 官方 SFA）；`with_clash_api` 编进内核，换出口只切 selector |
+| Relay Desktop | Windows 桌面 | 根目录 | v3.8.0 | TUN 参数以内核 `openTun(TunOptions)` 为唯一来源（对齐 Hiddify / 官方 SFA）；`with_clash_api` 编进内核，换出口只切 selector |
 | v3.7.2 |
-| Relay Android | Android | `android/` | v3.7.7（源码版本） |
+| Relay Android | Android | `android/` | v3.8.0（源码版本） |
 
 ### 三端能力对照
 
@@ -127,7 +127,7 @@ pip install -r requirements.txt
 python main.py
 ```
 
-> 当前桌面版 **v3.7.7**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)，这里只放最近三版的一句话。
+> 当前桌面版 **v3.8.0**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)，这里只放最近三版的一句话。
 
 | 版本 | 一句话 |
 |---|---|

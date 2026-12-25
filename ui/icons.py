@@ -35,6 +35,7 @@ def _render(svg_path: str, size: int) -> str:
          f"--export-width={size}", f"--export-height={size}"],
     ):
         try:
+            # 必须走 core.proc：Windows 上直接 subprocess 会弹黑色命令行窗口。
             from core import proc as _proc
             if _proc.run(cmd, capture_output=True, timeout=20).returncode == 0 and os.path.isfile(out):
                 return out

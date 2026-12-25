@@ -21,6 +21,7 @@ from console.api import (StreamResponse, error_res, json_res,
 from core import capabilities as caps
 from core import importer as core_importer
 from core import identity as ident
+from core import sorting
 from core import state as runtime_state
 from core import store
 from core import webproxy as core_web
@@ -31,12 +32,12 @@ def _registry():
 
 
 def _rows(pool, limit=20, protocol="", country="", alive="", sort="score"):
+    """筛选 + 排序。排序键与规则来自 core.sorting（桌面端 / 安卓同一套）。"""
     items = [p for p in pool.all()
              if (not protocol or p.get("protocol") == protocol)
              and (not country or (p.get("country") or "").upper() == country.upper())
              and (alive != "1" or p.get("alive"))]
-    items.sort(key=lambda p: (not p.get("alive"), -(node_score(p) or 0)))
-    return items[:limit]
+    return sorting.sort_nodes(items, sort)[:limit]
 
 
 def _bar(pairs, total=None):
@@ -211,7 +212,7 @@ def apply(ctx, config):
                                                     "http", "socks5"]},
             "country": {"type": "string"},
             "alive": {"type": "string", "enum": ["", "1"]},
-            "sort": {"type": "string", "enum": ["score", "latency"]}}},
+            "sort": {"type": "string", "enum": list(sorting.SORT_KEYS)}}},
         surfaces=("http", "cli", "mcp", "ui"),
         ui=[{"type": "table", "source": "items",
              "columns": [{"key": "address", "label": "节点"},
@@ -253,9 +254,14 @@ def apply(ctx, config):
         schema={"type": "object", "required": ["url"],
                 "properties": {"url": {"type": "string"},
                                "format": {"type": "string", "enum": ["json", "text"]}}},
-        surfaces=("http", "cli", "mcp"),
+        surfaces=("http", "cli", "mcp", "ui"),
         annotations={"readOnlyHint": True, "destructiveHint": False,
                      "idempotentHint": True, "openWorldHint": True},
+        ui=[{"type": "table", "source": "sites", "columns": [
+                {"key": "site", "label": "站点"},
+                {"key": "status", "label": "状态码"},
+                {"key": "title", "label": "标题"},
+                {"key": "ms", "label": "耗时", "suffix": "ms"}]}],
         tags=("web",)))
 
     _add(caps.Capability(
@@ -267,7 +273,12 @@ def apply(ctx, config):
                                                   "v2ray", "hiddify", "links"],
                        "default": "clash"},
             "top": {"type": "integer"}}},
-        surfaces=("http", "cli", "mcp"),
+        surfaces=("http", "cli", "mcp", "ui"),
+        ui=[{"type": "stats", "fields": [
+                {"key": "target", "label": "格式"},
+                {"key": "lines", "label": "节点数"},
+                {"key": "bytes", "label": "体积", "suffix": " B"},
+                {"key": "url", "label": "订阅地址", "mono": True}]}],
         tags=("subs",)))
 
     _add(caps.Capability(
@@ -287,13 +298,17 @@ def apply(ctx, config):
         schema={"type": "object", "properties": {
             "limit": {"type": "integer", "default": 100},
             "alive": {"type": "boolean", "default": True}}},
-        surfaces=("http", "cli"),
+        surfaces=("http", "cli", "mcp", "ui"),
+        ui=[{"type": "stats", "fields": [
+                {"key": "count", "label": "节点数"},
+                {"key": "publisher", "label": "发布者"},
+                {"key": "fingerprint", "label": "公钥指纹", "mono": True}]}],
         tags=("federation",)))
 
     _add(caps.Capability(
         id="relay.pac", title="PAC 脚本", desc="浏览器自动代理配置",
         kind="query", handler=cap_pac,
-        surfaces=("http", "cli"),
+        surfaces=("http", "cli", "mcp"),
         tags=("web",)))
 
     _add(caps.Capability(

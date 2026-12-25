@@ -317,7 +317,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     // ======================================================================
 
     suspend fun pickBestFast(): ProxyInfo? = withContext(Dispatchers.IO) {
-        val n = 10 // autoPickTopNBeforeConnect，缺省用 10
+        // 候选数以前写死 10，设置里的 autoPickTopN 只写不读——等于假配置
+        val n = runCatching { appCtx.userPrefs.autoPickTopN.first() }
+            .getOrDefault(10).coerceIn(3, 50)
         val testTimeoutMs = runCatching {
             appCtx.userPrefs.testTimeoutMs.first()
         }.getOrDefault(8000)

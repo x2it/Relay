@@ -32,7 +32,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
 
-from config import (FONT_FAMILY, FONT_SIZE, theme)
+from config import (FONT_FAMILY, FONT_SCALE, FONT_SIZE, theme)
 
 
 def txt(text: str) -> str:
@@ -182,7 +182,7 @@ class BrandMark(tk.Frame):
     def __init__(self, master, view_name="", **kw):
         super().__init__(master, bg=theme.COLOR_BAR, **kw)
         self._mark = tk.Label(self, text="relay", bg=theme.COLOR_BAR, fg=theme.COLOR_PRIMARY,
-                              font=(FONT_FAMILY, FONT_SIZE + 1, "bold"))
+                              font=(FONT_FAMILY, FONT_SCALE["title_s"], "bold"))
         self._mark.pack(side="left")
 
     def apply_theme(self):
@@ -231,12 +231,12 @@ class SectionTitle(tk.Frame):
         self._bar = tk.Frame(self, bg=theme.COLOR_PRIMARY, width=3, height=14)
         self._bar.pack(side="left")
         self._title = tk.Label(self, text=title, bg=bg, fg=theme.COLOR_TEXT,
-                               font=(FONT_FAMILY, FONT_SIZE + 1, "bold"))
+                               font=(FONT_FAMILY, FONT_SCALE["title_s"], "bold"))
         self._title.pack(side="left", padx=(8, 0))
         self._hint = None
         if hint:
             self._hint = tk.Label(self, text=hint, bg=bg, fg=theme.COLOR_TEXT_FAINT,
-                                  font=(FONT_FAMILY, FONT_SIZE - 1))
+                                  font=(FONT_FAMILY, FONT_SCALE["caption"]))
             self._hint.pack(side="left", padx=(10, 0))
 
     def apply_theme(self):
@@ -253,12 +253,12 @@ class DialogTitle(tk.Frame):
     def __init__(self, master, title, subtitle=None, **kw):
         super().__init__(master, bg=theme.COLOR_BG, **kw)
         self._title = tk.Label(self, text=title, bg=theme.COLOR_BG, fg=theme.COLOR_PRIMARY,
-                               font=(FONT_FAMILY, 13, "bold"))
+                               font=(FONT_FAMILY, FONT_SCALE["title_s"], "bold"))
         self._title.pack(anchor="w")
         self._sub = None
         if subtitle:
             self._sub = tk.Label(self, text=subtitle, bg=theme.COLOR_BG,
-                                 fg=theme.COLOR_TEXT_MUTED, font=(FONT_FAMILY, FONT_SIZE - 1))
+                                 fg=theme.COLOR_TEXT_MUTED, font=(FONT_FAMILY, FONT_SCALE["caption"]))
             self._sub.pack(anchor="w", pady=(3, 0))
         TermLine(self).pack(fill="x", pady=(10, 0))
 
@@ -351,9 +351,9 @@ def apply_style(root: tk.Tk):
     s.configure("MutedCard.TLabel", background=theme.COLOR_CARD, foreground=theme.COLOR_TEXT_MUTED, font=f)
     s.configure("Faint.TLabel", background=theme.COLOR_BG, foreground=theme.COLOR_TEXT_FAINT, font=f)
     s.configure("Title.TLabel", background=theme.COLOR_BAR, foreground=theme.COLOR_TEXT,
-                font=(FONT_FAMILY, 15, "bold"))
+                font=(FONT_FAMILY, FONT_SCALE["title_m"], "bold"))
     s.configure("Brand.TLabel", background=theme.COLOR_BAR, foreground=theme.COLOR_PRIMARY,
-                font=(FONT_FAMILY, 15, "bold"))
+                font=(FONT_FAMILY, FONT_SCALE["title_m"], "bold"))
     s.configure("Ver.TLabel", background=theme.COLOR_BAR, foreground=theme.COLOR_TEXT_FAINT, font=f)
     s.configure("Status.TLabel", background=theme.COLOR_BAR, foreground=theme.COLOR_TEXT_MUTED, font=f)
 
@@ -366,10 +366,10 @@ def apply_style(root: tk.Tk):
                 bordercolor=theme.COLOR_BORDER, lightcolor=theme.COLOR_BORDER,
                 darkcolor=theme.COLOR_BORDER,
                 borderwidth=1, relief="solid",
-                font=f, rowheight=30)
+                font=f, rowheight=32)
     s.configure("Treeview.Heading",
                 background=theme.COLOR_ROW_ALT, foreground=theme.COLOR_TEXT_MUTED,
-                font=(FONT_FAMILY, FONT_SIZE - 1, "bold"),
+                font=(FONT_FAMILY, FONT_SCALE["label"], "bold"),
                 bordercolor=theme.COLOR_BORDER, lightcolor=theme.COLOR_BORDER,
                 darkcolor=theme.COLOR_BORDER,
                 borderwidth=1, relief="raised", padding=(8, 7))
@@ -737,7 +737,7 @@ class StatusBar(tk.Frame):
             tip.wm_overrideredirect(True)
             tip.configure(bg=theme.COLOR_BORDER)
             tk.Label(tip, text=full, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
-                     font=(FONT_FAMILY, FONT_SIZE - 1), padx=8, pady=4).pack()
+                     font=(FONT_FAMILY, FONT_SCALE["caption"]), padx=8, pady=4).pack()
             x = lbl.winfo_rootx()
             y = lbl.winfo_rooty() - 26
             tip.wm_geometry(f"+{x}+{max(0, y)}")

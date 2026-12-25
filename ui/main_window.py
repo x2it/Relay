@@ -20,6 +20,7 @@ from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog, ShortcutD
                         SourcesDialog, SubscriptionsDialog, SubscriptionDialog,
                         ShareDialog, HelpDialog)
 from core import shortcuts as core_shortcuts
+from core import sorting
 from core import store, fetcher, checker, session, geoip
 from core.local_proxy import LocalProxyServer, ProxyRotator, SystemProxyManager
 from core.protocols import (UI_PROTOCOL_ORDER, PROTOCOL_LABELS, ENCRYPTED_PROTOCOLS,
@@ -1009,7 +1010,10 @@ class MainWindow:
             self._sort_desc = not self._sort_desc
         else:
             self._sort_key = col
-            self._sort_desc = (col == "speed")  # 速度默认降序，其余升序
+            # 速度默认降序，其余升序；「可用」列不翻转（方向由语义决定）
+            self._sort_desc = (col == "speed")
+        if col == "https":
+            self._sort_desc = False
         # 更新表头箭头
         arrow = " ↓" if self._sort_desc else " ↑"
         for c in SORTABLE:
@@ -1071,29 +1075,28 @@ class MainWindow:
             out.append((i, p))
 
         # 排序
+        # 以前「延迟」「速度」两列把方向写死成一种（reverse 被忽略），点表头
+        # 只换箭头不换顺序 —— 看着能点，其实没生效。现在统一交给
+        # core.sorting：可用优先、缺数据垫底、方向一律听 _sort_desc。
         sk = self._sort_key
         if sk:
             reverse = self._sort_desc
-            if sk == "latency":
-                # 可用优先，延迟升序；不可用排末尾
-                out.sort(key=lambda x: (0, x[1].get("latency_ms", 99999)) if x[1].get("alive")
-                        else (1, 0), reverse=False)
-            elif sk == "speed":
-                out.sort(key=lambda x: x[1].get("speed_kbps", 0), reverse=True)
+            shared = {"latency": "latency", "speed": "speed",
+                      "country": "country", "source": "source", "protocol": "proto"}
+            if sk in shared:
+                # 先把筛选结果按 (索引, 节点) 拆开再排，保持返回结构不变
+                ordered = sorting.sort_nodes([x[1] for x in out], shared[sk], reverse)
+                rank = {id(n): i for i, n in enumerate(ordered)}
+                out.sort(key=lambda pair: rank.get(id(pair[1]), 0))
+            elif sk == "https":
+                # 「可用」这一列答案是二值的：可用优先、组内按延迟，不翻转方向
+                ordered = sorting.sort_nodes([x[1] for x in out], "latency", False)
+                rank = {id(n): i for i, n in enumerate(ordered)}
+                out.sort(key=lambda pair: rank.get(id(pair[1]), 0))
             elif sk == "idx":
                 out.sort(key=lambda x: x[0], reverse=reverse)
             elif sk == "port":
                 out.sort(key=lambda x: x[1]["port"], reverse=reverse)
-            elif sk == "protocol":
-                out.sort(key=lambda x: x[1].get("protocol", ""), reverse=reverse)
-            elif sk == "country":
-                out.sort(key=lambda x: (x[1].get("country") or "").lower(), reverse=reverse)
-            elif sk == "source":
-                out.sort(key=lambda x: (x[1].get("source") or "").lower(), reverse=reverse)
-            elif sk == "https":
-                # 与「可用 = 能建 HTTPS 隧道」同一口径；同组内按延迟
-                out.sort(key=lambda x: (0 if store.usable(x[1]) else 1,
-                                        x[1].get("latency_ms", 99999)), reverse=reverse)
             elif sk == "last_check":
                 out.sort(key=lambda x: (x[1].get("last_check") or ""), reverse=reverse)
             elif sk == "ip":
