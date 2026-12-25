@@ -94,7 +94,16 @@ class FleetConfigTest {
     fun `域名解析走节点且只要 A 记录`() {
         val dns = cfg().getJSONObject("dns")
         assertEquals("ipv4_only", dns.optString("strategy"))
+        // A/AAAA 走假地址、立刻返回（真解析推迟到拨号时经节点做），
+        // 与 FlClash / Hiddify 的默认行为一致；final 仍是真解析器
+        // （sing-box 不允许 fakeip 当默认服务器）。
         assertEquals("dns-remote", dns.optString("final"))
+        val dnsRules = dns.getJSONArray("rules")
+        val fakeRule = (0 until dnsRules.length())
+            .map { dnsRules.getJSONObject(it) }
+            .first { it.optString("server") == "dns-fake" }
+        assertEquals("A", fakeRule.getJSONArray("query_type").getString(0))
+        assertEquals("AAAA", fakeRule.getJSONArray("query_type").getString(1))
         val servers = dns.getJSONArray("servers")
         val remote = (0 until servers.length())
             .map { servers.getJSONObject(it) }
@@ -109,6 +118,12 @@ class FleetConfigTest {
             "dns-remote",
             cfg().getJSONObject("route").optString("default_domain_resolver"),
         )
+        val fake = (0 until servers.length())
+            .map { servers.getJSONObject(it) }
+            .first { it.optString("tag") == "dns-fake" }
+        assertEquals("fakeip", fake.optString("type"))
+        assertEquals("198.18.0.0/15", fake.optString("inet4_range"))
+        assertEquals("fc00::/18", fake.optString("inet6_range"))
     }
 
     @Test
@@ -256,7 +271,16 @@ class FleetConfigTest {
                     r.optString("server") == "dns-cn"
             }
         assertTrue("缺少「国内域名→dns-cn」的解析规则", hit)
+        // A/AAAA 走假地址、立刻返回（真解析推迟到拨号时经节点做），
+        // 与 FlClash / Hiddify 的默认行为一致；final 仍是真解析器
+        // （sing-box 不允许 fakeip 当默认服务器）。
         assertEquals("dns-remote", dns.optString("final"))
+        val dnsRules = dns.getJSONArray("rules")
+        val fakeRule = (0 until dnsRules.length())
+            .map { dnsRules.getJSONObject(it) }
+            .first { it.optString("server") == "dns-fake" }
+        assertEquals("A", fakeRule.getJSONArray("query_type").getString(0))
+        assertEquals("AAAA", fakeRule.getJSONArray("query_type").getString(1))
     }
 
     @Test

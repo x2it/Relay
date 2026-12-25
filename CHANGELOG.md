@@ -17,7 +17,8 @@
 
 1. **`tun.auto_route=true`**：地址、MTU、DNS、路由由内核算好，经 `openTun(TunOptions)` 交出来。
 2. **`openTunForKernel(options)`**：宿主照单建 VpnService——`inet4Address`/`inet6Address` 逐条 `addAddress`、`options.mtu` 设 MTU、`dnsServerAddress` 逐条 `addDnsServer`、`inet4RouteAddress`/`inet6RouteAddress` 逐条 `addRoute`；只有内核没给（或给空）时才退回本机全量收口。日志记 `来源=内核 TunOptions / 地址N条 / 路由N条`，一眼能看出这次是谁定的。
-3. **内核编入 `with_clash_api`**：3.7.6 的「换出口只切 selector」要有本地控制口才成立；此前默认 tags 只有 `with_utls,with_gvisor`，缺它等于换节点还得重建隧道。
+3. **DNS 改 fake-ip（FlClash 的默认模式）**：国内域名照旧由阿里 DNS 真解析；其余 A/AAAA 立刻给假地址（`198.18.0.0/15` / `fc00::/18`），真实解析推迟到拨号那一刻经节点做。以前每个域名都要等一次「经节点出境的 DoH 往返」，节点一侧 DoH 被限速/干扰时所有域名一起失败，症状就是整机脱机、Android 的联网探测都过不去。
+4. **内核编入 `with_clash_api`**：3.7.6 的「换出口只切 selector」要有本地控制口才成立；此前默认 tags 只有 `with_utls,with_gvisor`，缺它等于换节点还得重建隧道。
 
 验证：`547 passed / 6 skipped`、`ruff` 全绿；`sing-box 1.14.3 check` 通过。
 

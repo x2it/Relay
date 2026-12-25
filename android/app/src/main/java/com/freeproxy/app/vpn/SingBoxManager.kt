@@ -72,6 +72,7 @@ object SingBoxManager {
     private const val DIRECT_TAG = "direct"
     private const val DNS_REMOTE_TAG = "dns-remote"
     private const val DNS_CN_TAG = "dns-cn"
+    private const val DNS_FAKE_TAG = "dns-fake"
     /**
      * VPN 出口选择器（selector）的 tag。
      *
@@ -859,21 +860,50 @@ object SingBoxManager {
                                         .put("server_name", "cloudflare-dns.com")
                                 )
                         )
+                        // fake-ip：与 FlClash（mihomo 默认 enhanced-mode: fake-ip）和
+                        // Hiddify（hiddify-core 的 dnsGroupAddresses 注释里写明
+                        // 「假地址只在 TUN 里有意义」）同一条路。
+                        //
+                        // 为什么必须这样：真解析模式下，每个域名都要等一次「经节点出境
+                        // 再回来的 DoH 往返」才拿到地址。节点一侧 443/DoH 被限速、被干扰、
+                        // 或者抖动时，所有域名一起解析失败 —— 表现不是「某个站打不开」，
+                        // 而是整机脱机、Android 连「网络可用」探测都过不去。
+                        // fake-ip 让域名立刻换成一个假地址回给应用，真实解析推迟到真正拨号
+                        // 那一刻（由 default_domain_resolver 经节点做），浏览器不再被 DNS 卡住。
+                        servers.put(
+                            JSONObject()
+                                .put("type", "fakeip")
+                                .put("tag", DNS_FAKE_TAG)
+                                .put("inet4_range", "198.18.0.0/15")
+                                // 假 v6 也发下去：连接落到 v6 会被 route 里的
+                                // ip_version=6 reject 立刻拒掉，浏览器 250ms 内回落 v4。
+                                .put("inet6_range", "fc00::/18")
+                        )
                     }
                     put("servers", servers)
                     if (splitReady) {
-                        // 国内域名用国内解析器回答，海外域名继续经节点 DoH。
-                        // 这条规则同时解决了两个老症状：国内域名解析慢（境外一个来回），
-                        // 以及国内域名被解析到境外 CDN 后回连失败。
+                        // ① 国内域名由国内解析器真解析（拿本地 CDN，回连快）。
+                        // ② 其余 A/AAAA 立刻给假地址——这是 fake-ip 的正确挂法：
+                        //    sing-box 不允许把 fakeip 设成 default 服务器，只能放进规则。
                         put(
-                            "rules", JSONArray().put(
-                                JSONObject()
-                                    .put("rule_set", JSONArray().put(RULESET_GEOSITE_CN))
-                                    .put("server", DNS_CN_TAG)
-                            )
+                            "rules", JSONArray()
+                                .put(
+                                    JSONObject()
+                                        .put("rule_set", JSONArray().put(RULESET_GEOSITE_CN))
+                                        .put("server", DNS_CN_TAG)
+                                )
+                                .put(
+                                    JSONObject()
+                                        .put("query_type", JSONArray().put("A").put("AAAA"))
+                                        .put("server", DNS_FAKE_TAG)
+                                )
                         )
                     }
-                    put("final", if (vpnIndex in fleet.indices) "dns-remote" else "dns-local")
+                    // 海外域名一律先给假地址（立刻返回，不等节点往返）；
+                    // 国内域名走上一条规则由阿里 DNS 真解析，拿到的就是本地 CDN。
+                    // final 必须是真解析器（sing-box 不允许 fakeip 当默认服务器）；
+                    // A/AAAA 已被上一条规则截走，落到这里的是罕见查询类型。
+                    put("final", if (vpnIndex in fleet.indices) DNS_REMOTE_TAG else "dns-local")
                     // 只返回 A 记录：不返回 AAAA，浏览器就不会先试 IPv6 再超时。
                     put("strategy", "ipv4_only")
                 }
