@@ -33,6 +33,12 @@ internal object DnsForwarder {
     private const val DOH_URL = "https://dns.google/dns-query"
     /** 国内 DoH：8.8.8.8 直连在国内网络必然超时，dns.google 也常不可达；国内域名走它准确且快 */
     private const val DOH_CN_URL = "https://dns.alidns.com/dns-query"
+    /**
+     * 备用 DoH（同样经代理）。只认一个上游时，那个上游被针对性阻断就等于全网解析失败：
+     * 现场日志里 35 个节点都「可用」，网页却全部提示没有联网，DNS 全部 SERVFAIL。
+     * 两个上游都在代理隧道里取结果，不存在被污染的风险。
+     */
+    private const val DOH_URL_BACKUP = "https://cloudflare-dns.com/dns-query"
 
     /**
      * 常见国内域名后缀/主体（含子域）。命中即视为「国内域名」，走国内 DoH。
@@ -181,7 +187,9 @@ internal object DnsForwarder {
         // 必须经代理 DoH 拿真实解析结果。代理 DoH 失败时宁可明确失败（SERVFAIL），
         // 也绝不回退国内 DoH / TCP 8.8.8.8 直连——那只会拿到污染 IP，把
         // 「解析失败」变成「连上假 IP 后超时」，更难排查且必然不可用。
-        dohPost(baseOkHttpClient, selectedProxy, DOH_URL, queryBytes, timeoutMs)
+        // 两个上游平分总超时，避免「主上游卡满 3 秒、备用再来 3 秒」把一次解析拖到 6 秒。
+        dohPost(baseOkHttpClient, selectedProxy, DOH_URL, queryBytes, (timeoutMs * 2) / 3)
+            ?: dohPost(baseOkHttpClient, selectedProxy, DOH_URL_BACKUP, queryBytes, timeoutMs / 2)
     }
 
     /** DoH（POST）请求；经代理时走 OkHttp 代理隧道并 protect 防环回。 */

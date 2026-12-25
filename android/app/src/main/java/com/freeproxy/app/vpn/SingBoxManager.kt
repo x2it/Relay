@@ -388,6 +388,24 @@ object SingBoxManager {
                 .put("listen", LOCAL_HOST)
                 .put("listen_port", LOCAL_PORT)
         )
+        // 把「域名 → 实际拨号地址」记进 App 日志。
+        // 「隧道已连接但网页打不开」时，第一件事就是确认到底连的是哪个地址：
+        // 到节点的 IPv6 路径被 RST 时，内核只会给一句 connection reset by peer，
+        // 看不出问题出在地址选择上。
+        runCatching {
+            val mapped = fleet.mapNotNull { p ->
+                val d = DialAddress.forDial(p.host)
+                if (d != p.host) "${p.host}→$d" else null
+            }
+            if (mapped.isNotEmpty()) {
+                val head = mapped.take(6).joinToString("，")
+                val more = if (mapped.size > 6) " 等 ${mapped.size} 个" else ""
+                VpnStateManager.appendLog(
+                    LogLevel.DEBUG, "节点拨号地址（IPv4 优先）：$head$more",
+                )
+            }
+        }
+
         fleet.forEachIndexed { idx, p ->
             val ob = buildOutbound(p, "n_$idx") ?: return null
             outbounds.put(ob)
@@ -459,7 +477,7 @@ object SingBoxManager {
         val o = JSONObject()
             .put("type", "vmess")
             .put("tag", tag)
-            .put("server", server)
+            .put("server", DialAddress.forDial(server))
             .put("server_port", proxy.port)
             .put("uuid", uuid)
             .put("security", security)
@@ -484,7 +502,7 @@ object SingBoxManager {
         val o = JSONObject()
             .put("type", "trojan")
             .put("tag", tag)
-            .put("server", server)
+            .put("server", DialAddress.forDial(server))
             .put("server_port", proxy.port)
             .put("password", password)
         val tlsObj = buildTls(tls == "tls", sni, allowInsecure, null, fp)
@@ -511,7 +529,7 @@ object SingBoxManager {
         val o = JSONObject()
             .put("type", "vless")
             .put("tag", tag)
-            .put("server", server)
+            .put("server", DialAddress.forDial(server))
             .put("server_port", proxy.port)
             .put("uuid", uuid)
         if (flow != null) o.put("flow", flow)
@@ -530,7 +548,7 @@ object SingBoxManager {
         return JSONObject()
             .put("type", "shadowsocks")
             .put("tag", tag)
-            .put("server", proxy.host)
+            .put("server", DialAddress.forDial(proxy.host))
             .put("server_port", proxy.port)
             .put("method", method)
             .put("password", password)

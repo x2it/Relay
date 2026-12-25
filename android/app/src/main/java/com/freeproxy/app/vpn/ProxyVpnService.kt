@@ -300,7 +300,7 @@ class ProxyVpnService : VpnService() {
                     msg.contains("Stream closed", true) ||
                     e is java.nio.channels.ClosedChannelException
                 if (expectedStop) {
-                    VpnStateManager.appendLog(LogLevel.DEBUG, "TUN 读取结束（fd 已关闭）: $msg")
+                    VpnStateManager.appendLog(LogLevel.DEBUG, "隧道已停止，TUN 读取结束: $msg")
                     break
                 }
                 VpnStateManager.appendLog(

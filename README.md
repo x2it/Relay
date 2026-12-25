@@ -25,8 +25,8 @@
 
 | 版本 | 平台 | 路径 | 当前版本 |
 |------|------|------|------|
-| Relay Desktop | Windows 桌面 | 根目录 | v3.6.0 |
-| Relay Android | Android | `android/` | v3.6.0（源码版本） |
+| Relay Desktop | Windows 桌面 | 根目录 | v3.6.1 |
+| Relay Android | Android | `android/` | v3.6.1（源码版本） |
 
 ### 三端能力对照
 
@@ -126,10 +126,11 @@ pip install -r requirements.txt
 python main.py
 ```
 
-> 当前桌面版 **v3.6.0**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)，这里只放最近三版的一句话。
+> 当前桌面版 **v3.6.1**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)，这里只放最近三版的一句话。
 
 | 版本 | 一句话 |
 |---|---|
+| v3.6.1 | Android 出站改 IPv4 优先（修「隧道已连接却打不开网页」）；DNS 加备用上游 |
 | v3.6.0 | 四端共用一套设计令牌与图标源（`assets/` + 生成器），Web/桌面/Android 不再各写一遍色值；新增无界面服务端入口 `cloud_serve.py`；修 Android TUN 组包与接口上报 |
 | v3.5.1 | 去掉重复的旧状态看板（改为一句指路）；README 更新日志抽到 CHANGELOG；文档层级与导语整理 |
 | v3.5.0 | 桌面端补齐「对外供应」；三端能力对照入 README；文档 15 篇收成 6 篇 |
