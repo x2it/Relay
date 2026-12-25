@@ -431,6 +431,7 @@ class ProxyRotator:
         self._current: Optional[Dict] = None
         self._idx = 0
         self._idx_https = 0
+        self._fails: Dict[tuple, int] = {}
         self.auto_switch = auto_switch
         self.max_latency_ms = max_latency_ms
         self.min_speed_kbps = min_speed_kbps
@@ -553,7 +554,10 @@ class ProxyRotator:
         """取一个 HTTPS 可用上游（用于 CONNECT 隧道）。"""
         with self._lock:
             if self._locked is not None:
-                return self._locked
+                if self._locked.get("https_ok") is False:
+                    self._locked = None   # 锁定的节点已判定失效：不再往它身上送流量
+                else:
+                    return self._locked
             cands = self._https_candidates()
             if not cands:
                 # 没有 HTTPS 可用代理，回退到全部可用
@@ -598,13 +602,34 @@ class ProxyRotator:
             return self._current
 
     def report_fail(self, proxy: Dict):
+        """上游建隧道失败。
+
+        以前这里「不修改验证结果、锁定时不切换」——两条加在一起就是死锁：
+        锁定到一个已经死掉的节点后，浏览器每个 HTTPS 请求都 502
+        （Chrome/Edge 显示 ERR_TUNNEL_CONNECTION_FAILED），而界面仍然写着
+        「可用 6 · 已锁定」，用户完全没有别的路可走。
+
+        现在按「失败两次即纠正」处理：两次不同请求都建不起隧道，说明这条
+        「可用」是过期结论，就地改成不可用（并让锁定让位到下一候选），
+        界面数字也随之变真。一次失败可能只是抖动，不动它。
+        """
+        key = None
+        if proxy:
+            key = (proxy.get("ip"), proxy.get("port"))
         with self._lock:
             self._fail_count += 1
-            # 标记为 HTTPS 不可用（如果 CONNECT 失败）
-            if proxy and proxy.get("https_ok"):
-                # 不直接修改 https_ok（验证结果），但可以降权
-                pass
-            # 锁定模式下不自动切换
+            if key is not None:
+                n = self._fails.get(key, 0) + 1
+                self._fails[key] = n
+                if n >= 2:
+                    proxy["https_ok"] = False
+                    if not proxy.get("alive"):
+                        proxy["alive"] = False
+                    if self._locked is not None and \
+                            (self._locked.get("ip"), self._locked.get("port")) == key:
+                        # 锁定的那条已经死了：让位，但保留用户原意（下次还会优先它）
+                        self._locked = None
+            # 锁定模式下不自动切换（除非上面刚判定失效解了锁）
             if self._locked is not None:
                 return
             if self.auto_switch:

@@ -1655,47 +1655,72 @@ class MainWindow:
             return
         self._finish_open(url)
 
+    def _ui_async(self, fn, *args):
+        """从后台线程安全地更新界面：Tk 只允许主线程碰控件。"""
+        try:
+            self.root.after(0, lambda: fn(*args))
+        except Exception:
+            pass
+
     def _finish_open(self, url: str, retried: bool = False):
         """把出口调到真能打开 url 的状态，再交给默认浏览器。
 
         自检不通时不再「弹个窗让用户自己去点一键连通」——那等于把问题退回去。
-        第一次失败就自动把池子按真隧道重验一轮，验完自动接着打开（见 _check_done
-        里对 _pending_open 的处理）；只有第二轮仍然不通才提示，且提示里给出下一步。
+        第一次失败就自动把池子按真隧道重验一轮，验完自动接着打开；只有第二轮仍然
+        不通才提示，且提示里给出下一步。
+
+        **所有阻塞动作都放到后台线程**：切内核要重启 sing-box（单次最长 6 秒，最多
+        4 次）、建隧道自检单次最长 10 秒。这些以前同步跑在按钮回调里，Windows 会
+        直接把窗口标成「（未响应）」——用户看到的就是程序挂了。
         """
+        if getattr(self, "_opening", False):
+            return
+        self._opening = True
+        try:
+            if not self.sys_proxy_mgr.is_applied:
+                self._on_toggle_system_proxy()
+        except Exception:
+            pass
+        threading.Thread(target=self._finish_open_worker,
+                         args=(url, retried), daemon=True).start()
+
+    def _finish_open_worker(self, url: str, retried: bool):
         import webbrowser
-        if not self.sys_proxy_mgr.is_applied:
-            self._on_toggle_system_proxy()
-        if self.server:
-            cur = self.server.rotator.current()
-            if self.server.rotator.is_locked() and cur:
-                # 用户锁了节点就是"要用它"：先按它试，不偷偷换人
-                self._engine_apply_blocking(cur)
-            elif not cur or not store.usable(cur):
-                cur = self.server.rotator.lock_best_https()
-                if cur:
+        try:
+            if self.server:
+                cur = self.server.rotator.current()
+                if self.server.rotator.is_locked() and cur:
+                    # 用户锁了节点就是"要用它"：先按它试，不偷偷换人
                     self._engine_apply_blocking(cur)
-        self.status.set("keepalive", f"正在自检出口 {_host_of(url)}")
-        ok, detail = self._ensure_egress(_host_of(url))
-        if not ok:
+                elif not cur or not store.usable(cur):
+                    cur = self.server.rotator.lock_best_https()
+                    if cur:
+                        self._engine_apply_blocking(cur)
+            self._ui_async(self.status.set, "keepalive", f"正在自检出口 {_host_of(url)}")
+            ok, detail = self._ensure_egress(_host_of(url))
+            if ok:
+                self._ui_async(self.status.set, "keepalive",
+                               f"正在打开 {_host_of(url)} · {detail}")
+                self._ui_async(webbrowser.open, url)
+                return
             if not retried and not self._busy:
-                # 自愈：节点可能整体失效，旧结论不可信。重验一轮，完成后自动开站。
                 self._pending_open = url
-                self.status.set("keepalive",
-                                f"出口不通，正在重新验证节点（{_host_of(url)}）")
-                self.prog_lbl.configure(text="出口不通 · 自动重新验证节点…")
-                self._on_check_all()
+                self._ui_async(self.status.set, "keepalive",
+                               f"出口不通，正在重新验证节点（{_host_of(url)}）")
+                self._ui_async(self.prog_lbl.configure, "text",
+                               "出口不通 · 自动重新验证节点…")
+                self._ui_async(self._on_check_all)
                 return
             self._pending_open = ""
-            ui_notify.warn(
-                "出口不通",
+            self._ui_async(
+                ui_notify.warn, "出口不通",
                 f"没有能打开 {_host_of(url)} 的节点。\n\n"
                 f"自检结果：{detail}\n\n"
                 "已自动重新验证过一轮，仍无可用出口。\n"
                 "下一步：在「配置」里确认订阅源可用后点「抓取节点」，"
                 "或在「节点」页「补全国家」后只验证你常用的那几个。")
-            return
-        self.status.set("keepalive", f"正在打开 {_host_of(url)} · {detail}")
-        webbrowser.open(url)
+        finally:
+            self._opening = False
 
     def _ensure_egress(self, host: str, attempts: int = 4):
         """自检当前出口能否真正打开 host；不通就在 HTTPS 候选里换一个，最多 attempts 次。
@@ -1720,13 +1745,14 @@ class MainWindow:
                 if ok:
                     return True, detail
                 if attempt == 0:
-                    self.status.set("keepalive", f"自检未通过，正在复测（{detail}）")
+                    self._ui_async(self.status.set, "keepalive",
+                                   f"自检未通过，正在复测（{detail}）")
             last = detail
             nxt = self.server.rotator.lock_best_https(tried)
             if not nxt:
                 break
-            self.status.set("keepalive",
-                            f"出口不通，已切到 {nxt.get('protocol', '')} {nxt.get('ip', '')}")
+            self._ui_async(self.status.set, "keepalive",
+                           f"出口不通，已切到 {nxt.get('protocol', '')} {nxt.get('ip', '')}")
             # 换了出口必须等内核也换过去，否则还在用旧节点的 socket，自检必然接着失败
             self._engine_apply_blocking(nxt)
         return False, last
