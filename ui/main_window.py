@@ -5,6 +5,7 @@ import queue
 import time
 import threading
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk, messagebox, filedialog
 
 from config import (APP_VERSION, BRAND_NAME, BRAND_REPO, BRAND_SITE, BRAND_TAGLINE,
@@ -2764,8 +2765,60 @@ class MainWindow:
             self.menu.tk_popup(event.x_root, event.y_root)
 
     def _on_double_click(self, event):
-        # 双击与右键「锁定此节点」同义：都用它上网，别留第二套行为
+        """双击的含义按「点在哪」分三种，别混成一个动作。
+
+        - 行上：锁定此节点（与右键「锁定此节点」同一件事，不留第二套行为）；
+        - 表头：反向排序（表头单击已能排序，双击是同一个意思的快捷版）；
+        - 列分隔线上：该列按内容自适应宽度（面板里其他表也是这样）。
+
+        以前不分区，双击表头也走「锁定选中节点」，于是弹「请先选中要锁定的
+        节点」——用户以为表格坏了，其实只是双击落错了地方。
+        """
+        region = self.tree.identify_region(event.x, event.y)
+        if region == "separator":
+            self._fit_column_to_content(self._col_at(event.x))
+            return
+        if region == "heading":
+            col = self._col_at(event.x)
+            if col in SORTABLE:
+                self._on_sort(col)
+            return
+        if region != "cell":
+            return
         self._lock_selected()
+
+    def _col_at(self, x):
+        """像素 x 落在哪一列，返回列名（识别不到返回空串）。"""
+        ident = self.tree.identify_column(x)  # "#3"
+        try:
+            return self.tree["columns"][int(ident.lstrip("#")) - 1]
+        except (ValueError, IndexError):
+            return ""
+
+    def _fit_column_to_content(self, col):
+        """双击列分隔线：该列宽度贴到最长内容（表头与数据一起算，留 24px 余量）。"""
+        if not col:
+            return
+        try:
+            font = tkfont.nametofont(ttk.Style().lookup("Treeview", "font") or "TkDefaultFont")
+        except Exception:  # noqa: BLE001
+            font = tkfont.nametofont("TkDefaultFont")
+        widest = font.measure(COL_HEADERS.get(col, col))
+        for iid in self.tree.get_children():
+            val = self.tree.set(iid, col)
+            if val:
+                widest = max(widest, font.measure(str(val)))
+        width = min(420, max(COL_MIN.get(col, 40), widest + 24))
+        try:
+            self.tree.column(col, width=width, minwidth=COL_MIN.get(col, 40))
+        except tk.TclError:
+            return
+        self._col_user[col] = width
+        try:
+            session.update(columns=dict(self._col_user))
+        except Exception:  # noqa: BLE001
+            pass
+        self._hide_col_guide()
 
     def _copy_selected(self):
         idxs = self._selected_indices()
