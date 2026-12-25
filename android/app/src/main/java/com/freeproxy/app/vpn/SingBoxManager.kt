@@ -639,7 +639,10 @@ object SingBoxManager {
         // YouTube「你没有联网」，而隧道状态显示「已连接、有流量」。
         // 官方客户端能用、PC 端能用，正是因为它们都不经过这段手写栈。
         //
-        // auto_route=false：路由由 VpnService.Builder 已经加好，不让内核再改。
+        // auto_route=true：与官方 SFA / Hiddify 一致——由内核算出地址、MTU、DNS 与路由，
+        // 再经 PlatformInterface.openTun(TunOptions) 交给宿主，宿主按内核给的值建
+        // VpnService。隧道参数从此只有一份来源（配置），宿主不再硬编码另一份，
+        // 两边不一致导致「隧道显示在看、包不进来」这一类问题从根上消除。
         // stack=gvisor：与官方 SFA 一致，走用户态 TCP/IP，不再有分片/窗口假设。
         if (tunActive) {
             inbounds.put(
@@ -651,7 +654,7 @@ object SingBoxManager {
                     .put("address", JSONArray().put("$TUN_IP/24"))
                     .put("mtu", TUN_MTU)
                     .put("stack", "gvisor")
-                    .put("auto_route", false)
+                    .put("auto_route", true)
                     .put("strict_route", false)
                     .put("endpoint_independent_nat", false)
             )
@@ -1296,7 +1299,7 @@ object SingBoxManager {
         override fun openTun(options: TunOptions): Int {
             val svc = ProxyVpnService.instance
                 ?: throw IllegalStateException("ProxyVpnService 未运行，无法建立 TUN")
-            return svc.openTunForKernel()
+            return svc.openTunForKernel(options)
         }
 
         override fun useProcFS(): Boolean = false

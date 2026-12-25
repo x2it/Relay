@@ -25,9 +25,9 @@
 
 | 版本 | 平台 | 路径 | 当前版本 |
 |------|------|------|------|
-| Relay Desktop | Windows 桌面 | 根目录 | v3.7.6 | 出口改 selector：换节点不再重建 TUN；配置指纹与顺序解耦，重复启动幂等，「维持」防抖 —— 修「连上就一直脱机」 |
+| Relay Desktop | Windows 桌面 | 根目录 | v3.7.7 | TUN 参数以内核 `openTun(TunOptions)` 为唯一来源（对齐 Hiddify / 官方 SFA）；`with_clash_api` 编进内核，换出口只切 selector |
 | v3.7.2 |
-| Relay Android | Android | `android/` | v3.7.6（源码版本） |
+| Relay Android | Android | `android/` | v3.7.7（源码版本） |
 
 ### 三端能力对照
 
@@ -127,10 +127,11 @@ pip install -r requirements.txt
 python main.py
 ```
 
-> 当前桌面版 **v3.7.6**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)，这里只放最近三版的一句话。
+> 当前桌面版 **v3.7.7**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)，这里只放最近三版的一句话。
 
 | 版本 | 一句话 |
 |---|---|
+| v3.7.7 | 对齐 Hiddify / 官方 SFA 的成熟路径：`tun.auto_route=true`，地址/MTU/DNS/路由全部由内核算好后经 `openTun(TunOptions)` 交给宿主，宿主照单建 VpnService（不再自带第二份参数）；内核编入 `with_clash_api`，换出口改走本地控制口只切 selector、零重建 |
 | v3.7.6 | 出口由 selector 承担（换节点只改指向，不重建 TUN）；指纹按集合计算不看顺序、重复启动幂等、「维持」要连续两次不达标才换 —— 修「连上就一直脱机」 |
 | v3.7.5 | 智能模式真正分流：CN 域名/IP（`geosite-cn` / `geoip-cn` 规则集，随包发布）在内核里直连、CN 域名交国内解析器回答，海外才走节点；修「连上之后连 www.baidu.com 都打不开」 |
 | v3.7.4 | 连接中禁止重载内核（真机日志显示 4 分钟重载 62 次，每次重建 TUN，于是「一连上就断网」）；连接时一次性把候选池部署进内核，连接后探测不再动内核 |

@@ -2,6 +2,25 @@
 
 按版本倒序。每一版只写「改了什么、为什么」，不写宣传语。
 
+## v3.7.7
+同一份 CokeCloud 订阅，Hiddify 5.9.15（开源客户端）能正常上网，Relay 不能 —— 说明差别不在节点，在**隧道怎么建**。把 Hiddify 的内核（`hiddify/hiddify-core`，`v2/config/builder.go`）和官方 SFA（`SagerNet/sing-box-for-android`，`VPNService.kt`）放在一起读，差异只有一处，但很关键：
+
+| | Hiddify / 官方 SFA | Relay ≤3.7.6 |
+|---|---|---|
+| TUN 参数来源 | 内核算好，经 `openTun(TunOptions)` 交给宿主 | 宿主自己硬编码 `10.0.2.1/24`、`mtu 1400`、DNS、路由 |
+| `auto_route` | `true` | `false` |
+| 地址 / 路由 / DNS | 全照 `options.inet4Address` / `inet4RouteAddress` / `dnsServerAddress` | 与内核无关的第二份参数 |
+
+宿主自己那份参数一旦和内核不一致，症状就是「隧道明明在跑，包却进不来 / 整机脱机」——而且日志里看不出谁对谁错，因为两边各自都「成功」了。
+
+本版按成熟实现改：
+
+1. **`tun.auto_route=true`**：地址、MTU、DNS、路由由内核算好，经 `openTun(TunOptions)` 交出来。
+2. **`openTunForKernel(options)`**：宿主照单建 VpnService——`inet4Address`/`inet6Address` 逐条 `addAddress`、`options.mtu` 设 MTU、`dnsServerAddress` 逐条 `addDnsServer`、`inet4RouteAddress`/`inet6RouteAddress` 逐条 `addRoute`；只有内核没给（或给空）时才退回本机全量收口。日志记 `来源=内核 TunOptions / 地址N条 / 路由N条`，一眼能看出这次是谁定的。
+3. **内核编入 `with_clash_api`**：3.7.6 的「换出口只切 selector」要有本地控制口才成立；此前默认 tags 只有 `with_utls,with_gvisor`，缺它等于换节点还得重建隧道。
+
+验证：`547 passed / 6 skipped`、`ruff` 全绿；`sing-box 1.14.3 check` 通过。
+
 ## v3.7.6
 3.7.5 装到真机上仍然「国内外都打不开、一直脱机」，而日志把最后一层暴露得很干脆：**TUN 在 2 分钟里被重建了 7 次**。
 

@@ -26,11 +26,12 @@ SINGBOX_TAG="${SINGBOX_TAG:-v1.14.3}"
 GOMOBILE_VERSION="${GOMOBILE_VERSION:-v0.1.12}"
 TARGET="${TARGET:-android/arm64}"
 ANDROID_API="${ANDROID_API:-24}"
-# 默认 tags：with_utls（TLS 指纹）+ with_gvisor（tun inbound 的 gvisor 用户态网络栈）。
+# 默认 tags：with_utls（TLS 指纹）+ with_gvisor（tun inbound 的 gvisor 用户态网络栈）
+# + with_clash_api（本地 127.0.0.1 控制口：换出口只切 selector，不重建隧道）。
 # 没有 with_gvisor，tun 入站启动时直接报 "gVisor is not included in this build"，
 # 安卓端就退化成「只能探测、不能承载流量」——这正是 3.7.0 的失败点。
 # FULL=1 时追加官方全套（quic/wireguard/naive/clash_api ...）
-TAGS="${TAGS:-with_utls,with_gvisor}"
+TAGS="${TAGS:-with_utls,with_gvisor,with_clash_api}"
 if [ "${FULL:-0}" = "1" ]; then
   TAGS="with_gvisor,with_quic,with_wireguard,with_utls,with_naive_outbound,with_clash_api,badlinkname,tfogo_checklinkname0"
 fi

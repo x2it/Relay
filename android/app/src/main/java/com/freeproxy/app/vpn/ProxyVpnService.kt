@@ -14,6 +14,7 @@ import com.freeproxy.app.R
 import com.freeproxy.app.data.model.ProxyInfo
 import com.freeproxy.app.data.model.VpnStatus
 import com.freeproxy.app.ui.MainActivity
+import io.nekohasekai.libbox.TunOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -269,13 +270,13 @@ class ProxyVpnService : VpnService() {
     /**
      * 供 sing-box 内核索取 TUN fd。由 SingBoxManager.RelayPlatform.openTun 回调。
      *
-     * 地址、路由、DNS、排除自身都在这里一次性配置好：
-     *  - addDisallowedApplication 排除自己，内核的出站 socket 才不会再次被 TUN 抓回（环路）；
-     *  - DNS 指向 TUN 自身地址，查询进隧道后由 sing-box 的 dns 模块处理
-     *    （内核里配置的是「经节点解析」，不是系统解析器）；
-     *  - 双栈地址都要挂，否则运营商的 IPv6 流量根本不进隧道。
+     * 隧道参数以内核给的 [options] 为唯一来源（与官方 SFA / Hiddify 的做法一致）：
+     * 地址、前缀、MTU、DNS、路由全部照它建，宿主不再硬编码另一份。内核要什么就建
+     * 什么，两边不一致导致的「隧道在跑、包不进来 / 全都不通」从根上消除。
+     *
+     * options 为空（旧的明文转发路径或内核没有传参数）时退回本机固定参数。
      */
-    fun openTunForKernel(): Int {
+    fun openTunForKernel(options: TunOptions? = null): Int {
         // 每次内核启动/重载 tun inbound 都会重新索取 fd，而它已经关掉了上一份。
         // 旧实现「fd 还有效就直接复用」，重载后交回去的是已被关闭的描述符，
         // 内核读写全部 EBADF —— 表现就是「连接着，但一个包也发不出去」。
@@ -290,11 +291,61 @@ class ProxyVpnService : VpnService() {
         }.getOrNull() ?: emptySet()
         val builder = Builder()
             .setSession("Relay")
-            .addAddress(SingBoxManager.TUN_IP, 24)
-            .addDnsServer(SingBoxManager.TUN_IP)  // 查询进 TUN 后由内核 dns 模块接管
             .addDisallowedApplication(packageName)
-            .setMtu(SingBoxManager.TUN_MTU)
-        RoutePolicy.applyRoutes(builder, mode)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching { builder.setMetered(false) }
+        }
+        // ---- 隧道参数：优先照内核给的 TunOptions 建（与官方 SFA 同一套流程） ----
+        var addrCount = 0
+        var routeCount = 0
+        var dnsCount = 0
+        var mtu = SingBoxManager.TUN_MTU
+        if (options != null) {
+            runCatching {
+                val v4 = options.inet4Address
+                while (v4.hasNext()) {
+                    val p = v4.next()
+                    builder.addAddress(p.address(), p.prefix())
+                    addrCount++
+                }
+                val v6 = options.inet6Address
+                while (v6.hasNext()) {
+                    val p = v6.next()
+                    builder.addAddress(p.address(), p.prefix())
+                    addrCount++
+                }
+                val asked = options.mtu
+                if (asked in 1280..9000) mtu = asked
+                runCatching {
+                    val dns = options.dnsServerAddress
+                    while (dns.hasNext()) {
+                        val server = dns.next()
+                        if (!server.isNullOrBlank()) {
+                            builder.addDnsServer(server)
+                            dnsCount++
+                        }
+                    }
+                }
+                val r4 = options.inet4RouteAddress
+                while (r4.hasNext()) {
+                    val p = r4.next()
+                    builder.addRoute(p.address(), p.prefix())
+                    routeCount++
+                }
+                val r6 = options.inet6RouteAddress
+                while (r6.hasNext()) {
+                    val p = r6.next()
+                    builder.addRoute(p.address(), p.prefix())
+                    routeCount++
+                }
+            }
+        }
+        if (addrCount == 0) builder.addAddress(SingBoxManager.TUN_IP, 24)
+        builder.setMtu(mtu)
+        // DNS 指向 TUN 自身地址：查询进隧道后由内核 dns 模块按域名分流。
+        if (dnsCount == 0) builder.addDnsServer(SingBoxManager.TUN_IP)
+        // 内核没有给出路由（auto_route 关闭时）：由本机全量收口，一个包都不漏。
+        if (routeCount == 0) RoutePolicy.applyRoutes(builder, mode)
         RoutePolicy.applyAppExclusions(builder, this, excluded)
         val pfd = builder.establish()
             ?: throw IllegalStateException("VpnService.Builder.establish() returned null")
@@ -302,7 +353,9 @@ class ProxyVpnService : VpnService() {
         VpnStateManager.update { copy(status = VpnStatus.CONNECTED, activeProxy = currentProxy) }
         VpnStateManager.appendLog(
             LogLevel.INFO,
-            "TUN 已交给内核（mtu=${SingBoxManager.TUN_MTU}, mode=$mode, " +
+            "TUN 已交给内核（来源=${if (addrCount > 0) "内核 TunOptions" else "本机参数"}, " +
+                "地址=${addrCount}条, 路由=${if (routeCount > 0) "${routeCount}条" else "本机全量收口"}, " +
+                "mtu=$mtu, mode=$mode, " +
                 "分流=${if (mode == RouteMode.SMART && SingBoxManager.ruleSetReady) "国内直连/海外走节点" else "全局走节点"})",
         )
         runCatching {

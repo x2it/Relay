@@ -71,7 +71,7 @@ def test_open_tun_always_reestablishes():
     """内核每次重建 tun inbound 都会重新索取 fd，旧 fd 已失效，复用即黑洞。"""
     src = _read(VPN, "ProxyVpnService.kt")
     start = src.index("fun openTunForKernel")
-    body = src[start:start + 1200]
+    body = src[start:start + 4200]
     assert "tun?.close()" in body, "索取 fd 前必须先关掉旧 fd"
     assert "establish()" in body
 
@@ -189,3 +189,24 @@ def test_selected_exit_switch_does_not_reload():
     svc = _read(VPN, "ProxyVpnService.kt")
     assert "val tunReady" in svc
     assert "忽略重复的启动请求" in svc, "重复启动必须幂等，否则会把隧道拆掉重建"
+
+
+def test_open_tun_follows_kernel_tun_options():
+    """TUN 参数只能有一份来源：内核给的 TunOptions。
+
+    宿主自己再硬编码一份（地址/MTU/DNS/路由）就会和内核不一致，
+    表现是「隧道在跑、包不进来」或整机脱机。官方 SFA / Hiddify 都是照
+    openTun(options) 建 VpnService 的，这里固化成测试。
+    """
+    svc = _read(VPN, "ProxyVpnService.kt")
+    assert "fun openTunForKernel(options: TunOptions? = null)" in svc
+    start = svc.index("fun openTunForKernel")
+    body = svc[start:start + 3000]
+    for probe in ("options.inet4Address", "options.inet6Address", "options.mtu",
+                  "options.dnsServerAddress", "options.inet4RouteAddress"):
+        assert probe in body, f"必须照内核给的值建 TUN：{probe}"
+    # 内核没给值时才允许退回本机固定参数
+    assert "if (addrCount == 0)" in body
+    assert "if (routeCount == 0)" in body
+    mgr = _read(VPN, "SingBoxManager.kt")
+    assert "svc.openTunForKernel(options)" in mgr

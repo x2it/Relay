@@ -85,7 +85,9 @@ class FleetConfigTest {
         assertEquals(1, addr.length())
         assertEquals("10.0.2.1/24", addr.getString(0))
         assertEquals("gvisor", tun.optString("stack"))
-        assertFalse("路由由 VpnService 负责，内核不得再改", tun.optBoolean("auto_route", true))
+        // 与官方 SFA / Hiddify 一致：内核自己算地址/MTU/DNS/路由，经 openTun(TunOptions)
+        // 交给宿主；宿主照单建 VpnService，不再硬编码第二份参数。
+        assertTrue("auto_route 必须打开，隧道参数以内核给的 TunOptions 为准", tun.optBoolean("auto_route", false))
     }
 
     @Test
