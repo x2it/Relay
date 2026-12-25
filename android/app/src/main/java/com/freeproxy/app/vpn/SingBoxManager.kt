@@ -392,6 +392,10 @@ object SingBoxManager {
         val inbounds = JSONArray()
         val rules = JSONArray()
 
+        // TUN 入站只在 VPN 真的在跑时加：探测阶段 ProxyVpnService 还没起来，
+        // 加了内核会直接报「ProxyVpnService 未运行，无法建立 TUN」并把整轮探测废掉。
+        val tunActive = vpnIndex in fleet.indices && ProxyVpnService.instance != null
+
         // TUN 入站：交给 sing-box 内核（gvisor 栈）直接处理 IP 包。
         //
         // 这里以前没有 TUN 入站——VPN 抓到的包由 App 自己写的用户态 TCP 栈
@@ -403,17 +407,19 @@ object SingBoxManager {
         //
         // auto_route=false：路由由 VpnService.Builder 已经加好，不让内核再改。
         // stack=gvisor：与官方 SFA 一致，走用户态 TCP/IP，不再有分片/窗口假设。
-        inbounds.put(
-            JSONObject()
-                .put("type", "tun")
-                .put("tag", TUN_INBOUND_TAG)
-                .put("address", JSONArray().put("$TUN_IP/24").put("$TUN_IPV6/64"))
-                .put("mtu", TUN_MTU)
-                .put("stack", "gvisor")
-                .put("auto_route", false)
-                .put("strict_route", false)
-                .put("endpoint_independent_nat", false)
-        )
+        if (tunActive) {
+            inbounds.put(
+                JSONObject()
+                    .put("type", "tun")
+                    .put("tag", TUN_INBOUND_TAG)
+                    .put("address", JSONArray().put("$TUN_IP/24").put("$TUN_IPV6/64"))
+                    .put("mtu", TUN_MTU)
+                    .put("stack", "gvisor")
+                    .put("auto_route", false)
+                    .put("strict_route", false)
+                    .put("endpoint_independent_nat", false)
+            )
+        }
         inbounds.put(
             JSONObject()
                 .put("type", "mixed")
@@ -458,17 +464,20 @@ object SingBoxManager {
         }
         // TUN 内的 DNS 查询交给 dns 模块（按 dns.final → dns-remote 经节点解析），
         // 不能让它们被当成普通 UDP 流量直接送出去。
-        rules.put(
-            JSONObject()
-                .put("inbound", JSONArray().put(TUN_INBOUND_TAG))
-                .put("protocol", "dns")
-                .put("action", "hijack-dns")
-        )
+        if (tunActive) {
+            rules.put(
+                JSONObject()
+                    .put("inbound", JSONArray().put(TUN_INBOUND_TAG))
+                    .put("protocol", "dns")
+                    .put("action", "hijack-dns")
+            )
+        }
         // VPN 主流量（TUN 与 2080）一律走当前选中节点
         if (vpnIndex in fleet.indices) {
             rules.put(
                 JSONObject()
-                    .put("inbound", JSONArray().put(TUN_INBOUND_TAG).put(VPN_INBOUND_TAG))
+                    .put("inbound", if (tunActive) JSONArray().put(TUN_INBOUND_TAG).put(VPN_INBOUND_TAG)
+                                 else JSONArray().put(VPN_INBOUND_TAG))
                     .put("outbound", "n_$vpnIndex")
             )
         }

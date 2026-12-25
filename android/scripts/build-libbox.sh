@@ -16,7 +16,7 @@
 # 如需完整功能（gvisor TUN / QUIC / WireGuard 等），设置 FULL=1，注意内存需求显著上升。
 #
 # 用法：
-#   ./build-libbox.sh                 # 最小 tags（推荐低内存 CI）
+#   ./build-libbox.sh                 # 默认 tags（with_utls + with_gvisor，TUN 必需）
 #   FULL=1 ./build-libbox.sh          # 完整官方 tags
 #   SINGBOX_TAG=v1.14.3 ./build-libbox.sh
 set -euo pipefail
@@ -26,8 +26,11 @@ SINGBOX_TAG="${SINGBOX_TAG:-v1.14.3}"
 GOMOBILE_VERSION="${GOMOBILE_VERSION:-v0.1.12}"
 TARGET="${TARGET:-android/arm64}"
 ANDROID_API="${ANDROID_API:-24}"
-# 默认最小 tags；FULL=1 时追加官方全套（gvisor/quic/wireguard/utls/naive/clash_api ...）
-TAGS="${TAGS:-with_utls}"
+# 默认 tags：with_utls（TLS 指纹）+ with_gvisor（tun inbound 的 gvisor 用户态网络栈）。
+# 没有 with_gvisor，tun 入站启动时直接报 "gVisor is not included in this build"，
+# 安卓端就退化成「只能探测、不能承载流量」——这正是 3.7.0 的失败点。
+# FULL=1 时追加官方全套（quic/wireguard/naive/clash_api ...）
+TAGS="${TAGS:-with_utls,with_gvisor}"
 if [ "${FULL:-0}" = "1" ]; then
   TAGS="with_gvisor,with_quic,with_wireguard,with_utls,with_naive_outbound,with_clash_api,badlinkname,tfogo_checklinkname0"
 fi

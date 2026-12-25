@@ -12,6 +12,11 @@
 ② 当前 exe 的修改时间晚于该进程的启动时间（跑的是替换前的旧文件）。
 同一份程序仍走原来的「唤醒已有窗口」，不会开两个实例抢端口。
 
+**安卓：TUN 真正能建起来了。** 3.7.0 把 tun 交给内核，方向对，但两个实现漏洞让它在真机上直接趴下：
+
+① `libbox.aar` 是用 `-tags with_utls` 单标签编的，**没有 `with_gvisor`**——内核启动 tun 入站时直接抛 `gVisor is not included in this build`。gvisor 是 tun 的用户态网络栈实现，缺它等于 tun 不存在。构建脚本默认标签改为 `with_utls,with_gvisor`，CI 从源码重编（不再依赖手工构建的 AAR）。
+② tun 入站被无条件写进配置，**探测阶段**（VPN 服务没起）内核就来要 TUN，报 `ProxyVpnService 未运行，无法建立 TUN`，一轮探测全废、`可用 0`。现在 tun 入站、`hijack-dns` 规则、主入站路由只在 `ProxyVpnService` 真的在跑时才加。
+
 ## v3.7.0
 这一版换掉的是 TUN 的负责人：Android 端不再用应用自己写的用户态 TCP 栈搬流量，改为把 TUN 交给 sing-box 内核（gvisor 栈）。这是 3.6.x 一路修不动的根因。
 
