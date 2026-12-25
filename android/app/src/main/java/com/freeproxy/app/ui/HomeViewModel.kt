@@ -259,6 +259,28 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val p = selected
                 if (p == null || !p.isUsable()) return ToggleOutcome.Invalid("请先在「节点」页选一个可用节点")
+                // 陈旧结论不能直接连。免费池节点常在几十分钟内失效，数据库里的
+                // 「可用」只是上一次的结论：直接连上去的结果就是截图里那样——
+                // 首页写着「隧道已连接 · 90ms」，浏览器/YouTube 全打不开，
+                // 内核日志里是 `dial tcp 82.38.81.24:25070: i/o timeout`。
+                if (isStale(p)) {
+                    if (pickingJob?.isActive == true) return ToggleOutcome.AutoPicking
+                    pickingJob = viewModelScope.launch(Dispatchers.IO) {
+                        log("${p.display()} 的可用结论已超过 ${STALE_MIN} 分钟，先重新确认…",
+                            LogLine.Level.INFO)
+                        val best = pickBestFast() ?: p   // 真找不到就仍按用户选的试
+                        withContext(Dispatchers.Main) {
+                            val intent = prepareVpnIntent()
+                            if (intent != null) {
+                                VpnPrepareBridge.pending = best
+                                log("等待 VPN 授权…", LogLine.Level.WARN)
+                            } else {
+                                startVpn(best)
+                            }
+                        }
+                    }
+                    return ToggleOutcome.AutoPicking
+                }
                 // 仅 HTTP 的节点连上也打不开 HTTPS 站点：当场说清楚，不让用户以为连上就能上网
                 if (p.httpOnly()) {
                     return ToggleOutcome.Invalid("该节点仅能代理 HTTP，浏览器打不开 HTTPS 站点：请用「找可用」换一个")
@@ -274,6 +296,18 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    /** 结论是否已经过期（免费池节点寿命短，超过 10 分钟就必须重新确认）。 */
+    private fun isStale(p: ProxyInfo): Boolean {
+        if (p.lastChecked <= 0L) return true
+        return System.currentTimeMillis() - p.lastChecked > STALE_MS
+    }
+
+    companion object {
+        /** 可用结论的有效期：超过就当场复测，而不是连上再等看门狗。 */
+        private const val STALE_MIN = 10
+        private const val STALE_MS = STALE_MIN * 60 * 1000L
     }
 
     // ======================================================================

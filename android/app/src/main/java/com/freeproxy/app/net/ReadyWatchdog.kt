@@ -47,8 +47,12 @@ class ReadyWatchdog(
         val bar = barIn.normalized()
         val interval = intervalSec.coerceIn(20, 3600) * 1000L
         job = scope.launch(Dispatchers.IO) {
-            // 首次延迟一个周期：刚连上时不折腾
-            delay(interval)
+            // 连上先验一次（只等隧道起来 3 秒），不要等一整个周期。
+            // 免费池节点寿命常以分钟计，"可用"可能都是上一次的结论：
+            // 用户看到的「隧道已连接、90ms」，实际内核 dial 节点 i/o timeout
+            // （诊断日志里 `dial tcp 82.38.81.24:25070: i/o timeout` 就是这个）。
+            // 以前第一次校验要等 30~60 秒，这段时间里浏览器全是白的。
+            delay(3000)
             while (isActive) {
                 ensureActive()
                 val cur = current()
