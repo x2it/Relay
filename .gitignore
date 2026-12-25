@@ -78,3 +78,6 @@ shots/
 fixtures/
 # 内核嵌入包（构建产物，不入库）
 android/app/libs/
+# 迁移备份（settings.json.v0.bak 这类）不留库
+data/*.bak
+*.bak
