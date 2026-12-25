@@ -1,7 +1,7 @@
 name: CI
 
 # 桌面端（Windows/Python3+tkinter）静态检查 + 单元测试；Android 端（Kotlin/Compose）构建验证。
-# 桌面端在 ubuntu 上跑编译检查/ruff/pytest；Windows 打包（PyInstaller exe）不在 CI 内。
+# 桌面端在 ubuntu 上跑编译检查/ruff/pytest；Windows 打包走 release-win.yml（windows-latest，按 tag 手动触发）。
 # Android 端需先构建 libbox 内核（Go + NDK），再 assembleRelease；产物输出 SHA256。
 on:
   push:
