@@ -70,9 +70,35 @@ object SingBoxManager {
     private const val TAG = "SingBox"
     private const val VPN_INBOUND_TAG = "vpn"
     private const val DIRECT_TAG = "direct"
+    private const val DNS_REMOTE_TAG = "dns-remote"
+    private const val DNS_REMOTE2_TAG = "dns-remote2"
+    private const val DNS_CN_TAG = "dns-cn"
+    private const val RULESET_GEOSITE_CN = "geosite-cn"
+    private const val RULESET_GEOIP_CN = "geoip-cn"
 
     @Volatile private var server: CommandServer? = null
     @Volatile private var startedFingerprint: String? = null
+
+    /**
+     * 智能路由开关：由 ProxyVpnService 在连接前按用户设置写入。
+     *
+     * true  → 国内域名/IP 在内核里直接走 direct（不经过节点），海外走节点；
+     * false → 全局：一切流量（含国内站）都从节点出去。
+     *
+     * 这是「连上之后国内网站也打不开」的根治点：全量代理时，baidu 这类
+     * 国内站要从香港/日本节点回连国内 CDN，很多国内站点对境外回源直接
+     * 重置或极慢；同时国内域名被送到境外的 DoH 去解析，拿到的 CDN 节点
+     * 也是给境外用户的那一批，回连更慢。用户看到的就是「连上就整机断网」。
+     */
+    @Volatile var smartRouting: Boolean = true
+
+    /** 已释放到 filesDir 的 CN 规则集（内核只能读真实文件路径，读不了 assets）。 */
+    @Volatile private var geositeCnFile: File? = null
+    @Volatile private var geoipCnFile: File? = null
+
+    /** CN 规则集是否就位（决定了智能分流能不能真正生效）。 */
+    val ruleSetReady: Boolean
+        get() = geositeCnFile?.exists() == true && geoipCnFile?.exists() == true
 
     /**
      * 当前内核里常驻的节点（完整实体，含 configJson）。
@@ -241,6 +267,27 @@ object SingBoxManager {
         ensureFleet(listOf(proxy), proxy, appContext)
 
     /**
+     * 把打包在 APK 里的 CN 规则集释放到 filesDir。
+     *
+     * sing-box 的 rule_set(local) 只认真实文件路径，读不了 assets；
+     * 用「字节数一致」判定已释放，避免每次启动重写 100KB。
+     * 释放失败不致命：配置里就不加分流规则，退回全局代理（弱一点，但不会不启动）。
+     */
+    fun ensureRuleSets(appContext: Context): Boolean {
+        val dir = File(appContext.filesDir, "ruleset")
+        if (!dir.exists() && !dir.mkdirs()) return false
+        fun release(name: String): File? = runCatching {
+            val bytes = appContext.assets.open("ruleset/$name.srs").use { it.readBytes() }
+            val out = File(dir, "$name.srs")
+            if (!out.exists() || out.length() != bytes.size.toLong()) out.writeBytes(bytes)
+            out
+        }.getOrNull()
+        geositeCnFile = release(RULESET_GEOSITE_CN)
+        geoipCnFile = release(RULESET_GEOIP_CN)
+        return geositeCnFile != null && geoipCnFile != null
+    }
+
+    /**
      * 测速/验证用：把一个节点并入常驻 fleet，**不改动 VPN 出口**。
      *
      * 旧实现的测速走 ensureRunning(被测节点)，等于把 VPN 主入站临时切到被测节点上：
@@ -316,6 +363,10 @@ object SingBoxManager {
         val fp = buildString {
             fleet.forEach { append(proxyFingerprint(it)).append('|') }
             append('#').append(vpnIndex)
+            // 路由模式决定规则集怎么用，必须进指纹：切换「智能/全局」后
+            // 指纹不变就不会重建配置，用户改了设置却毫无效果。
+            append("@smart=").append(smartRouting)
+            append("@rs=").append(geositeCnFile?.length() ?: -1)
         }
         if (server != null && startedFingerprint == fp) return true
         // 连接中禁止重载：重载会关闭并重建 tun inbound，所有在途连接当场断掉。
@@ -424,6 +475,9 @@ object SingBoxManager {
             appCtx = appContext.applicationContext
             val root = File(appContext.cacheDir, "sing-box")
             root.mkdirs()
+            // CN 规则集要在生成配置之前就位：配置里引用的是 filesDir 下的真实路径，
+            // 文件不在就等于分流规则不存在。
+            runCatching { ensureRuleSets(appContext) }
             val working = File(root, "working").apply { mkdirs() }
             val temp = File(root, "temp").apply { mkdirs() }
             // 内核日志落盘：Android 上 libbox 没有日志导出接口，只能让 sing-box 自己写文件。
@@ -484,8 +538,16 @@ object SingBoxManager {
     // 配置生成：单内核 + 全节点 outbounds + 每个节点独立探测入站
     // ======================================================================
 
-    private fun buildFleetConfig(fleet: List<ProxyInfo>, vpnIndex: Int): String? =
-        buildFleetConfig(fleet, vpnIndex, vpnIndex in fleet.indices && ProxyVpnService.instance != null)
+    private fun buildFleetConfig(fleet: List<ProxyInfo>, vpnIndex: Int): String? {
+        val rs = geositeCnFile?.takeIf { it.exists() }?.let { g ->
+            geoipCnFile?.takeIf { it.exists() }?.let { i -> g to i }
+        }
+        return buildFleetConfig(
+            fleet, vpnIndex,
+            vpnIndex in fleet.indices && ProxyVpnService.instance != null,
+            smartRouting, rs,
+        )
+    }
 
     /**
      * 配置生成本体（纯函数）。
@@ -494,7 +556,13 @@ object SingBoxManager {
      * 这样才能在 JVM 单元测试里直接生成配置并断言规则顺序——
      * 3.7.2 之前「嗅探缺失导致整机断网」这类错误，只要有这层断言就进不了包。
      */
-    internal fun buildFleetConfig(fleet: List<ProxyInfo>, vpnIndex: Int, tunActive: Boolean): String? {
+    internal fun buildFleetConfig(
+        fleet: List<ProxyInfo>,
+        vpnIndex: Int,
+        tunActive: Boolean,
+        smart: Boolean = true,
+        ruleSets: Pair<File, File>? = null,
+    ): String? {
         val outbounds = JSONArray()
         val inbounds = JSONArray()
         val rules = JSONArray()
@@ -603,6 +671,27 @@ object SingBoxManager {
                     .put("action", "reject")
             )
         }
+        // 智能路由：国内域名/IP 直接出去，海外走节点。
+        //
+        // 这是「连上之后连国内网站都打不开」的根治：3.7.2 为了压住投毒，
+        // 把 SMART 做成了「全量走节点」——名字叫智能，行为是全局。
+        // 国内站在境外节点回源，大量站点直接 RST 或慢到超时；
+        // 再叠加国内域名被境外 DoH 解析，拿到的是给境外用户排的 CDN 节点。
+        // 现在按 geosite-cn（域名）与 geoip-cn（地址）在内核里分流，
+        // 两条规则都排在「inbound → 节点」之前，命中即 direct。
+        val splitReady = smart && ruleSets != null && vpnIndex in fleet.indices
+        if (splitReady) {
+            rules.put(
+                JSONObject()
+                    .put("rule_set", JSONArray().put(RULESET_GEOSITE_CN))
+                    .put("outbound", DIRECT_TAG)
+            )
+            rules.put(
+                JSONObject()
+                    .put("rule_set", JSONArray().put(RULESET_GEOIP_CN))
+                    .put("outbound", DIRECT_TAG)
+            )
+        }
         // VPN 主流量（TUN 与 2080）一律走当前选中节点
         if (vpnIndex in fleet.indices) {
             rules.put(
@@ -612,7 +701,16 @@ object SingBoxManager {
                     .put("outbound", "n_$vpnIndex")
             )
         }
-        outbounds.put(JSONObject().put("type", "direct").put("tag", DIRECT_TAG))
+        outbounds.put(
+            if (splitReady) {
+                JSONObject().put("type", "direct").put("tag", DIRECT_TAG)
+                    // direct 出站拨号时用国内 DNS 解析：拿到的是就近的国内 CDN 节点，
+                    // 而不是境外 DoH 给出的「给海外用户排的那一批」。
+                    .put("domain_resolver", DNS_CN_TAG)
+            } else {
+                JSONObject().put("type", "direct").put("tag", DIRECT_TAG)
+            }
+        )
 
         val logOpt = JSONObject().put("level", "info").put("timestamp", true)
         // 内核日志落盘：Android 上没有 libbox 的日志导出接口，
@@ -633,6 +731,18 @@ object SingBoxManager {
                     // dns-local 只作为拨号兜底：本进程被 VpnService 排除在外，
                     // 系统解析器不会把查询送回隧道，不会成环。
                     servers.put(JSONObject().put("type", "local").put("tag", "dns-local"))
+                    if (splitReady) {
+                        // 国内 DNS：直连阿里 223.5.5.5，不经节点。
+                        // 国内域名必须由国内解析器回答——境外 DoH 对国内域名给的是
+                        // 境外就近的 CDN，回连慢、部分站点直接拒绝境外来源。
+                        servers.put(
+                            JSONObject()
+                                .put("type", "udp")
+                                .put("tag", DNS_CN_TAG)
+                                .put("server", "223.5.5.5")
+                                .put("detour", DIRECT_TAG)
+                        )
+                    }
                     if (vpnIndex in fleet.indices) {
                         // 用 DoH（TCP 443）而不是 UDP 53：SS/VLESS 节点的 UDP relay
                         // 经常是关的，DNS 一旦依赖 UDP，节点能连但所有域名都解析失败，
@@ -665,6 +775,18 @@ object SingBoxManager {
                         )
                     }
                     put("servers", servers)
+                    if (splitReady) {
+                        // 国内域名用国内解析器回答，海外域名继续经节点 DoH。
+                        // 这条规则同时解决了两个老症状：国内域名解析慢（境外一个来回），
+                        // 以及国内域名被解析到境外 CDN 后回连失败。
+                        put(
+                            "rules", JSONArray().put(
+                                JSONObject()
+                                    .put("rule_set", JSONArray().put(RULESET_GEOSITE_CN))
+                                    .put("server", DNS_CN_TAG)
+                            )
+                        )
+                    }
                     put("final", if (vpnIndex in fleet.indices) "dns-remote" else "dns-local")
                     // 只返回 A 记录：不返回 AAAA，浏览器就不会先试 IPv6 再超时。
                     put("strategy", "ipv4_only")
@@ -673,13 +795,35 @@ object SingBoxManager {
             .put("inbounds", inbounds)
             .put("outbounds", outbounds)
             .put(
-                "route", JSONObject()
+                "route", JSONObject().apply {
                     // 域名出站一律用远程 DNS 解析（经节点，无污染）；
                     // 用系统解析器会把 google.com 解析成投毒地址，连上也是空的。
-                    .put("default_domain_resolver",
-                        if (vpnIndex in fleet.indices) "dns-remote" else "dns-local")
-                    .put("rules", rules)
-                    .put("final", if (vpnIndex in fleet.indices) "n_$vpnIndex" else DIRECT_TAG)
+                    put("default_domain_resolver",
+                        if (vpnIndex in fleet.indices) DNS_REMOTE_TAG else "dns-local")
+                    if (splitReady) {
+                        // 规则集只做本地加载，不联网拉取：启动不求人，
+                        // 机场/公共 DNS 挂了也不会连带内核起不来。
+                        put(
+                            "rule_set", JSONArray()
+                                .put(
+                                    JSONObject()
+                                        .put("type", "local")
+                                        .put("tag", RULESET_GEOSITE_CN)
+                                        .put("format", "binary")
+                                        .put("path", ruleSets!!.first.absolutePath)
+                                )
+                                .put(
+                                    JSONObject()
+                                        .put("type", "local")
+                                        .put("tag", RULESET_GEOIP_CN)
+                                        .put("format", "binary")
+                                        .put("path", ruleSets!!.second.absolutePath)
+                                )
+                        )
+                    }
+                    put("rules", rules)
+                    put("final", if (vpnIndex in fleet.indices) "n_$vpnIndex" else DIRECT_TAG)
+                }
             )
             .toString()
     }

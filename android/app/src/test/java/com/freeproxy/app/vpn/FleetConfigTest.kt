@@ -2,6 +2,7 @@ package com.freeproxy.app.vpn
 
 import com.freeproxy.app.data.model.ProxyInfo
 import com.freeproxy.app.data.model.ProxyType
+import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -145,5 +146,113 @@ class FleetConfigTest {
             .filter { it.optString("tag").startsWith("probe_") }
             .map { it.getInt("listen_port") }
         assertEquals(listOf(21001, 21002, 21003), ports)
+    }
+
+    // ---------- 智能分流（3.7.5）----------
+    // 「连上之后国内网站也打不开」的根因不是 IP，而是 SMART 被做成了全量走节点：
+    // 国内站从境外节点回源被拒/极慢，国内域名还被境外 DoH 解析成境外 CDN。
+    // 下面四条断言的是：分流规则在、顺序对、DNS 分开解析、全局模式不掺和。
+
+    private fun ruleSets(): Pair<File, File> {
+        val a = File.createTempFile("geosite-cn", ".srs").apply { writeBytes(ByteArray(8)) }
+        val b = File.createTempFile("geoip-cn", ".srs").apply { writeBytes(ByteArray(8)) }
+        return a to b
+    }
+
+    private fun cfgWith(smart: Boolean, rs: Pair<File, File>?, vpnIndex: Int = 1): JSONObject {
+        val fleet = (1..2).map { node("1.2.3.$it", 8000 + it) }
+        val text = SingBoxManager.buildFleetConfig(fleet, vpnIndex, true, smart, rs)
+        assertNotNull(text)
+        return JSONObject(text!!)
+    }
+
+    private fun rules(o: JSONObject) = o.getJSONObject("route").getJSONArray("rules")
+
+    private fun firstRuleWithRuleSet(o: JSONObject, tag: String): Int {
+        val r = rules(o)
+        for (i in 0 until r.length()) {
+            val set = r.getJSONObject(i).optJSONArray("rule_set") ?: continue
+            if ((0 until set.length()).any { set.getString(it) == tag }) return i
+        }
+        return -1
+    }
+
+    private fun nodeRouteIndex(o: JSONObject): Int {
+        val r = rules(o)
+        for (i in 0 until r.length()) {
+            val row = r.getJSONObject(i)
+            val inb = row.optJSONArray("inbound") ?: continue
+            if (row.optString("outbound") == "n_1" &&
+                (0 until inb.length()).any { inb.getString(it) == SingBoxManager.TUN_INBOUND_TAG }
+            ) return i
+        }
+        return -1
+    }
+
+    @Test
+    fun `智能模式国内域名与国内 IP 必须排在走节点之前`() {
+        val o = cfgWith(smart = true, rs = ruleSets())
+        val geo = firstRuleWithRuleSet(o, "geosite-cn")
+        val ip = firstRuleWithRuleSet(o, "geoip-cn")
+        val viaNode = nodeRouteIndex(o)
+        assertTrue("缺少 geosite-cn 直连规则", geo >= 0)
+        assertTrue("缺少 geoip-cn 直连规则", ip >= 0)
+        assertTrue("国内规则必须先于「inbound→节点」", geo < viaNode && ip < viaNode)
+        assertEquals(
+            "direct",
+            rules(o).getJSONObject(geo).optString("outbound"),
+        )
+    }
+
+    @Test
+    fun `规则集必须是本地文件且路径来自调用方`() {
+        val rs = ruleSets()
+        val o = cfgWith(smart = true, rs = rs)
+        val defs = o.getJSONObject("route").getJSONArray("rule_set")
+        val paths = (0 until defs.length()).map { defs.getJSONObject(it) }
+        assertEquals(2, paths.size)
+        paths.forEach {
+            assertEquals("local", it.optString("type"))
+            assertEquals("binary", it.optString("format"))
+            assertTrue("必须是真实绝对路径", it.optString("path").startsWith("/"))
+        }
+        assertTrue(paths.any { it.optString("path") == rs.first.absolutePath })
+    }
+
+    @Test
+    fun `国内域名由国内解析器回答`() {
+        val dns = cfgWith(smart = true, rs = ruleSets()).getJSONObject("dns")
+        val servers = dns.getJSONArray("servers")
+        val cn = (0 until servers.length())
+            .map { servers.getJSONObject(it) }
+            .first { it.optString("tag") == "dns-cn" }
+        assertEquals("udp", cn.optString("type"))
+        assertEquals("223.5.5.5", cn.optString("server"))
+        assertEquals("国内解析必须直连，不能经节点", "direct", cn.optString("detour"))
+        val dr = dns.getJSONArray("rules")
+        val hit = (0 until dr.length()).map { dr.getJSONObject(it) }
+            .any { r ->
+                (0 until (r.optJSONArray("rule_set")?.length() ?: 0))
+                    .any { r.getJSONArray("rule_set").getString(it) == "geosite-cn" } &&
+                    r.optString("server") == "dns-cn"
+            }
+        assertTrue("缺少「国内域名→dns-cn」的解析规则", hit)
+        assertEquals("dns-remote", dns.optString("final"))
+    }
+
+    @Test
+    fun `全局模式不得掺入国内分流`() {
+        val o = cfgWith(smart = false, rs = ruleSets())
+        assertEquals(-1, firstRuleWithRuleSet(o, "geosite-cn"))
+        assertEquals(-1, firstRuleWithRuleSet(o, "geoip-cn"))
+        assertTrue(o.getJSONObject("route").optJSONArray("rule_set") == null)
+        assertTrue(o.getJSONObject("dns").optJSONArray("rules") == null)
+    }
+
+    @Test
+    fun `没有规则集时不得引用不存在的文件`() {
+        val o = cfgWith(smart = true, rs = null)
+        assertTrue(o.getJSONObject("route").optJSONArray("rule_set") == null)
+        assertEquals(-1, firstRuleWithRuleSet(o, "geosite-cn"))
     }
 }

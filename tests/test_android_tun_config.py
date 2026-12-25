@@ -116,3 +116,49 @@ def test_no_kernel_reload_while_connected():
     # 连接时一次性部署候选池，连接后不必再重载
     svc = _read(VPN, "ProxyVpnService.kt")
     assert "topValid(SingBoxManager.MAX_FLEET_NODES - 1)" in svc
+
+
+def test_smart_mode_splits_cn_before_proxy():
+    """智能模式必须在国内域名/IP 上直连，且排在「inbound→节点」之前。
+
+    3.7.2 为了压住 DNS 投毒把 SMART 做成了全量走节点，名字叫智能、行为是全局：
+    国内站从境外节点回源被拒或极慢，国内域名还被境外 DoH 解析成境外 CDN。
+    用户的真机结论是「连上之后连 www.baidu.com 都打不开」。
+    """
+    src = _read(VPN, "SingBoxManager.kt")
+    assert 'RULESET_GEOSITE_CN = "geosite-cn"' in src
+    assert 'RULESET_GEOIP_CN = "geoip-cn"' in src
+    body = _cfg_body()
+    assert "splitReady" in body
+    geo = body.index(".put(\"rule_set\", JSONArray().put(RULESET_GEOSITE_CN))")
+    ip = body.index(".put(\"rule_set\", JSONArray().put(RULESET_GEOIP_CN))")
+    via = body.index('.put("outbound", "n_$vpnIndex")')
+    assert geo < via and ip < via, "国内直连规则必须排在「inbound→节点」之前"
+
+
+def test_smart_mode_uses_domestic_dns_for_cn_domains():
+    """国内域名由国内解析器回答：境外 DoH 对 CN 域名给的是给境外用户排的 CDN。"""
+    body = _cfg_body()
+    assert '"223.5.5.5"' in body
+    assert "DNS_CN_TAG" in body
+    assert '.put("domain_resolver", DNS_CN_TAG)' in body
+
+
+def test_rule_sets_are_bundled_and_released_to_files():
+    """规则集必须随包发布并在启动时释放到 filesDir，不联网拉取。
+
+    内核的 rule_set(local) 只认真实文件路径；联网拉取会让「机场挂了就打不开」。
+    """
+    assets = os.path.join(ROOT, "android", "app", "src", "main", "assets", "ruleset")
+    for name in ("geosite-cn.srs", "geoip-cn.srs"):
+        path = os.path.join(assets, name)
+        assert os.path.isfile(path), "缺少打包的规则集 %s" % name
+        assert os.path.getsize(path) > 1024, "规则集 %s 内容异常" % name
+    src = _read(VPN, "SingBoxManager.kt")
+    assert "fun ensureRuleSets" in src
+
+
+def test_global_mode_has_no_cn_split():
+    """全局模式不得掺入国内分流：那是另一条产品语义，不能靠规则偷偷改。"""
+    body = _cfg_body()
+    assert "val splitReady = smart && ruleSets != null" in body

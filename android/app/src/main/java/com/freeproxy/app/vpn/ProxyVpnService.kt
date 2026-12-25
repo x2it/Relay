@@ -169,6 +169,11 @@ class ProxyVpnService : VpnService() {
                 val prefs = appCtx?.userPrefs
                 val mode = if (prefs != null) prefs.routeMode.first() else RouteMode.SMART
                 currentRouteMode = mode
+                // 内核按这个开关决定要不要加载 CN 规则集做分流。
+                // 必须在 ensureForVpn（生成配置）之前定下来，否则生成的是旧模式的配置，
+                // 指纹相同还会被判定「配置没变」直接复用。
+                SingBoxManager.smartRouting = mode == RouteMode.SMART
+                SingBoxManager.ensureRuleSets(this@ProxyVpnService)
                 val excluded = if (prefs != null) prefs.excludedApps.first() else emptySet()
 
                 // 加密节点必须拿到完整实体（含 configJson）才能生成正确的出站配置。
@@ -281,7 +286,8 @@ class ProxyVpnService : VpnService() {
         VpnStateManager.update { copy(status = VpnStatus.CONNECTED, activeProxy = currentProxy) }
         VpnStateManager.appendLog(
             LogLevel.INFO,
-            "TUN 已交给内核（mtu=${SingBoxManager.TUN_MTU}, mode=$mode）",
+            "TUN 已交给内核（mtu=${SingBoxManager.TUN_MTU}, mode=$mode, " +
+                "分流=${if (mode == RouteMode.SMART && SingBoxManager.ruleSetReady) "国内直连/海外走节点" else "全局走节点"})",
         )
         runCatching {
             startForegroundCompat(NOTIF_ID, buildNotification(VpnStatus.CONNECTED, currentProxy))
@@ -338,8 +344,15 @@ class ProxyVpnService : VpnService() {
                 val tx = runCatching { android.net.TrafficStats.getUidTxBytes(uid) }
                     .getOrDefault(-1L).takeIf { it >= 0 } ?: lastTx
                 if (baseRx < 0) {
+                    // 首帧只做基线，不算速率。
+                    // 旧实现让 lastRx 从 0 起算，第一秒把「开机以来累计字节」当成
+                    // 一秒的增量 —— 界面出现过 6.25MB/s 与 ↓0B 同时显示的假象。
                     baseRx = rx
                     baseTx = tx
+                    lastRx = rx
+                    lastTx = tx
+                    lastAt = System.currentTimeMillis()
+                    continue
                 }
                 val now = System.currentTimeMillis()
                 val dt = (now - lastAt).coerceAtLeast(1)
