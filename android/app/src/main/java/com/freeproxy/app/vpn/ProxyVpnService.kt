@@ -202,7 +202,6 @@ class ProxyVpnService : VpnService() {
                     val builder = Builder()
                         .setSession("Relay")
                         .addAddress(tunIp, 24)
-                        .addAddress(tunIpV6, 64)
                         .addDnsServer(dnsIp)
                         .addDisallowedApplication(packageName)
                         .setMtu(1400)
@@ -256,7 +255,6 @@ class ProxyVpnService : VpnService() {
         val builder = Builder()
             .setSession("Relay")
             .addAddress(SingBoxManager.TUN_IP, 24)
-            .addAddress(SingBoxManager.TUN_IPV6, 64)
             .addDnsServer(SingBoxManager.TUN_IP)  // 查询进 TUN 后由内核 dns 模块接管
             .addDisallowedApplication(packageName)
             .setMtu(SingBoxManager.TUN_MTU)
@@ -306,26 +304,54 @@ class ProxyVpnService : VpnService() {
 
     private fun startTrafficSync() {
         trafficSyncJob?.cancel()
-        lastSyncBytesIn = 0L
-        lastSyncBytesOut = 0L
-        lastSyncTime = System.currentTimeMillis()
+        // 流量统计换口径：内核（Go）直接读写 tun 与出站 socket，
+        // Java 侧的 bytesIn/bytesOut 计数器永远不动——旧实现因此长期显示 0 B/s，
+        // 让人误判「隧道没流量」。改按 UID 统计本进程全部网络收发（含加密开销），
+        // 这是操作系统给出的真实数字。
+        val uid = android.os.Process.myUid()
+        var baseRx = -1L
+        var baseTx = -1L
+        var lastRx = 0L
+        var lastTx = 0L
+        var lastAt = System.currentTimeMillis()
+        var tunSeen = false
         trafficSyncJob = serviceScope.launch(Dispatchers.IO) {
             while (true) {
                 kotlinx.coroutines.delay(1000)
-                val now = System.currentTimeMillis()
-                val curIn = bytesIn.get()
-                val curOut = bytesOut.get()
-                val dtMs = now - lastSyncTime
-                val rateIn = if (dtMs > 0) ((curIn - lastSyncBytesIn) * 1000 / dtMs).coerceAtLeast(0) else 0
-                val rateOut = if (dtMs > 0) ((curOut - lastSyncBytesOut) * 1000 / dtMs).coerceAtLeast(0) else 0
-                lastSyncBytesIn = curIn
-                lastSyncBytesOut = curOut
-                lastSyncTime = now
-                VpnStateManager.update {
-                    copy(bytesIn = curIn, bytesOut = curOut, rateIn = rateIn, rateOut = rateOut)
+                val rx = runCatching { android.net.TrafficStats.getUidRxBytes(uid) }
+                    .getOrDefault(-1L).takeIf { it >= 0 } ?: lastRx
+                val tx = runCatching { android.net.TrafficStats.getUidTxBytes(uid) }
+                    .getOrDefault(-1L).takeIf { it >= 0 } ?: lastTx
+                if (baseRx < 0) {
+                    baseRx = rx
+                    baseTx = tx
                 }
-                // 通知栏实时显示上下行速率：用 notify 更新已有前台通知，
-                // 绝不每秒重复 startForeground（Android 14+ 可能抛前台服务异常）。
+                val now = System.currentTimeMillis()
+                val dt = (now - lastAt).coerceAtLeast(1)
+                val rateIn = ((rx - lastRx) * 1000 / dt).coerceAtLeast(0)
+                val rateOut = ((tx - lastTx) * 1000 / dt).coerceAtLeast(0)
+                lastRx = rx
+                lastTx = tx
+                lastAt = now
+                VpnStateManager.update {
+                    copy(
+                        bytesIn = (rx - baseRx).coerceAtLeast(0),
+                        bytesOut = (tx - baseTx).coerceAtLeast(0),
+                        rateIn = rateIn,
+                        rateOut = rateOut,
+                    )
+                }
+                // TUN 是否真的在承载：内核日志里出现 inbound/tun 连接，
+                // 说明系统的包确实进了隧道，而不是「界面已连接、链路是空的」。
+                if (!tunSeen) {
+                    val tail = runCatching { SingBoxManager.kernelLogTail(400) }.getOrDefault("")
+                    if (tail.contains("inbound/tun")) {
+                        tunSeen = true
+                        VpnStateManager.appendLog(
+                            LogLevel.INFO, "TUN 已承载流量（内核已处理隧道内的连接）",
+                        )
+                    }
+                }
                 if (VpnStateManager.state.value.status == VpnStatus.CONNECTED) {
                     runCatching {
                         getSystemService(NotificationManager::class.java)

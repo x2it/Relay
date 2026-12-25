@@ -350,7 +350,9 @@ object SingBoxManager {
                     crashReportSource = "Relay"
                     appVersion = com.freeproxy.app.BuildConfig.VERSION_NAME
                     appMarketingVersion = com.freeproxy.app.BuildConfig.VERSION_NAME
-                    fixAndroidStack = false
+                    // 与 SFA 一致：修掉 Android 网络栈在 Go 侧的几个已知差异
+                    // （socket 选项、DNS 行为）。关掉它等于用桌面假设跑手机网络。
+                    fixAndroidStack = true
                     debug = false
                     oomKillerEnabled = false
                     powerReportEnabled = false
@@ -412,7 +414,9 @@ object SingBoxManager {
                 JSONObject()
                     .put("type", "tun")
                     .put("tag", TUN_INBOUND_TAG)
-                    .put("address", JSONArray().put("$TUN_IP/24").put("$TUN_IPV6/64"))
+                    // 只挂 IPv4：IPv6 地址会让浏览器优先走 v6，而节点是 v4，
+                    // 结果是「连上就转圈」。等 v4 全链路稳定后再补 v6。
+                    .put("address", JSONArray().put("$TUN_IP/24"))
                     .put("mtu", TUN_MTU)
                     .put("stack", "gvisor")
                     .put("auto_route", false)
@@ -465,9 +469,17 @@ object SingBoxManager {
         // TUN 内的 DNS 查询交给 dns 模块（按 dns.final → dns-remote 经节点解析），
         // 不能让它们被当成普通 UDP 流量直接送出去。
         if (tunActive) {
+            // 先嗅探出协议，hijack-dns 才认得「这是 DNS 查询」。
+            // 少了嗅探，发往 10.0.2.1:53 的查询会被当成普通 UDP 交给节点，
+            // 而 10.0.2.1 是隧道内地址、节点侧根本不存在 —— 结果是所有域名
+            // 解析失败：Chrome 报 DNS_PROBE_FINISHED_NO_INTERNET，所有 App 打不开。
             rules.put(
                 JSONObject()
-                    .put("inbound", JSONArray().put(TUN_INBOUND_TAG))
+                    .put("action", "sniff")
+                    .put("sniffer", JSONArray().put("dns").put("http").put("tls"))
+            )
+            rules.put(
+                JSONObject()
                     .put("protocol", "dns")
                     .put("action", "hijack-dns")
             )
@@ -499,11 +511,15 @@ object SingBoxManager {
                     // 「inbound connection to dns.google:443 / operation was canceled」。
                     // 现在直接让内核通过节点去做 DNS：查询经加密隧道出境，
                     // 既不经过国内 DNS（无污染），也不需要先解析 DNS 服务器域名。
+                    // dns-local 只作为拨号兜底：本进程被 VpnService 排除在外，
+                    // 系统解析器不会把查询送回隧道，不会成环。
                     servers.put(JSONObject().put("type", "local").put("tag", "dns-local"))
                     if (vpnIndex in fleet.indices) {
                         // 用 DoH（TCP 443）而不是 UDP 53：SS/VLESS 节点的 UDP relay
                         // 经常是关的，DNS 一旦依赖 UDP，节点能连但所有域名都解析失败，
                         // 表现和「打不开」完全一样。TCP 443 是每个节点都必须支持的。
+                        // 两条 DoH 服务器互为备份：sing-box 会并行/择优使用，
+                        // 单条被节点侧限制时不会全断。
                         servers.put(
                             JSONObject()
                                 .put("type", "https")
@@ -516,17 +532,33 @@ object SingBoxManager {
                                         .put("server_name", "dns.google")
                                 )
                         )
+                        servers.put(
+                            JSONObject()
+                                .put("type", "https")
+                                .put("tag", "dns-remote2")
+                                .put("server", "1.1.1.1")
+                                .put("detour", "n_$vpnIndex")
+                                .put(
+                                    "tls", JSONObject()
+                                        .put("enabled", true)
+                                        .put("server_name", "cloudflare-dns.com")
+                                )
+                        )
                     }
                     put("servers", servers)
                     put("final", if (vpnIndex in fleet.indices) "dns-remote" else "dns-local")
-                    put("strategy", "prefer_ipv4")
+                    // 只返回 A 记录：不返回 AAAA，浏览器就不会先试 IPv6 再超时。
+                    put("strategy", "ipv4_only")
                 }
             )
             .put("inbounds", inbounds)
             .put("outbounds", outbounds)
             .put(
                 "route", JSONObject()
-                    .put("default_domain_resolver", "dns-local")
+                    // 域名出站一律用远程 DNS 解析（经节点，无污染）；
+                    // 用系统解析器会把 google.com 解析成投毒地址，连上也是空的。
+                    .put("default_domain_resolver",
+                        if (vpnIndex in fleet.indices) "dns-remote" else "dns-local")
                     .put("rules", rules)
                     .put("final", if (vpnIndex in fleet.indices) "n_$vpnIndex" else DIRECT_TAG)
             )

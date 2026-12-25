@@ -26,8 +26,8 @@ android {
         applicationId = "com.freeproxy.app"
         minSdk = 24
         targetSdk = 33
-        versionCode = 47
-        versionName = "3.7.1"
+        versionCode = 48
+        versionName = "3.7.2"
         vectorDrawables { useSupportLibrary = true }
 
         // sing-box 原生库只保留 arm64（现代安卓手机），APK 体积大幅下降
@@ -42,6 +42,17 @@ android {
     }
 
     signingConfigs {
+        // 固定调试签名：仓库内自带一份 debug keystore。
+        // 不固定时，Gradle 会在每台构建机（含 CI runner）现场生成随机
+        // debug.keystore，同一版本号两次构建的证书不同 —— 手机端就必须
+        // 「卸载再装」，升级等于丢数据。密钥就是公开的 debug 凭据，
+        // 只用于自签名分发，不代表任何身份。
+        getByName("debug") {
+            storeFile = file("keystore/relay-debug.jks")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         create("release") {
             if (hasReleaseSigning) {
                 storeFile = file(releaseProps.getProperty("RELEASE_STORE_FILE"))
