@@ -25,7 +25,7 @@
 
 | 版本 | 平台 | 路径 | 当前版本 |
 |------|------|------|------|
-| Relay Desktop | Windows 桌面 | 根目录 | v3.7.4x | 修「连上就断网」：嗅探 + DNS 劫持、域名经节点解析、TUN 只挂 IPv4、智能模式不再漏 Google 段；流量按 UID 统计；签名固定可覆盖安装 |
+| Relay Desktop | Windows 桌面 | 根目录 | v3.7.4 | 修「连上就断网」：嗅探 + DNS 劫持、域名经节点解析、TUN 只挂 IPv4、智能模式不再漏 Google 段；流量按 UID 统计；签名固定可覆盖安装 |
 | v3.7.2 |
 | Relay Android | Android | `android/` | v3.7.4（源码版本） |
 
