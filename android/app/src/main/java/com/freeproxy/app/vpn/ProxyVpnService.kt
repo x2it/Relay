@@ -61,6 +61,7 @@ class ProxyVpnService : VpnService() {
 
     // 虚拟网络参数
     private val tunIp = "10.0.2.1"
+    private val tunIpV6 = "fd00:2::1"
     private val dnsIp = "8.8.8.8"
     private val sessionId = AtomicLong(0)
 
@@ -187,6 +188,9 @@ class ProxyVpnService : VpnService() {
                 val builder = Builder()
                     .setSession("Relay")
                     .addAddress(tunIp, 24)
+                    // 双栈：只挂 v4 地址时，运营商的 IPv6 流量根本不进 TUN，
+                    // 浏览器按 v6 直连出去就是被墙 + 几十秒超时（见 handleIpv6Packet）
+                    .addAddress(tunIpV6, 64)
                     .addDnsServer(dnsIp)
                     .addDisallowedApplication(packageName)
                     .setMtu(1500)
@@ -327,6 +331,10 @@ class ProxyVpnService : VpnService() {
         if (buf.remaining() < 20) return
         val start = buf.position()
         val version = (buf.get(start).toInt() shr 4) and 0xF
+        if (version == 6) {
+            handleIpv6Packet(buf, start, buf.remaining(), tunOut)
+            return
+        }
         if (version != 4) return
         val ihl = (buf.get(start).toInt() and 0xF) * 4
         if (ihl < 20) return
@@ -341,6 +349,101 @@ class ProxyVpnService : VpnService() {
             17 -> handleUdpPacket(buf, start, ihl, totalLen, srcIpInt, dstIpInt, tunOut, appCtx)
             // 其他协议静默 drop
         }
+    }
+
+    /**
+     * IPv6 收编：GLOBAL 与 SMART 都把 v6 关进隧道，然后**立刻 RST**。
+     *
+     * 为什么必须做：国内运营商普遍给手机下发 IPv6，浏览器按 Happy Eyeballs 先连 v6。
+     * 旧版本 TUN 只加了 0.0.0.0/0，v6 流量完全不进隧道，直接从真实网卡出去——那条路
+     * 到境外是被墙的，于是「节点可用、App 里测也通，浏览器却 ERR_CONNECTION_TIMED_OUT」
+     * （用户看到的 YouTube 骨架屏、google.com.hk 超时就是这个）。
+     *
+     * 处理策略刻意保守：
+     *   - TCP：回 RST+ACK。浏览器在 250ms 内判定 v6 不可用并回落 v4，v4 走隧道即成功。
+     *     静默丢包是不行的——那会让浏览器一路重传直到 30 秒超时。
+     *   - 扩展头（0/43/44/60）：丢弃（建成代理级 v6 需要完整解析，收益不抵风险）。
+     *   - TCP 校验和必须正确，否则内核会丢掉我们的 RST，等于没回。
+     */
+    private fun handleIpv6Packet(buf: ByteBuffer, start: Int, totalLen: Int, tunOut: FileOutputStream) {
+        if (totalLen < 40) return
+        val nextHeader = buf.get(start + 6).toInt() and 0xFF
+        if (nextHeader != 6) return
+        if (totalLen - 40 < 20) return
+        val src = ByteArray(16)
+        val dst = ByteArray(16)
+        for (i in 0 until 16) {
+            src[i] = buf.get(start + 8 + i)
+            dst[i] = buf.get(start + 24 + i)
+        }
+        val tcp = start + 40
+        val srcPort = buf.getShort(tcp).toInt() and 0xFFFF
+        val dstPort = buf.getShort(tcp + 2).toInt() and 0xFFFF
+        val seq = buf.getInt(tcp + 4).toLong() and 0xFFFFFFFFL
+        val ack = buf.getInt(tcp + 8).toLong() and 0xFFFFFFFFL
+        val flags = buf.get(tcp + 13).toInt() and 0xFF
+        val dataOffset = ((buf.get(tcp + 12).toInt() and 0xF0) shr 4) * 4
+        val payloadLen = if (dataOffset in 20..60) (totalLen - 40 - dataOffset).coerceAtLeast(0) else 0
+        val syn = (flags and 0x02) != 0
+        val fin = (flags and 0x01) != 0
+        sendIpv6TcpReset(tunOut, src, dst, srcPort, dstPort, seq, ack, syn, fin, payloadLen)
+    }
+
+    private fun sendIpv6TcpReset(
+        tunOut: FileOutputStream,
+        clientIp: ByteArray, serverIp: ByteArray,
+        clientPort: Int, serverPort: Int,
+        seq: Long, ack: Long, syn: Boolean, fin: Boolean, payloadLen: Int,
+    ) {
+        val seg = ByteBuffer.allocate(20)
+        seg.putShort(serverPort.toShort())        // 源端口 = 原来目标端口
+        seg.putShort(clientPort.toShort())
+        val rstSeq = if (syn) 0L else ack
+        var rstAck = seq + 1L
+        if (!syn) rstAck += payloadLen.toLong()
+        if (fin) rstAck += 1L
+        seg.putInt(rstSeq.toInt())
+        seg.putInt(rstAck.toInt())
+        seg.put((5 shl 4).toByte())               // dataOffset=5
+        seg.put(0x14.toByte())                    // RST | ACK
+        seg.putShort(0)                           // window
+        seg.putShort(0)                           // checksum 占位
+        seg.putShort(0)                           // urgent pointer
+        val arr = seg.array()
+        val csum = ipv6TcpChecksum(serverIp, clientIp, arr)
+        arr[16] = ((csum shr 8) and 0xFF).toByte()
+        arr[17] = (csum and 0xFF).toByte()
+
+        val pkt = ByteBuffer.allocate(40 + arr.size)
+        pkt.put((6 shl 4).toByte())
+        pkt.put(0)                                // traffic class
+        pkt.putShort(arr.size.toShort())           // payload length
+        pkt.put(6.toByte())                       // next header: TCP
+        pkt.put(64.toByte())                      // hop limit
+        pkt.put(serverIp)
+        pkt.put(clientIp)
+        pkt.put(arr)
+        runCatching { tunOut.write(pkt.array()) }
+    }
+
+    private fun ipv6TcpChecksum(src: ByteArray, dst: ByteArray, seg: ByteArray): Int {
+        var sum = 0L
+        fun addBytes(b: ByteArray) {
+            val limit = b.size
+            var i = 0
+            while (i + 1 < limit) {
+                sum += (((b[i].toInt() and 0xFF) shl 8) or (b[i + 1].toInt() and 0xFF)).toLong()
+                i += 2
+            }
+            if (limit % 2 == 1) sum += ((b[limit - 1].toInt() and 0xFF) shl 8).toLong()
+        }
+        addBytes(src)
+        addBytes(dst)
+        sum += seg.size.toLong()                  // 上层长度（32 位，此处远小于 65536）
+        sum += 6L                                 // next header
+        addBytes(seg)
+        while ((sum shr 16) != 0L) sum = (sum and 0xFFFF) + (sum shr 16)
+        return sum.inv().toInt() and 0xFFFF
     }
 
     // ---------- TCP ----------

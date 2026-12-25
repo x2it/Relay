@@ -191,6 +191,7 @@ object ChinaIpList {
 
 /** 0.0.0.0/0 全局路由 */
 private val ALL_V4: Pair<String, Int> = "0.0.0.0" to 0
+private val ALL_V6: Pair<String, Int> = "::" to 0
 
 /**
  * 路由策略：给 VpnService.Builder 加 addRoute。
@@ -209,6 +210,10 @@ object RoutePolicy {
         when (mode) {
             RouteMode.GLOBAL -> {
                 builder.addRoute(ALL_V4.first, ALL_V4.second)
+                // 不挂 ::/0 就等于把 IPv6 放出门外直连：境外 v6 是被墙的，
+                // 浏览器优先 v6，结果是「显示已连接、网页全超时」。v6 一律收进 TUN，
+                // 由 ProxyVpnService 回 RST 让浏览器在 250ms 内回落 v4。
+                runCatching { builder.addRoute(ALL_V6.first, ALL_V6.second) }
             }
             RouteMode.SMART -> {
                 // 近似"非 CN 段"，宁漏勿错；漏掉的海外段会默认直连（用户可切 GLOBAL）
@@ -240,6 +245,9 @@ object RoutePolicy {
                 approxNonCn.forEach { (ip, prefix) ->
                     runCatching { builder.addRoute(ip, prefix) }
                 }
+                // 同上：v6 没有可靠的 CN 段可判，统一收进 TUN 后快速失败回落 v4，
+                // 比让境外 v6 直连出去（必然超时）好得多。
+                runCatching { builder.addRoute(ALL_V6.first, ALL_V6.second) }
             }
         }
     }

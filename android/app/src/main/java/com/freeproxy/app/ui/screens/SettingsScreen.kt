@@ -222,7 +222,7 @@ fun SettingsScreen(
             )
 
             // ==================== 够用标准 ====================
-            GroupHeader("够用标准 · 达标即停")
+            GroupHeader("够用标准 · 够数即停")
             val readyMaxLatency by vm.readyMaxLatencyMs.collectAsState(initial = 1500)
             val readyMinKbps by vm.readyMinKbps.collectAsState(initial = 200)
             val readyNeed by vm.readyNeedCount.collectAsState(initial = 2)
@@ -291,7 +291,7 @@ fun SettingsScreen(
                 onChange = vm::setReadyMinKbps,
             )
             Text(
-                "实测速度低于下限的节点不达标；未测速不淘汰（网页小样测速波动大，速度同时用于达标节点排序）",
+                "实测速度低于下限的节点不可用；未测速不淘汰（网页小样测速波动大，速度同时用于可用节点排序）",
                 fontSize = 11.sp,
                 color = OnSurfaceMute,
                 modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
@@ -307,7 +307,7 @@ fun SettingsScreen(
             )
             TSwitch(
                 label = "连接后维持",
-                sub = "周期复测当前节点，不达标自动换下一个",
+                sub = "周期复测当前节点，不可用自动换下一个",
                 checked = keepReady,
                 color = Good,
                 onChange = vm::setKeepReady,

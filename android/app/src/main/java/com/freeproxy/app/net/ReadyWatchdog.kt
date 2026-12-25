@@ -60,14 +60,14 @@ class ReadyWatchdog(
                     if (ok) {
                         onMessage("维持：${cur.display()} 仍可访问 ${bar.site.label}")
                     } else {
-                        onMessage("维持：${cur.display()} 已不达标，正在切换")
+                        onMessage("维持：${cur.display()} 已不可用，正在切换")
                         val next = finder.readyFromPool(bar, excludeId = cur.id).firstOrNull()
                         if (next != null) {
                             repo.setSelected(next.id)
                             onSwitch(next)
                             onMessage("维持：已切到 ${next.display()}（${next.latencyMs ?: 0}ms）")
                         } else {
-                            onMessage("维持：池中已无达标节点，开始补货")
+                            onMessage("维持：池中已无可用节点，开始补货")
                             restock(scope, bar, onSwitch, onMessage)
                         }
                     }

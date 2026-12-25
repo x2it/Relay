@@ -72,7 +72,7 @@ class ReadyFinder(
         val reused = readyFromPool(bar)
         if (reused.size >= need) {
             val picked = reused.take(need)
-            onProgress("已复用 ${picked.size} 个达标节点，无需重新探测", 100, picked.size)
+            onProgress("已复用 ${picked.size} 个可用节点，无需重新探测", 100, picked.size)
             return ReadyOutcome(
                 ready = picked, probed = 0, reused = picked.size, stoppedEarly = true,
                 message = "库中已有 ${picked.size} 个可访问 ${bar.site.label} 的节点（${bar.describe()}），直接复用",
@@ -108,7 +108,7 @@ class ReadyFinder(
                 message = if (all.isEmpty()) {
                     "没有可探测的候选节点，请先抓取或导入节点"
                 } else {
-                    "已复用 ${all.size} 个达标节点（不足 $need 个），暂无更多候选可探测"
+                    "已复用 ${all.size} 个可用节点（不足 $need 个），暂无更多候选可探测"
                 },
             )
         }
@@ -165,14 +165,14 @@ class ReadyFinder(
             }
             val pct = (probed * 100 / total).coerceAtMost(99)
             onProgress(
-                "探测中 $probed/$total · 达标 ${ready.size}/$need（${bar.site.label}）",
+                "探测中 $probed/$total · 可用 ${ready.size}/$need（${bar.site.label}）",
                 pct, ready.size,
             )
             if (ready.size >= need) {
                 val picked = ready.sortedByDescending { it.readyScore() }.take(need)
                 return ReadyOutcome(
                     ready = picked, probed = probed, reused = reused.size, stoppedEarly = true,
-                    message = "已找到 ${picked.size} 个可访问 ${bar.site.label} 的节点（探测 $probed 条即达标，停止搜寻）" +
+                    message = "已找到 ${picked.size} 个可访问 ${bar.site.label} 的节点（探测 $probed 条即够数，停止搜寻）" +
                         summarizeFailures(failReasons),
                 )
             }
@@ -184,7 +184,7 @@ class ReadyFinder(
             message = (if (picked.isEmpty()) {
                 "探测 $probed 条后仍无节点满足「${bar.describe()}」，可放宽延迟/速度门槛或更换目标站点"
             } else {
-                "找到 ${picked.size} 个达标节点（不足 $need 个），已全部保留"
+                "找到 ${picked.size} 个可用节点（不足 $need 个），已全部保留"
             }) + summarizeFailures(failReasons),
         )
     }

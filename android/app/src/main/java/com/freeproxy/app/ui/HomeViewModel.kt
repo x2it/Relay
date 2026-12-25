@@ -572,7 +572,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 },
                 onMessage = { msg -> log(msg, LogLine.Level.INFO) },
             )
-            log("维持已开启：每 ${interval} 秒复测，不达标自动换节点", LogLine.Level.INFO)
+            log("维持已开启：每 ${interval} 秒复测，不可用自动换节点", LogLine.Level.INFO)
         }
     }
 

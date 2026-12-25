@@ -1094,7 +1094,7 @@ private fun EmptyHint(onDiscover: () -> Unit) {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "先抓取公开节点；抓完会自动按「够用标准」探测，达标即停",
+            "先抓取公开节点；抓完会自动按「够用标准」探测，够数即停",
             style = MaterialTheme.typography.bodyMedium,
             color = OnSurfaceDim,
         )
