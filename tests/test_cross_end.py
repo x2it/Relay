@@ -288,12 +288,12 @@ def test_usable_means_https_tunnel_not_merely_alive():
     # 桌面端：状态列三态 + 卡片区分 HTTPS 可用 / 仅 HTTP
     ui = _read(ROOT, "ui", "main_window.py") + _read(ROOT, "config.py")
     assert '"仅 HTTP"' in ui
-    assert "达标" in ui
+    assert '"https": "可用"' in ui
     assert "store.usable(p)" in ui
 
     # Web 端已有同口径的两个卡片，不再合并成一个「可用节点」
     html = _read(WEB, "index.html")
-    assert "达标" in html
+    assert '<div class="stat-label">可用</div>' in html
 
 
 def test_android_usable_semantics_match_desktop():

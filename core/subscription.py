@@ -155,7 +155,7 @@ def select_nodes(proxies: Iterable[Dict], target: str = "clash",
         notes.append(f"{TARGETS.get(target, (target,))[0]} 不支持以下协议，已跳过：{detail}")
     if skipped_no_speed:
         notes.append(f"{skipped_no_speed} 个节点尚未测速，已跳过"
-                     f"（先在 Relay 里测速，达标后才导出）")
+                     f"（先在 Relay 里测速，可用后才导出）")
     if skipped_slow:
         notes.append(f"{skipped_slow} 个节点速度低于 {min_speed_kbps:g} KB/s，已跳过")
     if top and len(kept) > top:

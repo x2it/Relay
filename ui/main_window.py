@@ -19,7 +19,7 @@ from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog, ShortcutD
                         SourcesDialog, SubscriptionsDialog, SubscriptionDialog,
                         ShareDialog, HelpDialog)
 from core import shortcuts as core_shortcuts
-from core import store, fetcher, checker, session
+from core import store, fetcher, checker, session, geoip
 from core.local_proxy import LocalProxyServer, ProxyRotator, SystemProxyManager
 from core.protocols import (UI_PROTOCOL_ORDER, PROTOCOL_LABELS, ENCRYPTED_PROTOCOLS,
                             proto_label)
@@ -57,15 +57,26 @@ def _host_of(url: str) -> str:
 
 
 # 「匿名度」列删除：数据源从不提供该字段，永远显示「—」，是纯占位；
-# 「状态点」列删除：与「达标」列的 ✓ 表达同一件事，两个标记只会让人分神。
+# 「状态点」列删除：与「可用」列的 ✓ 表达同一件事，两个标记只会让人分神。
 COLUMNS = ("idx", "ip", "port", "protocol", "https", "country",
            "latency", "speed", "source", "last_check")
 COL_HEADERS = {
     "idx": "#", "ip": "IP 地址", "port": "端口", "protocol": "协议",
-    "https": "达标", "country": "国家",
+    "https": "可用", "country": "国家",
     "latency": "延迟", "speed": "速度",
     "source": "来源", "last_check": "最后检测",
 }
+# 表头与单元格必须同一个对齐方式：表头默认居中、单元格按列左右对齐，
+# 看起来就是「有的居中、有的左对齐」。文本列一律左对齐、数字列右对齐、
+# 「可用」这种单字符标记居中——表头跟着走，视觉上才是一条线。
+SORTABLE = ("idx", "ip", "port", "protocol", "https", "country",
+            "latency", "speed", "source", "last_check")
+
+COL_ANCHOR = {
+    "idx": "e", "ip": "w", "port": "e", "protocol": "w", "https": "center",
+    "country": "w", "latency": "e", "speed": "e", "source": "w", "last_check": "w",
+}
+
 COL_WIDTH = {
     "idx": 42, "ip": 236, "port": 62, "protocol": 96, "https": 52,
     "country": 62, "latency": 72, "speed": 88,
@@ -106,6 +117,14 @@ def _latency_text(p):
     if not p.get("alive"):
         return "-"
     return f"{p.get('latency_ms', 0)}ms"
+
+
+def _country_text(p):
+    """国家：订阅没给、IP 也没认出来时写「未知」，不要留空白。
+
+    空白和「加载失败」看起来一样；「未知」至少说明这一格有结论。
+    """
+    return (p.get("country") or "").strip().upper() or "未知"
 
 
 def _speed_text(p):
@@ -644,7 +663,7 @@ class MainWindow:
         ok, mid, bad = c["usable"], c["http_only"], c["dead"]
         unknown = c["unknown"]
         self.pool_counts_lbl.configure(
-            text=(f"共 {total} 个 · 达标 {ok} · 仅 HTTP {mid}"
+            text=(f"共 {total} 个 · 可用 {ok} · 仅 HTTP {mid}"
                   f" · 不可用 {bad} · 未检测 {unknown}"))
 
         def width_of(count):
@@ -657,7 +676,7 @@ class MainWindow:
         if total == 0:
             note = "节点池为空：用「订阅导入」导入自己的订阅，或在控制台「节点」页抓取公开源"
         elif ok == 0:
-            note = "还没有达标节点：先「验证全部」筛一遍，公开节点失效很快"
+            note = "还没有可用节点：先「验证全部」筛一遍，公开节点失效很快"
         else:
             own = sum(1 for p in self.proxies
                       if str(p.get("tier") or "").lower() == "own")
@@ -670,22 +689,29 @@ class MainWindow:
         pad = tk.Frame(v, bg=theme.COLOR_BG)
         pad.pack(fill="both", expand=True, padx=16, pady=12)
 
-        # 过滤栏
+        # 过滤栏：两行。第一行是「看哪一类」（搜索/协议/可用/国家/来源），
+        # 第二行是「门槛」（延迟上限/速度下限）。挤在一行时右侧控件会被裁掉，
+        # 用户只会觉得「表头点不动、筛不了」。
         filt = tk.Frame(pad, bg=theme.COLOR_BG)
         filt.pack(fill="x", pady=(0, 8))
+        row1 = tk.Frame(filt, bg=theme.COLOR_BG)
+        row1.pack(fill="x")
+        row2 = tk.Frame(filt, bg=theme.COLOR_BG)
+        row2.pack(fill="x", pady=(6, 0))
+
         self.search_var = tk.StringVar()
         self.search_var.trace_add("write", lambda *_: self._refresh_table())
-        tk.Label(filt, text="搜索", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+        tk.Label(row1, text="搜索", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
-        se = RelayEntry(filt, textvariable=self.search_var, width=22)
-        se.pack(side="left", padx=(8, 16))
+        se = RelayEntry(row1, textvariable=self.search_var, width=18)
+        se.pack(side="left", padx=(8, 14))
         se.bind("<Return>", lambda e: self._refresh_table())
 
-        tk.Label(filt, text="协议", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+        tk.Label(row1, text="协议", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         self.proto_var = tk.StringVar(value="全部")
         proto_choices = ["全部"] + [PROTOCOL_LABELS.get(k, k) for k in UI_PROTOCOL_ORDER]
-        cb_proto = ttk.Combobox(filt, textvariable=self.proto_var, width=13, state="readonly",
+        cb_proto = ttk.Combobox(row1, textvariable=self.proto_var, width=12, state="readonly",
                                 values=proto_choices)
         cb_proto.pack(side="left", padx=(4, 12))
         cb_proto.bind("<<ComboboxSelected>>", lambda e: self._refresh_table())
@@ -693,32 +719,54 @@ class MainWindow:
         # "能力"维度已并入状态与协议：加密协议天然支持 HTTPS，再单列一个筛选项
         # 只会和协议筛选重复，故不再单独提供。
 
-        tk.Label(filt, text="状态", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+        tk.Label(row1, text="可用", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         self.status_var = tk.StringVar(value="全部")
-        cb_status = ttk.Combobox(filt, textvariable=self.status_var, width=8, state="readonly",
+        cb_status = ttk.Combobox(row1, textvariable=self.status_var, width=7, state="readonly",
                                  values=["全部", "可用", "不可用", "未检测"])
         cb_status.pack(side="left", padx=(4, 12))
         cb_status.bind("<<ComboboxSelected>>", lambda e: self._refresh_table())
 
-        self._vsep(filt)
-        tk.Label(filt, text="延迟不超过", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+        # 国家 / 来源：两个维度都能筛。选项从池子实时枚举，不写死清单
+        # （免费节点的来源随时在变，写死的下拉两天就过时）。
+        tk.Label(row1, text="国家", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+                 font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
+        self.country_var = tk.StringVar(value="全部")
+        self.cb_country = ttk.Combobox(row1, textvariable=self.country_var, width=9,
+                                       state="readonly", values=["全部"])
+        self.cb_country.pack(side="left", padx=(4, 12))
+        self.cb_country.bind("<<ComboboxSelected>>", lambda e: self._refresh_table())
+
+        tk.Label(row1, text="来源", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+                 font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
+        self.source_var = tk.StringVar(value="全部")
+        self.cb_source = ttk.Combobox(row1, textvariable=self.source_var, width=12,
+                                      state="readonly", values=["全部"])
+        self.cb_source.pack(side="left", padx=(4, 4))
+        self.cb_source.bind("<<ComboboxSelected>>", lambda e: self._refresh_table())
+
+        tk.Label(row2, text="延迟不超过", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         self.max_lat_var = tk.StringVar()
         self.max_lat_var.trace_add("write", lambda *_: self._refresh_table())
-        e_lat = RelayEntry(filt, textvariable=self.max_lat_var, width=6)
+        e_lat = RelayEntry(row2, textvariable=self.max_lat_var, width=6)
         e_lat.pack(side="left", padx=(4, 2))
-        tk.Label(filt, text="ms", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
-                 font=(FONT_FAMILY, FONT_SIZE)).pack(side="left", padx=(0, 12))
+        tk.Label(row2, text="ms", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+                 font=(FONT_FAMILY, FONT_SIZE)).pack(side="left", padx=(0, 14))
 
-        tk.Label(filt, text="速度不低于", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+        tk.Label(row2, text="速度不低于", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         self.min_spd_var = tk.StringVar()
         self.min_spd_var.trace_add("write", lambda *_: self._refresh_table())
-        e_spd = RelayEntry(filt, textvariable=self.min_spd_var, width=6)
+        e_spd = RelayEntry(row2, textvariable=self.min_spd_var, width=6)
         e_spd.pack(side="left", padx=(4, 2))
-        tk.Label(filt, text="KB/s", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
-                 font=(FONT_FAMILY, FONT_SIZE)).pack(side="left", padx=(0, 4))
+        tk.Label(row2, text="KB/s", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+                 font=(FONT_FAMILY, FONT_SIZE)).pack(side="left", padx=(0, 14))
+
+        # 国家自检：订阅只有 IP 时不编造，也不留空——按 IP 归属地查一次，
+        # 查不到就仍是「未知」。写在这里是因为它属于「筛选/整理」这一段工作。
+        RoundedButton(row2, "补全国家", kind="ghost",
+                      command=self._fill_countries).pack(side="left", padx=(4, 0))
 
         # 表格卡片
         table_card = Card(pad)
@@ -743,19 +791,28 @@ class MainWindow:
                           command=lambda d=delta: self._turn_page(d)).pack(
                 side="right", padx=(4, 0))
 
+        # 口径说明：延迟与速度是两件事，且都不是 ping。写在表格脚下而不是
+        # 塞进表头 tooltip，是因为这里一眼能看见，也不用悬停才知道数字怎么来的。
+        tk.Label(table_card, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
+                 justify="left", anchor="w",
+                 font=(FONT_FAMILY, FONT_SIZE - 1),
+                 text=("延迟 = 经节点建立 HTTPS 隧道的耗时（含 DNS 与握手，不是 ping）；"
+                       "速度 = 经节点下载 256 KB 实测速率（测不出写「未测得」，不是 0）")
+                 ).pack(side="bottom", fill="x", padx=14, pady=(6, 10))
+
         tw = tk.Frame(table_card, bg=theme.COLOR_CARD)
         tw.pack(fill="both", expand=True, padx=1, pady=(0, 1))
 
         self.tree = ttk.Treeview(tw, columns=COLUMNS, show="headings")
-        sortable = {"idx", "ip", "port", "protocol", "country",
-                    "latency", "speed", "source"}
+        sortable = set(SORTABLE)
         for c in COLUMNS:
+            head_anchor = COL_ANCHOR.get(c, "w")
             if c in sortable:
-                self.tree.heading(c, text=COL_HEADERS[c],
+                self.tree.heading(c, text=COL_HEADERS[c], anchor=head_anchor,
                                   command=lambda col=c: self._on_sort(col))
             else:
-                self.tree.heading(c, text=COL_HEADERS[c])
-            anchor = "e" if c in ("idx", "port", "latency", "speed") else "w"
+                self.tree.heading(c, text=COL_HEADERS[c], anchor=head_anchor)
+            anchor = COL_ANCHOR.get(c, "w")
             self.tree.column(c, width=COL_WIDTH[c], minwidth=COL_WIDTH[c] - 18,
                              anchor=anchor, stretch=(c in COL_STRETCH))
         apply_tree_tags(self.tree)
@@ -913,9 +970,9 @@ class MainWindow:
         tk.Label(ai, text="HTTP / HTTPS / SOCKS4 / SOCKS5 与 SS / VMess / VLESS / Trojan 统一调度",
                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(anchor="w", pady=(4, 0))
-        # 「达标」这个口径被问过两次：不是 ping 通，也不是「什么网页都能开」。
+        # 「可用」这个口径被问过两次：不是 ping 通，也不是「什么网页都能开」。
         # 与其让人猜，不如在关于里写死一句话。
-        tk.Label(ai, text="「达标」= 能对 www.google.com:443 建立 HTTPS 隧道；具体某个网站能否打开，看「出口自检」",
+        tk.Label(ai, text="「可用」= 能对 www.google.com:443 建立 HTTPS 隧道；具体某个网站能否打开，看「出口自检」",
                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE - 1), justify="left",
                  wraplength=560).pack(anchor="w", pady=(2, 0))
@@ -954,15 +1011,14 @@ class MainWindow:
             self._sort_desc = (col == "speed")  # 速度默认降序，其余升序
         # 更新表头箭头
         arrow = " ↓" if self._sort_desc else " ↑"
-        for c in ("idx", "ip", "port", "protocol", "country",
-                  "latency", "speed", "source"):
+        for c in SORTABLE:
             base = COL_HEADERS[c]
-            if c == col:
-                self.tree.heading(c, text=base + arrow,
-                                  command=lambda k=c: self._on_sort(k))
-            else:
-                self.tree.heading(c, text=base,
-                                  command=lambda k=c: self._on_sort(k))
+            self.tree.heading(
+                c,
+                text=(base + arrow) if c == col else base,
+                anchor=COL_ANCHOR.get(c, "w"),
+                command=lambda k=c: self._on_sort(k),
+            )
         self._refresh_table()
 
     def _filter(self):
@@ -998,6 +1054,12 @@ class MainWindow:
                 continue
             if st == "未检测" and txt != "未检测":
                 continue
+            country = self.country_var.get() if hasattr(self, "country_var") else "全部"
+            if country != "全部" and _country_text(p) != country:
+                continue
+            source = self.source_var.get() if hasattr(self, "source_var") else "全部"
+            if source != "全部" and _source_text(p) != source:
+                continue
             # 数值筛选：仅对已检测的代理生效
             if max_lat is not None:
                 if not p.get("alive") or p.get("latency_ms", 0) > max_lat:
@@ -1027,6 +1089,12 @@ class MainWindow:
                 out.sort(key=lambda x: (x[1].get("country") or "").lower(), reverse=reverse)
             elif sk == "source":
                 out.sort(key=lambda x: (x[1].get("source") or "").lower(), reverse=reverse)
+            elif sk == "https":
+                # 与「可用 = 能建 HTTPS 隧道」同一口径；同组内按延迟
+                out.sort(key=lambda x: (0 if store.usable(x[1]) else 1,
+                                        x[1].get("latency_ms", 99999)), reverse=reverse)
+            elif sk == "last_check":
+                out.sort(key=lambda x: (x[1].get("last_check") or ""), reverse=reverse)
             elif sk == "ip":
                 # IP 按数值段排序更自然
                 def ip_key(p):
@@ -1038,6 +1106,9 @@ class MainWindow:
         return out
 
     def _refresh_table(self):
+        if getattr(self, "_syncing_filters", False):
+            return
+        self._sync_filter_choices()
         self.tree.delete(*self.tree.get_children())
         rows = self._filter()
         page = getattr(self, "_page", 0)
@@ -1063,7 +1134,7 @@ class MainWindow:
             self.tree.insert("", "end", iid=str(i), values=(
                 start + n + 1, p["ip"], p["port"],
                 proto_label(p.get("protocol", "http")), https_mark,
-                p.get("country", "") or "—",
+                _country_text(p),
                 _latency_text(p), _speed_text(p),
                 _source_text(p), (p.get("last_check") or "")[5:19],
             ), tags=tuple(tags))
@@ -1073,13 +1144,87 @@ class MainWindow:
         self._apply_pending_selection()
         self._schedule_session_save()
 
+    def _fill_countries(self):
+        """补全国家：订阅没给国家的节点，按 IP 归属地查一次。
+
+        为什么要一个按钮：公开源大多只给 `ip:port`，国家列整列空白看起来像
+        「这个功能坏了」。这里不猜、不编：查得到就填两位国家码，查不到保持
+        「未知」。查的是节点 IP 本身，不经过节点，所以不可用的节点也能补。
+        """
+        todo = geoip.missing(self.proxies)
+        if not todo:
+            self.prog_lbl.configure(text="每个节点都有国家，无需补全")
+            return
+        if getattr(self, "_geo_running", False):
+            return
+        self._geo_running = True
+        total = min(len(todo), geoip.MAX_PER_RUN)
+        self.prog_lbl.configure(text=f"正在补全国家 0/{total}")
+
+        def on_progress(done, count):
+            try:
+                self.root.after(0, lambda: self.prog_lbl.configure(
+                    text=f"正在补全国家 {done}/{count}"))
+            except Exception:  # noqa: BLE001
+                pass
+
+        def work():
+            try:
+                filled = geoip.fill(self.proxies, progress=on_progress)
+            except Exception as e:  # noqa: BLE001
+                self._geo_running = False
+                self.root.after(0, lambda err=e: self.prog_lbl.configure(
+                    text=f"补全国家失败：{err}"))
+                return
+            self._geo_running = False
+
+            def done_cb():
+                self._force_save()
+                self._refresh_table()
+                left = len(geoip.missing(self.proxies))
+                msg = f"补全国家 · 新增 {filled}"
+                if left:
+                    msg += f" · 仍有 {left} 个未知（再点一次继续，或该 IP 查不到归属）"
+                self.prog_lbl.configure(text=msg)
+
+            self.root.after(0, done_cb)
+
+        threading.Thread(target=work, daemon=True, name="geoip").start()
+
+    def _sync_filter_choices(self):
+        """国家/来源下拉的选项跟着池子走。
+
+        免费节点的来源每天都在变，写死清单两天就过时；这里每次刷新按现有数据
+        重新枚举，并在「当前选中项已经不存在」时退回「全部」，避免出现
+        下拉里找不到、列表却是空的这种自相矛盾状态。
+        """
+        if not hasattr(self, "cb_country"):
+            return
+        self._syncing_filters = True
+        try:
+            countries = sorted({_country_text(p) for p in self.proxies})
+            cov = ["全部"] + countries
+            if tuple(self.cb_country.cget("values")) != tuple(cov):
+                self.cb_country.configure(values=cov)
+            if self.country_var.get() not in cov:
+                self.country_var.set("全部")
+
+            sources = sorted({_source_text(p) for p in self.proxies})
+            sov = ["全部"] + sources
+            if tuple(self.cb_source.cget("values")) != tuple(sov):
+                self.cb_source.configure(values=sov)
+            if self.source_var.get() not in sov:
+                self.source_var.set("全部")
+        finally:
+            self._syncing_filters = False
+
     def _update_count(self, shown=None):
         if shown is None:
             shown = len(self._filter())
         alive = sum(1 for p in self.proxies if store.usable(p))
         self.count_lbl.configure(
-            text=f"筛选 {shown} / 共 {len(self.proxies)} · 达标 {alive}")
-        self.status.set("count", f"达标 {alive} / {len(self.proxies)}")
+            text=f"筛选 {shown} / 共 {len(self.proxies)} · 可用 {alive}")
+        self.status.set("count", f"可用 {alive} / {len(self.proxies)}")
 
     def _turn_page(self, delta):
         self._page = max(0, getattr(self, "_page", 0) + delta)
@@ -1374,7 +1519,7 @@ class MainWindow:
             self.prog_lbl.configure(
                 text=f"验证 {done}/{total} · 可用 {alive_now} · {rate:.1f} 个/秒"
                      + (f" · 剩余约 {eta}" if done < total else "") + tail)
-        self.stat_lbl.configure(text=f"已发现达标 {alive}")
+        self.stat_lbl.configure(text=f"已发现可用 {alive}")
         if alive and getattr(self, "_busy", False):
             # 有可用节点就把主流程放开：不等全量验证跑完
             for btn in (getattr(self, "btn_quick", None),):
@@ -1395,12 +1540,12 @@ class MainWindow:
             self.prog_bar["value"] = 0
             if cancelled:
                 self.prog_lbl.configure(
-                    text=f"已取消 · 已验证 {done}/{total} · 达标 {alive}" + (f" · {source_label}" if source_label else ""))
+                    text=f"已取消 · 已验证 {done}/{total} · 可用 {alive}" + (f" · {source_label}" if source_label else ""))
                 self.stat_lbl.configure(text=f"剩余 {max(0, total - done)} 未验证（标为未检测）")
             else:
                 self.prog_lbl.configure(
-                    text=f"完成 · 达标 {alive}" + (f" · {source_label}" if source_label else ""))
-                self.stat_lbl.configure(text=f"本次新增达标 {max(0, alive - alive0)}")
+                    text=f"完成 · 可用 {alive}" + (f" · {source_label}" if source_label else ""))
+                self.stat_lbl.configure(text=f"本次新增可用 {max(0, alive - alive0)}")
         except Exception as e:
             ui_notify.error("处理出错", str(e))
         finally:
@@ -1484,7 +1629,7 @@ class MainWindow:
                 "出口不通",
                 "当前上游建不起 HTTPS 隧道，浏览器打不开网站。\n\n"
                 f"自检结果：{detail}\n\n"
-                "已自动尝试其它「已验证可达标」的节点。\n"
+                "已自动尝试其它「已验证可用」的节点。\n"
                 "请点「一键连通」重新验证一轮（或换一组订阅源）后再打开。")
             return
         self.status.set("keepalive", f"正在打开 {_host_of(url)} · {detail}")
@@ -1700,7 +1845,7 @@ class MainWindow:
             self._refresh_table()
             alive = sum(1 for p in self.proxies if store.usable(p))
             store.save_snapshot(self.proxies)
-            self.prog_lbl.configure(text=f"验证完成 · 达标 {alive}")
+            self.prog_lbl.configure(text=f"验证完成 · 可用 {alive}")
             cb()
         except Exception as e:
             self._set_busy(False)
@@ -1727,7 +1872,7 @@ class MainWindow:
                     if locked is not None:
                         self.status.set(
                             "keepalive",
-                            f"锁定的 {locked.get('ip')}:{locked.get('port')} 已不达标，"
+                            f"锁定的 {locked.get('ip')}:{locked.get('port')} 已不可用，"
                             f"改用 {node.get('ip')}:{node.get('port')}")
         if pending:
             self._pending_open = ""
@@ -1737,7 +1882,7 @@ class MainWindow:
         msg = "一键流程完成\n\n"
         if reused:
             msg += f"复用 {reused[1]} 的可用节点快照 {reused[0]} 个，未重新抓取\n"
-        msg += f"达标节点：{alive} 个\n本地代理："
+        msg += f"可用节点：{alive} 个\n本地代理："
         if self.server:
             msg += f"{self.settings['local_host']}:{self.settings['local_port']} 运行中\n浏览器代理设为该地址即可使用"
         else:
@@ -1903,7 +2048,7 @@ class MainWindow:
         write("3/6 可用节点检查", "h")
         alive_cnt = sum(1 for p in self.proxies if store.usable(p))
         if alive_cnt > 0:
-            ok(f"达标节点：{alive_cnt} / {len(self.proxies)}")
+            ok(f"可用节点：{alive_cnt} / {len(self.proxies)}")
             cur = self.rotator.current()
             if cur:
                 ok(f"当前上游：{cur['ip']}:{cur['port']} ({cur['protocol']}, {cur.get('latency_ms',0)}ms)"
@@ -2689,7 +2834,7 @@ class MainWindow:
                     f"直连 {st.get('direct', 0)} · 失败 {st['fail']}")
             rows["流量统计"][0].configure(text="●", fg=theme.COLOR_TEXT_MUTED)
         else:
-            text = f"节点 {len(self.proxies)} · 达标 {alive} · 本地代理未运行"
+            text = f"节点 {len(self.proxies)} · 可用 {alive} · 本地代理未运行"
             rows["流量统计"][0].configure(text="○", fg=theme.COLOR_TEXT_FAINT)
         rows["流量统计"][1].configure(text=text, fg=theme.COLOR_TEXT_MUTED)
 

@@ -202,5 +202,5 @@ def advice_for(verdict: str, info: Optional[Dict] = None) -> str:
 def summary_text(result: Dict) -> str:
     """一行摘要，进度条/命令行/网页共用。"""
     return (f"{result.get('label', '')} · 抽样 {result.get('probed', 0)}"
-            f" · 达标 {result.get('https_ok', 0)}"
+            f" · 可用 {result.get('https_ok', 0)}"
             f" · {result.get('elapsed_s', 0)}s")

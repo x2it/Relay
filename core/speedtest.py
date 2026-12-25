@@ -18,25 +18,54 @@ import socket
 import time
 from typing import Dict, List, Optional, Tuple
 
+from config import ENCRYPTED_PROTOCOLS
+
 # 取样字节数：256 KB ≈ 3 秒 @ 85 KB/s，慢到 30 KB/s 也能在 8 秒内测出
 WANT_BYTES = 256 * 1024
 
 # 下载源：都返回指定字节数的真实数据，不依赖具体机场。
-# 顺序即优先级：Cloudflare 最近且稳，其余作为被挡时的备选。
-SPEED_SOURCES: List[Tuple[str, str]] = [
-    ("speed.cloudflare.com", "/__down?bytes=%d"),
-    ("speedtest.tele2.net", "/%dKB.zip"),          # 占位：按 KB 生成，见 _path_for
-    ("proof.ovh.net", "/files/100Mb.dat"),
+# 顺序即优先级：Cloudflare 最近且稳，其余作为被挡时的备选；
+# 最后一条是**明文 HTTP**：有些节点能过 80 但过不了 443（也有些线路把
+# Cloudflare 的 speed 域名整段 RST），不给一条明文兜底，这些节点就永远是
+# 「未测得」——那不是没测，是测法只留了一条路。
+# 2026-12-25 实测（直连 256 KB）：Cloudflare 443 约 194~244 KB/s、
+# OVH 443 约 115~138 KB/s 均正常；tele2 与 cachefly 已超时，故不再列入——
+# 写进去只是让每个节点白等一个超时。明文兜底用 OVH 的 80（实测 200）。
+SOURCES: List[Dict] = [
+    {"host": "speed.cloudflare.com", "port": 443, "tls": True,
+     "path": "/__down?bytes={bytes}"},
+    {"host": "proof.ovh.net", "port": 443, "tls": True,
+     "path": "/files/100Mb.dat"},
+    {"host": "proof.ovh.net", "port": 80, "tls": False,
+     "path": "/files/100Mb.dat"},
 ]
 
 
-def _request_paths(want_bytes: int) -> List[Tuple[str, str]]:
-    kb = max(64, want_bytes // 1024)
-    return [
-        ("speed.cloudflare.com", f"/__down?bytes={want_bytes}"),
-        ("speedtest.tele2.net", f"/{kb}KB.zip"),
-        ("proof.ovh.net", "/files/100Mb.dat"),
-    ]
+def _plan(want_bytes: int) -> List[Dict]:
+    """把取样字节数填进各源的路径。Cloudflare 按字节，其余按 KB 取整。"""
+    kb = max(64, min(4096, want_bytes // 1024))
+    return [dict(src, path=src["path"].format(bytes=want_bytes, kb=kb))
+            for src in SOURCES]
+
+
+def _read_http_body(resp, want_bytes: int, deadline: float) -> Tuple[int, float]:
+    """requests 流式读响应体，返回 (字节数, 用时秒)；计时从首块开始。"""
+    body = 0
+    t_start: Optional[float] = None
+    try:
+        for chunk in resp.iter_content(65536):
+            if not chunk:
+                continue
+            if t_start is None:
+                t_start = time.time()
+            body += len(chunk)
+            if body >= want_bytes or time.time() > deadline:
+                break
+    except Exception:  # noqa: BLE001
+        pass
+    if t_start is None or body <= 0:
+        return 0, 0.0
+    return body, max(time.time() - t_start, 0.001)
 
 
 def _read_body(stream, head_marker: bytes, want_bytes: int, deadline: float) -> Tuple[int, float]:
@@ -71,22 +100,73 @@ def _read_body(stream, head_marker: bytes, want_bytes: int, deadline: float) -> 
 
 
 def measure(proxy: Dict, want_bytes: int = WANT_BYTES, timeout: float = 8.0) -> float:
-    """实测单个节点的下行为 KB/s；所有下载源都失败时返回 0.0（并如实显示为未测得）。"""
+    """实测单个节点下行为 KB/s；所有源都失败时返回 0.0（如实显示为未测得）。
+
+    明文代理（http/socks）走 requests 流式下载，加密节点走自建隧道——
+    以前两种情况都往 connect_proxy 里塞，明文节点必然抛「非加密协议」，
+    于是整列速度恒为「未测得」。
+    """
+    proto = (proxy.get("protocol") or "http").lower()
+    if proto in ENCRYPTED_PROTOCOLS:
+        return _measure_tunnel(proxy, want_bytes, timeout)
+    return _measure_http_proxy(proxy, want_bytes, timeout)
+
+
+def _measure_http_proxy(proxy: Dict, want_bytes: int, timeout: float) -> float:
+    import requests
+
+    proto = (proxy.get("protocol") or "http").lower()
+    purl = f"{proto or 'http'}://{proxy['ip']}:{int(proxy['port'])}"
+    proxies = {"http": purl, "https": purl}
+    deadline = time.time() + max(timeout, 6.0)
+    for src in _plan(want_bytes):
+        left = deadline - time.time()
+        if left <= 1.0:
+            break
+        scheme = "https" if src["tls"] else "http"
+        url = f"{scheme}://{src['host']}:{src['port']}{src['path']}"
+        resp = None
+        try:
+            resp = requests.get(url, proxies=proxies, timeout=min(left, timeout),
+                                verify=False, stream=True,
+                                headers={"User-Agent": "Relay"})
+            if resp.status_code >= 400:
+                continue
+            body, dt = _read_http_body(resp, want_bytes,
+                                       deadline=min(deadline, time.time() + timeout))
+            if body > 0:
+                return (body / 1024.0) / dt
+        except Exception:  # noqa: BLE001 - 单个源失败就换下一个
+            pass
+        finally:
+            if resp is not None:
+                try:
+                    resp.close()
+                except Exception:  # noqa: BLE001
+                    pass
+    return 0.0
+
+
+def _measure_tunnel(proxy: Dict, want_bytes: int, timeout: float) -> float:
     from core.protocols import connect_proxy, tls_over_stream
 
     deadline_total = time.time() + max(timeout, 6.0)
-    for host, path in _request_paths(want_bytes):
+    for src in _plan(want_bytes):
         stream = None
         try:
             left = deadline_total - time.time()
             if left <= 1.0:
                 break
-            stream = connect_proxy(proxy, host, 443, timeout=min(left, timeout))
-            tls = tls_over_stream(stream, host, timeout=max(min(left, timeout), 6.0))
-            tls.sendall(
-                f"GET {path} HTTP/1.1\r\nHost: {host}\r\n"
+            stream = connect_proxy(proxy, src["host"], src["port"],
+                                   timeout=min(left, timeout))
+            io_stream = stream
+            if src["tls"]:
+                io_stream = tls_over_stream(stream, src["host"],
+                                            timeout=max(min(left, timeout), 6.0))
+            io_stream.sendall(
+                f"GET {src['path']} HTTP/1.1\r\nHost: {src['host']}\r\n"
                 f"Connection: close\r\nUser-Agent: Relay\r\n\r\n".encode("latin-1"))
-            body, dt = _read_body(tls, b"\r\n\r\n", want_bytes,
+            body, dt = _read_body(io_stream, b"\r\n\r\n", want_bytes,
                                   deadline=min(deadline_total, time.time() + timeout))
             if body > 0:
                 return (body / 1024.0) / dt

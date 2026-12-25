@@ -418,7 +418,9 @@ def check_one(proxy: Dict, test_url: str = CHECK_TEST_URL,
             latency_ms = connect_latency
 
     # Step 3: 测速（下载真实数据；generate_204 的响应体是空的，测不出任何速率）
-    if alive:
+    # 只对「能建 HTTPS 隧道」的节点测：仅 HTTP 的节点本来就打不开 HTTPS 站点，
+    # 给它测速既慢又误导——那 66 个「仅 HTTP」以前也进测速，白等超时。
+    if alive and https_ok:
         from core import speedtest
         speed_kbps = speedtest.measure(proxy, want_bytes=SPEED_SAMPLE_BYTES,
                                        timeout=max(timeout, 8.0))

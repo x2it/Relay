@@ -413,7 +413,7 @@ def cmd_check(args):
 
 
 def cmd_ready(args):
-    """一键找可用：按目标站点与够用标准查找，达标即停。"""
+    """一键找可用：按目标站点与够用标准查找，可用即停。"""
     from core import ready as ready_mod
 
     bar = ready_mod.ReadyBar(
@@ -600,13 +600,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("urls", nargs="?", default="", help="逗号分隔；省略则测内置站点")
     s.add_argument("--timeout", type=float, default=15)
     s.set_defaults(func=cmd_check)
-    s = sub.add_parser("ready", help="一键找可用：按目标站点达标即停")
+    s = sub.add_parser("ready", help="一键找可用：按目标站点可用即停")
     s.add_argument("--site", default="google",
                    choices=sorted(__import__("core.ready", fromlist=["SITES"]).SITES),
                    help="目标站点（默认 google）")
     s.add_argument("--max-latency", type=int, default=1500, help="延迟上限 ms")
     s.add_argument("--min-kbps", type=float, default=0.0, help="速度下限 KB/s，0=不限")
-    s.add_argument("--need", type=int, default=1, help="需要几个达标节点")
+    s.add_argument("--need", type=int, default=1, help="需要几个可用节点")
     s.add_argument("--workers", type=int, default=16)
     s.add_argument("--timeout", type=int, default=5)
     s.add_argument("--quiet", action="store_true")

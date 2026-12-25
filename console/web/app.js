@@ -384,11 +384,11 @@ async function loadState() {
   $('#sLat').innerHTML = c.avg_latency ? `${c.avg_latency}<small>ms</small>` : '—';
   $('#sLatFoot').textContent = c.alive ? '可用节点平均延迟' : '先验证一批节点';
   $('#sHttps').innerHTML = `${c.https ?? '—'}<small>个</small>`;
-  // 「达标」是内部口径：能对 www.google.com:443 建 CONNECT 隧道。
+  // 「可用」是内部口径：能对 www.google.com:443 建 CONNECT 隧道。
   // 用户两次追问过它是不是「能打开任意指定网页」，所以脚下的解释常驻，不再只在有数时才出现。
   $('#sHttpsFoot').textContent = c.https
     ? '能建 HTTPS 隧道（以 Google 为例）'
-    : c.total && c.untested < c.total ? '没有节点能开 HTTPS 站点' : '能建 HTTPS 隧道才算达标';
+    : c.total && c.untested < c.total ? '没有节点能开 HTTPS 站点' : '能建 HTTPS 隧道才算可用';
   const snapBtn = $('#btnSnapshot');
   if (snapBtn) {
     snapBtn.hidden = !(c.snapshot_count > 0);

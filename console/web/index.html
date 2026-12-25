@@ -1212,7 +1212,7 @@ window.RELAY_ICONS = ["activity", "bot", "check", "chevron-down", "chevron-right
           <div class="card stat"><div class="stat-label">节点总数</div><div class="stat-value" id="sTotal">—</div><div class="stat-foot" id="sTotalFoot">等待数据</div></div>
           <div class="card stat"><div class="stat-label">可用节点</div><div class="stat-value" id="sAlive">—</div><div class="stat-foot" id="sAliveFoot">—</div></div>
           <div class="card stat"><div class="stat-label">平均延迟</div><div class="stat-value" id="sLat">—</div><div class="stat-foot" id="sLatFoot">—</div></div>
-          <div class="card stat"><div class="stat-label">达标</div><div class="stat-value" id="sHttps">—</div><div class="stat-foot" id="sHttpsFoot">—</div></div>
+          <div class="card stat"><div class="stat-label">可用</div><div class="stat-value" id="sHttps">—</div><div class="stat-foot" id="sHttpsFoot">—</div></div>
         </div>
 
         <div class="card" id="egressCard">
@@ -1362,7 +1362,7 @@ window.RELAY_ICONS = ["activity", "bot", "check", "chevron-down", "chevron-right
             <div class="params">
               <label>只导出前 <input id="pTop" class="num-input" type="number" min="0" placeholder="不限"> 个</label>
               <label>延迟 ≤ <input id="pLat" class="num-input" type="number" min="0" placeholder="不限"> ms</label>
-              <label class="switch-row"><span>仅达标节点</span><input type="checkbox" id="pHttps"><i class="switch"></i></label>
+              <label class="switch-row"><span>仅可用节点</span><input type="checkbox" id="pHttps"><i class="switch"></i></label>
               <label class="switch-row"><span>国内直连规则</span><input type="checkbox" id="pSmart" checked><i class="switch"></i></label>
             </div>
           </div>

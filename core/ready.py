@@ -287,7 +287,7 @@ def find_ready(bar_in: ReadyBar,
     fresh = _verify_reuse(head, bar, workers, timeout) if verify_reuse else list(head)
     if len(fresh) >= bar.need:
         picked = fresh[:bar.need]
-        msg = (f"池中 {len(reused)} 个节点达标，实测 {len(fresh)} 个仍可用"
+        msg = (f"池中 {len(reused)} 个可用节点，实测 {len(fresh)} 个仍可用"
                f"（{bar.describe()}），直接复用")
         if on_progress:
             on_progress(msg, 100, len(picked))
@@ -308,7 +308,7 @@ def find_ready(bar_in: ReadyBar,
     if not candidates:
         msg = ("没有可探测的候选节点，请先抓取或导入节点"
                if not reused else
-               f"池中 {len(reused)} 个节点标着达标，但实测只有 {len(fresh)} 个"
+               f"池中 {len(reused)} 个节点标着可用，但实测只有 {len(fresh)} 个"
                f"仍可用（需要 {bar.need} 个），且已无更多候选；"
                "建议重新抓取或导入自己的订阅")
         return {"ready": list(fresh), "probed": len(head), "reused": len(fresh),
@@ -364,7 +364,7 @@ def find_ready(bar_in: ReadyBar,
                 ready.append(p)
         if on_progress:
             on_progress(
-                f"探测中 {probed}/{total} · 达标 {len(ready)}/{bar.need}（{bar.site}）",
+                f"探测中 {probed}/{total} · 可用 {len(ready)}/{bar.need}（{bar.site}）",
                 int(probed * 100 / max(total, 1)), len(ready))
         if len(ready) >= bar.need:
             stopped = True
@@ -380,9 +380,9 @@ def find_ready(bar_in: ReadyBar,
     picked = ready[:bar.need] if ready else []
     if picked and stopped:
         msg = (f"已找到 {len(picked)} 个可访问 {bar.site} 的节点"
-               f"（探测 {probed} 条即达标，停止搜寻）")
+               f"（探测 {probed} 条即够用，停止搜寻）")
     elif picked:
-        msg = f"找到 {len(picked)} 个达标节点（不足 {bar.need} 个），已全部保留"
+        msg = f"找到 {len(picked)} 个可用节点（不足 {bar.need} 个），已全部保留"
     else:
         msg = (f"探测 {probed} 条后仍无节点满足「{bar.describe()}」，"
                "可放宽延迟/速度门槛或更换目标站点")
