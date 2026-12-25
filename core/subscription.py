@@ -555,7 +555,10 @@ def build_links(proxies: List[Dict]) -> List[str]:
         if fn:
             try:
                 out.append(fn(p, name))
-            except Exception:
+            except Exception as e:  # 单个节点字段残缺不能拖垮整份导出，但要留痕
+                from core import errlog
+                errlog.record(e, "subscription.build_links",
+                              f"{proto}://{p.get('ip')}:{p.get('port')}")
                 continue
     return out
 

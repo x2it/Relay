@@ -16,7 +16,6 @@ REALITY、uTLS 指纹、Hysteria2、TUIC、gRPC 多路复用、TUN 设备这些�
 """
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import socket
@@ -27,6 +26,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
+
+from core import fileio
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -290,8 +291,7 @@ class SingBoxEngine:
     def check_config(self, cfg: Dict[str, Any]) -> tuple:
         """用内核自己校验配置——比我们猜字段名可靠。"""
         path = os.path.join(self.workdir, "check.json")
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(cfg, f)
+        fileio.atomic_write_json(path, cfg, indent=None)
         try:
             # 首次调用时杀毒软件要扫描 74MB 内核，10s 容易误判为节点不可用 → 放宽到 30s
             r = subprocess.run([self.binary, "check", "-c", path],
@@ -317,8 +317,7 @@ class SingBoxEngine:
                 self._status.running = False
                 return self._status
             cfg_path = os.path.join(self.workdir, "config.json")
-            with open(cfg_path, "w", encoding="utf-8") as f:
-                json.dump(cfg, f, ensure_ascii=False, indent=2)
+            fileio.atomic_write_json(cfg_path, cfg)
             try:
                 self._proc = subprocess.Popen(
                     [self.binary, "run", "-c", cfg_path],

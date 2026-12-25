@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """代理列表存储、导入、导出。"""
+import csv
 import json
 import os
-import csv
-from typing import List, Dict, Optional
+import threading
+from typing import Dict, List, Optional
 
+from core import fileio
 from config import (PROXY_DB, SNAPSHOT_FILE, SNAPSHOT_MAX, SNAPSHOT_TTL,
                     SOURCES_FILE, SETTINGS_FILE, DEFAULT_SOURCES,
                     DIRECT_DOMAINS_CN, PROXY_DOMAINS)
@@ -36,6 +38,9 @@ def new_proxy(ip: str, port: int, protocol: str = "http",
 
 # 上次读盘时文件的状态：用来判断"盘上的节点库有没有被别人改过"
 _DISK_STAMP = {"mtime": 0.0, "keys": frozenset()}
+# 节点库的读改写要串行：UI 自动保存与后台验证回写同时进来，
+# 没有这把锁就会出现「谁后写谁赢」，盘上节点数在两次刷新之间莫名跳变。
+_DB_LOCK = threading.RLock()
 
 
 def _node_key(p: Dict) -> tuple:
@@ -47,15 +52,16 @@ def load_proxies() -> List[Dict]:
         _DISK_STAMP["mtime"] = 0.0
         _DISK_STAMP["keys"] = frozenset()
         return []
+    # 用 fileio.read_json：文件损坏时它会把原文件改名留档再返回空，
+    # 而不是像裸 open 那样静默返回 [] —— 那会让池子在界面上凭空清零。
+    data = fileio.read_json(PROXY_DB, default=[])
+    items = data if isinstance(data, list) else []
     try:
-        with open(PROXY_DB, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        items = data if isinstance(data, list) else []
         _DISK_STAMP["mtime"] = os.path.getmtime(PROXY_DB)
-        _DISK_STAMP["keys"] = frozenset(_node_key(p) for p in items if isinstance(p, dict))
-        return items
-    except Exception:
-        return []
+    except OSError:
+        _DISK_STAMP["mtime"] = 0.0
+    _DISK_STAMP["keys"] = frozenset(_node_key(p) for p in items if isinstance(p, dict))
+    return items
 
 
 def save_proxies(proxies: List[Dict]) -> None:
@@ -65,32 +71,32 @@ def save_proxies(proxies: List[Dict]) -> None:
     刚写进 35 个可用节点，界面下一次自动保存就把文件覆盖成 []——用户看到的是
     "导入了但一会儿就没了、数字对不上"。这里写盘前先对一次盘：盘上有、内存里没有
     的节点按原样补回来，只让内存里更新的状态覆盖同名节点。
+
+    并发：整段在 `_DB_LOCK` 里，且用 `fileio` 的唯一临时名原子替换——两个线程
+    同时保存不会共用一个 `.tmp` 互相截断。
     """
     if not isinstance(proxies, list):
         return
-    try:
-        if os.path.exists(PROXY_DB):
-            mtime = os.path.getmtime(PROXY_DB)
-            if mtime > _DISK_STAMP["mtime"]:
-                with open(PROXY_DB, "r", encoding="utf-8") as f:
-                    disk = json.load(f)
-                if isinstance(disk, list) and disk:
-                    mine = {_node_key(p) for p in proxies if isinstance(p, dict)}
-                    kept = [p for p in disk
-                            if isinstance(p, dict) and _node_key(p) not in mine]
-                    if kept:
-                        proxies = list(proxies) + kept
-    except Exception:
-        pass
-    tmp = PROXY_DB + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(proxies, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, PROXY_DB)
-    try:
-        _DISK_STAMP["mtime"] = os.path.getmtime(PROXY_DB)
-        _DISK_STAMP["keys"] = frozenset(_node_key(p) for p in proxies if isinstance(p, dict))
-    except OSError:
-        pass
+    with _DB_LOCK:
+        try:
+            if os.path.exists(PROXY_DB):
+                mtime = os.path.getmtime(PROXY_DB)
+                if mtime > _DISK_STAMP["mtime"]:
+                    disk = fileio.read_json(PROXY_DB, [])
+                    if isinstance(disk, list) and disk:
+                        mine = {_node_key(p) for p in proxies if isinstance(p, dict)}
+                        kept = [p for p in disk
+                                if isinstance(p, dict) and _node_key(p) not in mine]
+                        if kept:
+                            proxies = list(proxies) + kept
+        except Exception:
+            pass
+        fileio.atomic_write_json(PROXY_DB, proxies)
+        try:
+            _DISK_STAMP["mtime"] = os.path.getmtime(PROXY_DB)
+            _DISK_STAMP["keys"] = frozenset(_node_key(p) for p in proxies if isinstance(p, dict))
+        except OSError:
+            pass
 
 
 def merge_proxies(existing: List[Dict], new_items: List[Dict]) -> tuple:
@@ -171,8 +177,7 @@ def load_sources() -> List[Dict]:
 
 
 def save_sources(sources: List[Dict]) -> None:
-    with open(SOURCES_FILE, "w", encoding="utf-8") as f:
-        json.dump(sources, f, ensure_ascii=False, indent=2)
+    fileio.atomic_write_json(SOURCES_FILE, sources)
 
 
 def load_settings() -> Dict:
@@ -199,8 +204,7 @@ def load_settings() -> Dict:
 
 
 def save_settings(s: Dict) -> None:
-    with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-        json.dump(s, f, ensure_ascii=False, indent=2)
+    fileio.atomic_write_json(SETTINGS_FILE, s)
 
 
 # ---------- 导入 / 导出 ----------
@@ -371,11 +375,8 @@ def save_snapshot(proxies: List[Dict], max_nodes: int = SNAPSHOT_MAX) -> Dict:
     good.sort(key=lambda p: (-(p.get("score") or 0), p.get("latency_ms") or 10 ** 6))
     good = good[:max_nodes]
     payload = {"saved_at": int(time.time()), "count": len(good), "nodes": good}
-    tmp = SNAPSHOT_FILE + ".tmp"
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False)
-        os.replace(tmp, SNAPSHOT_FILE)
+        fileio.atomic_write_json(SNAPSHOT_FILE, payload)
     except OSError:
         pass
     return payload

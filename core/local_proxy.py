@@ -13,6 +13,7 @@
   直达目标站点的加密隧道，当前代理失败可自动切换。
 - 可选 Token 鉴权：防止局域网他人蹭用本地端口。
 """
+import os
 import socket
 import select
 import threading
@@ -23,10 +24,16 @@ import ipaddress
 from collections import deque
 from typing import List, Dict, Optional, Callable, Tuple
 
-from config import (DEFAULT_LOCAL_HOST, DEFAULT_LOCAL_PORT,
+from core import errlog, fileio
+from config import (DATA_DIR, DEFAULT_LOCAL_HOST, DEFAULT_LOCAL_PORT,
                     PROXY_MODE_GLOBAL, PROXY_MODE_SMART, PROXY_MODE_DIRECT,
                     APP_NAME, APP_COPYRIGHT)
 from core.protocols import connect_proxy, TUNNEL_PROTOCOLS, ENCRYPTED_PROTOCOLS
+
+
+def _now_text() -> str:
+    import datetime
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 # ---------- Windows 系统代理管理（两阶段提交 + 必达恢复） ----------
@@ -34,14 +41,18 @@ from core.protocols import connect_proxy, TUNNEL_PROTOCOLS, ENCRYPTED_PROTOCOLS
 class SystemProxyManager:
     """安全地开关 Windows 系统代理。
 
-    核心原则：两阶段提交 + 完整备份 + 必达恢复。
+    核心原则：两阶段提交 + 完整备份 + 必达恢复 + **崩溃后自愈**。
     - 写入前完整备份所有相关注册表键值。
     - 只有确认本地代理端口在监听时才开启系统代理。
     - 进程退出/异常时必达恢复（atexit + try/finally）。
+    - 接管标记与备份同时落盘：被强杀/断电时内存里的备份没了，但盘上还在，
+      下次启动 `recover_leftover()` 认得出来并自动恢复，不会把机器留在
+      「系统代理指向一个已经关掉的端口」这种全网断的状态。
     - 提供紧急恢复入口：一键关闭系统代理并恢复原值。
     """
 
     KEY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+    STATE_FILE = os.path.join(DATA_DIR, "system_proxy.json")
 
     def __init__(self):
         self._backup = None  # {ProxyEnable, ProxyServer, ProxyOverride, AutoConfigURL}
@@ -95,8 +106,15 @@ class SystemProxyManager:
             winreg.CloseKey(k)
             self._applied = True
             self._notify_changed()
-            # 注册必达恢复
-            atexit.register(self.restore)
+            # 接管标记 + 备份落盘：崩溃后靠它自愈（内存里的备份会随进程消失）
+            fileio.atomic_write_json(self.STATE_FILE, {
+                "applied": True, "proxy": proxy_str,
+                "backup": self._backup or {}, "at": _now_text(),
+            })
+            # 注册必达恢复（多次开启只注册一次，避免退出时重复恢复）
+            if not getattr(self, "_atexit_done", False):
+                atexit.register(self.restore)
+                self._atexit_done = True
             return True
         except Exception:
             self.restore()  # 写失败立即恢复
@@ -154,8 +172,48 @@ class SystemProxyManager:
             winreg.CloseKey(k)
             self._applied = False
             self._notify_changed()
-        except Exception:
-            pass
+            self._clear_marker()
+        except Exception as exc:  # noqa: BLE001 - 恢复失败必须留痕，否则用户以为网好了
+            errlog.record(exc, "systemproxy.restore")
+
+    def _clear_marker(self) -> None:
+        try:
+            if os.path.exists(self.STATE_FILE):
+                os.remove(self.STATE_FILE)
+        except OSError as exc:
+            errlog.record(exc, "systemproxy.clear_marker")
+
+    def recover_leftover(self) -> Optional[str]:
+        """上次异常退出留下的接管标记：认出来就恢复，返回一句给用户看的话。
+
+        为什么必须有：进程被强杀（任务管理器结束、断电、蓝屏）时 atexit 不会跑，
+        注册表里留着 `127.0.0.1:8888`，而那个端口已经没人监听 —— 浏览器报
+        「代理服务器拒绝连接」，用户以为整个网络坏了，却找不到是谁改的。
+        """
+        state = fileio.read_json(self.STATE_FILE, None)
+        if not isinstance(state, dict) or not state.get("applied"):
+            return None
+        backup = state.get("backup") if isinstance(state.get("backup"), dict) else {}
+        self._backup = backup
+        self.restore()
+        self._applied = False
+        return ("上次退出时没来得及还原系统代理，已自动恢复原设置"
+                if not self.is_proxy_broken() else
+                "上次异常退出残留了系统代理，自动恢复失败，请点「恢复」")
+
+    def is_proxy_broken(self) -> bool:
+        """当前注册表里是否还指着本机的代理端口（用来判断恢复有没有真的成功）。"""
+        proxy = ""
+        try:
+            import winreg
+            k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.KEY_PATH, 0, winreg.KEY_READ)
+            try:
+                proxy = str(winreg.QueryValueEx(k, "ProxyServer")[0] or "")
+            finally:
+                winreg.CloseKey(k)
+        except Exception:  # noqa: BLE001 - 非 Windows 或读不到都当作「不是我们造成的」
+            return False
+        return "127.0.0.1" in proxy or "localhost" in proxy
 
     def emergency_restore(self):
         """紧急恢复网络：强制关闭系统代理 + 恢复原值。"""

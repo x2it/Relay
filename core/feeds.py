@@ -20,6 +20,7 @@ import threading
 import urllib.request
 from typing import Any, Dict, List, Optional
 
+from core import fileio
 from config import DATA_DIR
 from core import importer as core_importer
 
@@ -56,11 +57,7 @@ def load() -> List[Dict[str, Any]]:
 
 
 def save(feeds: List[Dict[str, Any]]) -> None:
-    os.makedirs(DATA_DIR, exist_ok=True)
-    tmp = FEEDS_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(feeds, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, FEEDS_FILE)
+    fileio.atomic_write_json(FEEDS_FILE, feeds)
 
 
 def feed_id(url: str) -> str:

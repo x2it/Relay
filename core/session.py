@@ -30,6 +30,7 @@ import re
 import threading
 from typing import Any, Dict, Optional
 
+from core import fileio
 from config import DATA_DIR
 
 SESSION_FILE = os.path.join(DATA_DIR, "session.json")
@@ -71,11 +72,7 @@ def load() -> Dict[str, Any]:
 def save(state: Dict[str, Any]) -> Dict[str, Any]:
     """原子写入；入参先归一化，保证落盘内容永远合法。"""
     clean = normalize(state)
-    os.makedirs(DATA_DIR, exist_ok=True)
-    tmp = SESSION_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(clean, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, SESSION_FILE)
+    fileio.atomic_write_json(SESSION_FILE, clean)
     return clean
 
 

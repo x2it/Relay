@@ -183,6 +183,7 @@ def apply(ctx, config):
                lambda off: off())
     # ---------------- 契约层 ----------------
     def health(c):
+        from core import errlog
         from core.concurrency import BUDGETS
         st = pool.stats()
         healthy = int(st.get("alive") or 0) > 0
@@ -204,6 +205,9 @@ def apply(ctx, config):
                 getattr(getattr(app, "engine", None), "status", lambda: None)()),
             "proxy": (srv.concurrency_stats() if hasattr(srv, "concurrency_stats") else None),
             "demo": bool(getattr(app, "demo", False)),
+            # 被兜底吞掉的失败：以前这些只体现在「数字不动」，
+            # 现在直接从健康检查就能看到最近是什么东西在失败。
+            "errors": errlog.summary(),
         }
         return json_res(body, 200 if healthy else 503)
 

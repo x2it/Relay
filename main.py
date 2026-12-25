@@ -291,6 +291,17 @@ def main():
     except Exception:
         pass
 
+    # 上次被强杀/断电时系统代理可能还指着本机端口：先自愈再开界面。
+    # 否则用户看到的第一件事是「浏览器打不开任何网页」，而现场的开关看起来是「关」。
+    try:
+        from core.local_proxy import SystemProxyManager
+        leftover_msg = SystemProxyManager().recover_leftover()
+        if leftover_msg:
+            print(f"[Relay] {leftover_msg}")
+    except Exception as exc:  # noqa: BLE001 - 自愈失败不能挡启动
+        from core import errlog
+        errlog.record(exc, "main.recover_leftover")
+
     root = tk.Tk()
     try:
         # Windows 高 DPI 自适应
@@ -302,6 +313,23 @@ def main():
     _set_window_icon(root)
 
     app = MainWindow(root)
+
+    # Tk 的回调异常默认只往 stderr 打印；打包成 exe 后没有 stderr，等于彻底静默：
+    # 按钮点下去没反应、界面状态错乱，用户和我们都看不到是哪一行炸的。
+    # 这里统一接住：记一条到 errlog（诊断面板第 7 节能看到），并在状态行说一句。
+    def _tk_exception(exc_type, exc, tb):
+        from core import errlog
+        try:
+            errlog.record(exc, "ui.callback")
+        except Exception:
+            pass
+        try:
+            app.prog_lbl.configure(
+                text=f"界面操作出错：{exc.__class__.__name__}: {exc}")
+        except Exception:
+            pass
+
+    root.report_callback_exception = _tk_exception
     root.protocol("WM_DELETE_WINDOW", app.on_close)
     _spawn_show_listener(app)
     # 全局异常捕获：任何未处理异常都恢复系统代理

@@ -19,6 +19,10 @@ data/feeds.json
 data/settings.json
 data/proxies.json
 data/meta.json
+data/errors.log
+data/errors.log.1
+data/*.corrupt-*
+data/system_proxy.json
 data/subserve.json
 
 # 云端部署的运行时数据目录：含访问口令、订阅钥匙、真实节点池。

@@ -19,6 +19,7 @@ import secrets
 import threading
 import time
 
+from core import fileio
 from config import DATA_DIR
 from core import store
 
@@ -38,12 +39,8 @@ def _load_stats() -> dict:
 
 def _save_stats(d: dict) -> None:
     try:
-        os.makedirs(DATA_DIR, exist_ok=True)
-        tmp = STATS_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(d, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, STATS_FILE)
-    except Exception:
+        fileio.atomic_write_json(STATS_FILE, d)
+    except OSError:
         pass
 
 

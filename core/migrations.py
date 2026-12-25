@@ -23,6 +23,7 @@ import os
 import shutil
 from typing import Any, Dict, List, Tuple
 
+from core import fileio
 from config import DATA_DIR
 
 SCHEMA = 3
@@ -38,11 +39,7 @@ def _read_json(path: str) -> Any:
 
 
 def _write_json(path: str, data: Any) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    fileio.atomic_write_json(path, data)
 
 
 def current_version() -> int:

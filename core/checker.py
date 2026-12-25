@@ -16,6 +16,7 @@ from typing import List, Dict, Callable, Optional, Tuple
 
 import requests
 
+from core import errlog
 from config import (CHECK_TIMEOUT, CHECK_TEST_URL, CHECK_WORKERS,
                     SPEED_SAMPLE_BYTES, SCREEN_TIMEOUT)
 from core import store
@@ -320,7 +321,9 @@ def _check_encrypted(proxy: Dict, timeout: int = CHECK_TIMEOUT) -> Dict:
             speed = _measure_throughput(proxy, timeout=timeout)
         proxy["https_ok"] = reachable
         store.update_proxy_status(proxy, reachable, elapsed if reachable else 0, speed)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - 记一条再判死，别让真故障看起来像「节点不行」
+        errlog.record(exc, "checker.encrypted",
+                      f"{proxy.get('protocol')}://{proxy.get('ip')}:{proxy.get('port')}")
         proxy["https_ok"] = False
         store.update_proxy_status(proxy, False, 0, 0.0)
     finally:

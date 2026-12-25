@@ -243,13 +243,13 @@ def test_proxy_verdict_reads_status_line(monkeypatch):
     assert eg._proxy_verdict("http://127.0.0.1:8888", "www.google.com", 443, 3) == 502
 
 
-def test_diagnostic_sections_numbered_1_to_6():
-    """诊断弹窗节号必须连续 1..6，且不许出现 "/ 5" 的旧编号。"""
+def test_diagnostic_sections_numbered_1_to_7():
+    """诊断弹窗节号必须连续 1..7（第 7 节是内部失败记录），且不许出现旧编号。"""
     import re
     from pathlib import Path
     src = Path("ui/main_window.py").read_text(encoding="utf-8")
-    nums = re.findall(r'write\("(\d)/6 ', src)
-    assert nums == ["1", "2", "3", "4", "5", "6"], nums
+    nums = re.findall(r'write\("(\d)/7 ', src)
+    assert nums == ["1", "2", "3", "4", "5", "6", "7"], nums
     assert "/ 5】" not in src and "/ 6】" not in src
 
 

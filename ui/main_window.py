@@ -701,7 +701,7 @@ class MainWindow:
         row2.pack(fill="x", pady=(6, 0))
 
         self.search_var = tk.StringVar()
-        self.search_var.trace_add("write", lambda *_: self._refresh_table())
+        self.search_var.trace_add("write", lambda *_: self._request_refresh())
         tk.Label(row1, text="搜索", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         se = RelayEntry(row1, textvariable=self.search_var, width=18)
@@ -715,7 +715,7 @@ class MainWindow:
         cb_proto = ttk.Combobox(row1, textvariable=self.proto_var, width=12, state="readonly",
                                 values=proto_choices)
         cb_proto.pack(side="left", padx=(4, 12))
-        cb_proto.bind("<<ComboboxSelected>>", lambda e: self._refresh_table())
+        cb_proto.bind("<<ComboboxSelected>>", lambda e: self._request_refresh())
 
         # "能力"维度已并入状态与协议：加密协议天然支持 HTTPS，再单列一个筛选项
         # 只会和协议筛选重复，故不再单独提供。
@@ -726,7 +726,7 @@ class MainWindow:
         cb_status = ttk.Combobox(row1, textvariable=self.status_var, width=7, state="readonly",
                                  values=["全部", "可用", "不可用", "未检测"])
         cb_status.pack(side="left", padx=(4, 12))
-        cb_status.bind("<<ComboboxSelected>>", lambda e: self._refresh_table())
+        cb_status.bind("<<ComboboxSelected>>", lambda e: self._request_refresh())
 
         # 国家 / 来源：两个维度都能筛。选项从池子实时枚举，不写死清单
         # （免费节点的来源随时在变，写死的下拉两天就过时）。
@@ -736,7 +736,7 @@ class MainWindow:
         self.cb_country = ttk.Combobox(row1, textvariable=self.country_var, width=9,
                                        state="readonly", values=["全部"])
         self.cb_country.pack(side="left", padx=(4, 12))
-        self.cb_country.bind("<<ComboboxSelected>>", lambda e: self._refresh_table())
+        self.cb_country.bind("<<ComboboxSelected>>", lambda e: self._request_refresh())
 
         tk.Label(row1, text="来源", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
@@ -744,12 +744,12 @@ class MainWindow:
         self.cb_source = ttk.Combobox(row1, textvariable=self.source_var, width=12,
                                       state="readonly", values=["全部"])
         self.cb_source.pack(side="left", padx=(4, 4))
-        self.cb_source.bind("<<ComboboxSelected>>", lambda e: self._refresh_table())
+        self.cb_source.bind("<<ComboboxSelected>>", lambda e: self._request_refresh())
 
         tk.Label(row2, text="延迟不超过", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         self.max_lat_var = tk.StringVar()
-        self.max_lat_var.trace_add("write", lambda *_: self._refresh_table())
+        self.max_lat_var.trace_add("write", lambda *_: self._request_refresh())
         e_lat = RelayEntry(row2, textvariable=self.max_lat_var, width=6)
         e_lat.pack(side="left", padx=(4, 2))
         tk.Label(row2, text="ms", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
@@ -758,7 +758,7 @@ class MainWindow:
         tk.Label(row2, text="速度不低于", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         self.min_spd_var = tk.StringVar()
-        self.min_spd_var.trace_add("write", lambda *_: self._refresh_table())
+        self.min_spd_var.trace_add("write", lambda *_: self._request_refresh())
         e_spd = RelayEntry(row2, textvariable=self.min_spd_var, width=6)
         e_spd.pack(side="left", padx=(4, 2))
         tk.Label(row2, text="KB/s", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
@@ -1105,6 +1105,28 @@ class MainWindow:
                         return (0, 0, 0, 0)
                 out.sort(key=lambda x: ip_key(x[1]), reverse=reverse)
         return out
+
+    def _request_refresh(self, delay_ms: int = 80):
+        """合并高频刷新：搜索框每敲一个字符、每个下拉变化都会触发一次刷新，
+        3000 行全量重建 Treeview 足以把界面卡住——表现是「打字没反应」。
+
+        80ms 内只跑最后一次；直接调用 `_refresh_table()` 的地方仍然立即刷新。
+        """
+        if getattr(self, "_refresh_pending", False):
+            return
+        self._refresh_pending = True
+
+        def run():
+            self._refresh_pending = False
+            try:
+                self._refresh_table()
+            except tk.TclError:  # 窗口已销毁：后台回调晚到，忽略
+                pass
+
+        try:
+            self.root.after(max(0, int(delay_ms)), run)
+        except tk.TclError:
+            self._refresh_pending = False
 
     def _refresh_table(self):
         if getattr(self, "_syncing_filters", False):
@@ -2006,12 +2028,13 @@ class MainWindow:
         threading.Thread(target=work, daemon=True).start()
 
     def _diagnostic_body(self, write, ok, bad, w, post):
-        """六节诊断：第 1 节出口自检（真实页面），第 2~6 节本地逐项排查。"""
+        """七节诊断：第 1 节出口自检（真实页面），第 2~6 节本地逐项排查，
+        第 7 节把「被兜底吞掉的错误」摆出来——否则功能坏了只剩「数字不动」。"""
         import socket, time
 
         # === 1 / 6 · 出口自检：现在这个出口到底能不能打开网站 ===
         write("")
-        write("1/6 出口自检（经本软件真实访问网站）", "h")
+        write("1/7 出口自检（经本软件真实访问网站）", "h")
         if not (self.server and getattr(self.server, "_running", False)):
             w("本地代理未运行，跳过出口自检")
             w("先点「启动本地代理」，再点「重新诊断」")
@@ -2030,7 +2053,7 @@ class MainWindow:
 
         # === 5 项检查 ===
         write("")
-        write("2/6 本地监听端口检查", "h")
+        write("2/7 本地监听端口检查", "h")
         host = self.settings["local_host"]
         port = self.settings["local_port"]
         if self.server and self.server._running:
@@ -2046,7 +2069,7 @@ class MainWindow:
                 bad(f"端口 {host}:{port} 未被占用，需先点「启动本地代理」")
 
         write("")
-        write("3/6 可用节点检查", "h")
+        write("3/7 可用节点检查", "h")
         alive_cnt = sum(1 for p in self.proxies if store.usable(p))
         if alive_cnt > 0:
             ok(f"可用节点：{alive_cnt} / {len(self.proxies)}")
@@ -2064,7 +2087,7 @@ class MainWindow:
             w("必须先点「抓取节点」再「验证全部」，拿到可用节点后才能用")
 
         write("")
-        write("4/6 本机能直连外网吗？（判断是否需用代理）", "h")
+        write("4/7 本机能直连外网吗？（判断是否需用代理）", "h")
         try:
             s = socket.create_connection(("8.8.8.8", 53), timeout=5)
             s.close()
@@ -2073,7 +2096,7 @@ class MainWindow:
             w(f"无法直接连 8.8.8.8:53（{e}）· 本机外网可能受限，必须靠代理")
 
         write("")
-        write("5/6 用当前上游节点尝试访问 Google", "h")
+        write("5/7 用当前上游节点尝试访问 Google", "h")
         cur = self.rotator.pick() if self.rotator.current() is None else self.rotator.current()
         if not cur:
             bad("无上游节点可测")
@@ -2134,7 +2157,7 @@ class MainWindow:
                 bad(f"异常：{e}")
 
         write("")
-        write("6/6 本机能否连到本地代理端口（模拟浏览器）", "h")
+        write("6/7 本机能否连到本地代理端口（模拟浏览器）", "h")
         if not self.server:
             w("本地代理未运行，跳过。建议先启动后再诊断一次")
         else:
@@ -2165,6 +2188,23 @@ class MainWindow:
             except Exception as e:
                 bad(f"连不上本地代理 {host}:{port}：{e}")
                 w("确认代理已启动；如端口冲突去「设置」换端口")
+
+        write("")
+        write("7/7 内部失败记录（被兜底吞掉的错误）", "h")
+        # 为什么要给用户看这个：界面上「数字不动」「整列未测得」这类现象，
+        # 原因全在兜底里被吞掉了。这里把最近的记录原样贴出来，用户反馈时不用猜。
+        from core import errlog
+        _items = errlog.recent(6)
+        if not _items:
+            ok("没有记录：近期没有被吞掉的异常")
+        else:
+            _sum = errlog.summary()
+            w(f"共 {_sum['total']} 次 · 保留 {_sum['kept']} 条 · 最近 {_sum['last_at']}")
+            for _it in _items:
+                _cnt = int(_it.get("count") or 1)
+                write(f"  · {_it['at']}  {_it['where']}  {_it['kind']}: {_it['message']}"
+                      + (f"（重复 {_cnt} 次）" if _cnt > 1 else ""), "dim")
+            write(f"  完整日志：{_sum['log_file']}", "dim")
 
         write("")
         write("-" * 56, "dim")
@@ -2813,6 +2853,8 @@ class MainWindow:
             self.tree.column(col, width=width, minwidth=COL_MIN.get(col, 40))
         except tk.TclError:
             return
+        if not hasattr(self, "_col_user"):
+            self._col_user = {}
         self._col_user[col] = width
         try:
             session.update(columns=dict(self._col_user))

@@ -18,6 +18,7 @@ import socket
 import time
 from typing import Dict, List, Optional, Tuple
 
+from core import errlog
 from config import ENCRYPTED_PROTOCOLS
 
 # 取样字节数：256 KB ≈ 3 秒 @ 85 KB/s，慢到 30 KB/s 也能在 8 秒内测出
@@ -108,8 +109,15 @@ def measure(proxy: Dict, want_bytes: int = WANT_BYTES, timeout: float = 8.0) -> 
     """
     proto = (proxy.get("protocol") or "http").lower()
     if proto in ENCRYPTED_PROTOCOLS:
-        return _measure_tunnel(proxy, want_bytes, timeout)
-    return _measure_http_proxy(proxy, want_bytes, timeout)
+        kbps = _measure_tunnel(proxy, want_bytes, timeout)
+    else:
+        kbps = _measure_http_proxy(proxy, want_bytes, timeout)
+    if kbps <= 0:
+        # 所有源都拿不到数据：这是「未测得」的现场，必须留一条痕，
+        # 否则用户只看到整列空白，无从判断是节点慢还是测速链路坏了。
+        errlog.record("all sources failed", "speedtest.measure",
+                      f"{proto}://{proxy.get('ip')}:{proxy.get('port')} want={want_bytes}B")
+    return kbps
 
 
 def _measure_http_proxy(proxy: Dict, want_bytes: int, timeout: float) -> float:

@@ -28,6 +28,7 @@ import os
 import threading
 from typing import Any, Dict, List, Optional
 
+from core import fileio
 from config import DATA_DIR
 
 STATE_FILE = os.path.join(DATA_DIR, "runtime.json")
@@ -60,11 +61,7 @@ def load() -> Dict[str, Any]:
 
 
 def save(state: Dict[str, Any]) -> None:
-    os.makedirs(DATA_DIR, exist_ok=True)
-    tmp = STATE_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(state, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, STATE_FILE)
+    fileio.atomic_write_json(STATE_FILE, state)
 
 
 def update(**kw) -> Dict[str, Any]:
