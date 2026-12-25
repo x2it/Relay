@@ -35,7 +35,8 @@ def _render(svg_path: str, size: int) -> str:
          f"--export-width={size}", f"--export-height={size}"],
     ):
         try:
-            if subprocess.run(cmd, capture_output=True, timeout=20).returncode == 0 and os.path.isfile(out):
+            from core import proc as _proc
+            if _proc.run(cmd, capture_output=True, timeout=20).returncode == 0 and os.path.isfile(out):
                 return out
         except (OSError, subprocess.SubprocessError):
             continue

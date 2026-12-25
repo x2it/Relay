@@ -1373,6 +1373,10 @@ class MainWindow:
     def _set_busy(self, on, for_check: bool = False):
         """设置全局 busy 状态。for_check=True 时「验证」按钮变取消按钮。"""
         self._busy = on
+        if on and getattr(self, "_check_cancel", None) is not None:
+            # 每次进入忙状态都从干净标志开始：否则「上一轮点过停止」会让这一轮
+            # 一启动就立刻自我取消，看起来像什么都没发生。
+            self._check_cancel.clear()
         # 抓取 / 一键 / 启动：验证中也禁用（避免重复触发）
         for b in (self.btn_fetch, self.btn_oneshot, self.btn_toggle):
             b.set_enabled(not on)
@@ -1381,12 +1385,14 @@ class MainWindow:
         #   验证 busy → 可点（但切换成"取消验证"文本）
         #   非 busy → 恢复默认
         if on and not for_check:
-            self.btn_check.set_enabled(False)
+            # 抓取阶段同样要能停：以前这里直接禁用按钮，用户点了「抓取节点」就只能等
+            self.btn_check.set_enabled(True)
+            self.btn_check.rebuild(f"{Icon.DELETE} 停止抓取", kind="danger")
         elif on and for_check:
             self.btn_check.set_enabled(True)
             self.btn_check.set_text(f"{Icon.DELETE} 取消验证")
             self.btn_check.kind = "danger"
-            self.btn_check.rebuild(f"{Icon.DELETE} 取消验证", kind="danger")
+            self.btn_check.rebuild(f"{Icon.DELETE} 停止检测", kind="danger")
         else:
             self.btn_check.set_enabled(True)
             self.btn_check.kind = "soft"
@@ -1413,7 +1419,8 @@ class MainWindow:
                         self.root.after(0, lambda: self._fetch_progress(done, total, name, count, ok))
                     except Exception:
                         pass
-                items = fetcher.fetch_all(self.sources, on_progress=on_progress)
+                items = fetcher.fetch_all(self.sources, on_progress=on_progress,
+                                          cancel_event=self._check_cancel)
                 try:
                     self.root.after(0, lambda: self._fetch_done(items))
                 except Exception:
@@ -1455,15 +1462,19 @@ class MainWindow:
 
     # ---------------- 验证 ----------------
     def _on_check_btn_click(self):
-        """验证按钮点击：非 busy 时启动验证；验证中则触发取消。"""
-        if self._busy and self._check_cancel is not None and not self._check_cancel.is_set():
-            # 正在验证 → 点击 = 取消
-            self._check_cancel.set()
-            self.btn_check.set_enabled(False)
-            self.btn_check.set_text("取消中…")
-            self.prog_lbl.configure(text="正在取消，当前块跑完即停…")
-        else:
+        """一个按钮承担两件事：空闲时「验证全部」，忙时「停止」。
+
+        忙分两种：抓取中 / 检测中。都走同一个取消标志，停止后保留已完成的结果，
+        不会把已有节点清空——用户按下停止的诉求是「先给我现在能用的」。
+        """
+        if not self._busy:
             self._on_check_all()
+            return
+        if self._check_cancel is not None and not self._check_cancel.is_set():
+            self._check_cancel.set()
+        self.btn_check.set_enabled(False)
+        self.btn_check.set_text("正在停止…")
+        self.prog_lbl.configure(text="正在停止，已完成的结果会保留…")
 
     def _on_check_all(self):
         """默认只测"没测过或已过期"的节点：测过的数据不因为重启就白费。"""
@@ -1756,7 +1767,8 @@ class MainWindow:
                         self.root.after(0, lambda: self._fetch_progress(done, total, name, count, ok))
                     except Exception:
                         pass
-                items = fetcher.fetch_all(self.sources, on_progress=on_progress)
+                items = fetcher.fetch_all(self.sources, on_progress=on_progress,
+                                          cancel_event=self._check_cancel)
                 try:
                     self.root.after(0, lambda: self._fetch_done_cb(items, cb))
                 except Exception:

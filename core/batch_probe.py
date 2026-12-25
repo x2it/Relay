@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Dict, List, Optional
 
 from config import CHECK_TEST_URL
+from core import proc
 from core.engine import find_binary, outbound_for
 
 
@@ -85,10 +86,10 @@ class BatchProber:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(cfg, f)
 
-        proc = None
+        p = None
         try:
-            proc = subprocess.Popen([self.binary, "run", "-c", path],
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            p = proc.popen([self.binary, "run", "-c", path],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             # 等 API 起来
             t0 = time.time()
             ready = False
@@ -98,7 +99,7 @@ class BatchProber:
                 if _http_json(f"http://127.0.0.1:{port}/version", timeout=1.5):
                     ready = True
                     break
-                if proc.poll() is not None:
+                if p.poll() is not None:
                     break
                 time.sleep(0.2)
             if not ready:
@@ -121,14 +122,20 @@ class BatchProber:
 
             with ThreadPoolExecutor(max_workers=self.concurrency) as ex:
                 list(ex.map(one, tags))
+                if cancel is not None and cancel.is_set():
+                    # 立刻放弃排队中的任务：否则取消后还要等剩余节点各自超时才退出
+                    try:
+                        ex.shutdown(wait=False, cancel_futures=True)
+                    except TypeError:  # Python < 3.9
+                        pass
         finally:
-            if proc is not None and proc.poll() is None:
+            if p is not None and p.poll() is None:
                 try:
-                    proc.terminate()
-                    proc.wait(timeout=6)
+                    p.terminate()
+                    p.wait(timeout=6)
                 except Exception:
                     try:
-                        proc.kill()
+                        p.kill()
                     except Exception:
                         pass
             try:

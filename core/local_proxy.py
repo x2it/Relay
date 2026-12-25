@@ -298,13 +298,21 @@ class RuleEngine:
             return "proxy"
         if self.mode == PROXY_MODE_DIRECT:
             return "direct"
-        # smart：强制代理清单优先，其次直连清单，其余默认走代理
-        if self._matches(host, self._proxy):
-            return "proxy"
+        # smart：用户显式直连清单 > 用户显式代理清单 > 内置境外判定 > 默认直连
+        #
+        # 旧逻辑是「未知域名一律走代理」。国内长尾域名（政务/银行/学校/地方门户/
+        # 小程序接口）永远列不全，于是开着智能模式访问国内站点也要先出国绕一圈：
+        # 上游抖动时逐个白等超时，用户看到的就是「国内网断了」。方向必须是
+        # 默认直连——境外高频站点是有限集，可以维护；国内长尾无法穷举。
         if self._matches(host, self._direct):
             return "direct"
-        # 未知域名默认走代理（智能模式的核心：海外走代理）
-        return "proxy"
+        if self._matches(host, self._proxy):
+            return "proxy"
+        try:
+            from core import routes as _routes
+            return "proxy" if _routes.is_overseas(host) else "direct"
+        except Exception:
+            return "direct"
 
 
 # ---------- SOCKS5 上游握手（无第三方依赖） ----------
@@ -1139,6 +1147,22 @@ class LocalProxyServer:
                 # 智能分流：直连 or 代理
                 if self.rule_engine.decide(host) == "direct":
                     up_sock = self._connect_direct(host, port)
+                    if not up_sock and self.privacy_mode != "encrypt-all":
+                        # 直连不通（清单没盖住、实际被墙的域名）：再给它一次机会走节点。
+                        # 智能模式的意义是「哪条通走哪条」，不是「猜错就断网」。
+                        up_sock = self._open_upstream_tunnel(
+                            self.rotator.pick_https(), host, port)
+                        if up_sock:
+                            try:
+                                client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                            except Exception:
+                                pass
+                            self.stats["success"] += 1
+                            self.stats["proxy"] += 1
+                            ctx["via"] = "proxy-fallback"
+                            ctx["ok"] = True
+                            _pipe(client, up_sock)
+                            return
                     if not up_sock:
                         try:
                             client.sendall(b"HTTP/1.1 502 Direct Connect Failed\r\n\r\n")
@@ -1184,7 +1208,10 @@ class LocalProxyServer:
                     ctx["ok"] = False
                     return
                 ok = None
-                max_retries = 5
+                # 全局加密模式：多试几个节点（用户要的就是「一定走加密出口」）。
+                # 智能模式：只试一个，失败立刻直连回退——5 个串行超时等于让浏览器
+                # 先超时，用户看到的是「网页打不开」。
+                max_retries = 5 if self.privacy_mode == "encrypt-all" else 1
                 tried_ips = set()
                 for attempt in range(max_retries):
                     if not upstream:
@@ -1274,8 +1301,24 @@ class LocalProxyServer:
             is_direct = (self.rule_engine.decide(host) == "direct")
 
             if is_direct:
-                first = self._to_relative_first(first, head_line, target)
+                rel = self._to_relative_first(first, head_line, target)
                 up_sock = self._connect_direct(host, port)
+                if not up_sock and self.privacy_mode != "encrypt-all":
+                    fb = self.rotator.pick()
+                    if fb:
+                        up_sock = self._connect_upstream(fb, host, port)
+                        if up_sock:
+                            first = rel
+                            try:
+                                up_sock.sendall(first)
+                            except Exception:
+                                pass
+                            self.stats["success"] += 1
+                            self.stats["proxy"] += 1
+                            ctx["via"] = "proxy-fallback"
+                            ctx["ok"] = True
+                            _pipe(client, up_sock)
+                            return
                 if not up_sock:
                     try:
                         client.sendall(b"HTTP/1.1 502 Direct Connect Failed\r\n\r\n")
@@ -1285,6 +1328,7 @@ class LocalProxyServer:
                     ctx["via"] = "direct"
                     ctx["ok"] = False
                     return
+                first = rel
                 try:
                     up_sock.sendall(first)
                 except Exception:
@@ -1328,6 +1372,19 @@ class LocalProxyServer:
                     break
                 self.rotator.report_fail(upstream)
                 upstream = self.rotator.rotate()
+            if not up_sock and self.privacy_mode != "encrypt-all":
+                dsock = self._connect_direct(host, port)
+                if dsock:
+                    try:
+                        dsock.sendall(self._to_relative_first(first, head_line, target))
+                    except Exception:
+                        pass
+                    self.stats["success"] += 1
+                    self.stats["direct"] += 1
+                    ctx["via"] = "direct-fallback"
+                    ctx["ok"] = True
+                    _pipe(client, dsock)
+                    return
             if not up_sock:
                 try:
                     client.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")

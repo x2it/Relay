@@ -210,11 +210,15 @@ def _dedup(items: List[Dict]) -> List[Dict]:
 
 
 def fetch_all(sources: List[Dict],
-              on_progress: Optional[Callable] = None) -> List[Dict]:
+              on_progress: Optional[Callable] = None,
+              cancel_event=None) -> List[Dict]:
     """并发抓取所有源（仅抓 enabled=True 的）。
 
     on_progress(done, total, name, count, ok)
         done: 已完成数；total: 总数；name: 源名；count: 该源抓到数；ok: 是否成功
+
+    cancel_event 一旦被 set 就尽快返回「已经抓到的部分」，不丢成果、也不让用户
+    只能等它自己跑完（各源超时叠加起来能到几十秒，看起来就是点了没反应）。
     """
     fetched: List[tuple] = []
     # 过滤掉被禁用的源
@@ -238,6 +242,8 @@ def fetch_all(sources: List[Dict],
     with ThreadPoolExecutor(max_workers=workers) as ex:
         future_map = {ex.submit(_fetch, src): src for src in active}
         for fut in as_completed(future_map):
+            if cancel_event is not None and cancel_event.is_set():
+                break
             src = future_map[fut]
             name = src.get("name", "")
             count = 0

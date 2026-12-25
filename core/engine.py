@@ -27,7 +27,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from core import fileio
+from core import fileio, proc
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -276,8 +276,8 @@ class SingBoxEngine:
         last = ""
         for _ in range(2):
             try:
-                out = subprocess.run([self.binary, "version"], capture_output=True,
-                                     text=True, timeout=20)
+                out = proc.run([self.binary, "version"], capture_output=True,
+                               text=True, timeout=20)
                 txt = (out.stdout or "") or (out.stderr or "")
                 line = txt.strip().splitlines()[0] if txt.strip() else ""
                 if line:
@@ -294,8 +294,8 @@ class SingBoxEngine:
         fileio.atomic_write_json(path, cfg, indent=None)
         try:
             # 首次调用时杀毒软件要扫描 74MB 内核，10s 容易误判为节点不可用 → 放宽到 30s
-            r = subprocess.run([self.binary, "check", "-c", path],
-                               capture_output=True, text=True, timeout=30)
+            r = proc.run([self.binary, "check", "-c", path],
+                         capture_output=True, text=True, timeout=30)
             return r.returncode == 0, (r.stderr or r.stdout or "").strip()[:300]
         except Exception as e:
             return False, f"{type(e).__name__}: {e}"
@@ -319,7 +319,7 @@ class SingBoxEngine:
             cfg_path = os.path.join(self.workdir, "config.json")
             fileio.atomic_write_json(cfg_path, cfg)
             try:
-                self._proc = subprocess.Popen(
+                self._proc = proc.popen(
                     [self.binary, "run", "-c", cfg_path],
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, bufsize=1)
