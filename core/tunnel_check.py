@@ -31,7 +31,7 @@ def _tls_context() -> ssl.SSLContext:
 
 def probe_via_local_proxy(local_host: str, local_port: int,
                           target_host: str = PROBE_HOST, target_port: int = 443,
-                          timeout: float = 6.0) -> Tuple[bool, str]:
+                          timeout: float = 10.0) -> Tuple[bool, str]:
     """经本地代理 CONNECT 一条隧道，并完成 TLS 握手。返回 (ok, 说明)。"""
     raw: Optional[socket.socket] = None
     try:

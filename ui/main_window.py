@@ -1586,6 +1586,19 @@ class MainWindow:
             self._check_cancel.clear()
             self._check_running = False
             self._set_busy(False)
+            pending = getattr(self, "_pending_open", "")
+            if pending and not cancelled:
+                self._pending_open = ""
+                alive_now = sum(1 for p in self.proxies if store.usable(p))
+                if alive_now:
+                    # 重新验证后有了可用节点：接着把用户点的那一站打开
+                    self.root.after(300, lambda u=pending: self._finish_open(u, retried=True))
+                else:
+                    ui_notify.warn(
+                        "出口不通",
+                        "重新验证后仍然没有可用节点。\n\n"
+                        "这不是浏览器的问题：节点池里的节点当前都建不起隧道。\n"
+                        "下一步：在「配置」里检查订阅源，或导入你自己的订阅后点「抓取节点」。")
 
     def _check_error(self, e):
         self._check_running = False
@@ -1642,8 +1655,13 @@ class MainWindow:
             return
         self._finish_open(url)
 
-    def _finish_open(self, url: str):
-        """把出口调到真能打开 url 的状态，再交给默认浏览器。"""
+    def _finish_open(self, url: str, retried: bool = False):
+        """把出口调到真能打开 url 的状态，再交给默认浏览器。
+
+        自检不通时不再「弹个窗让用户自己去点一键连通」——那等于把问题退回去。
+        第一次失败就自动把池子按真隧道重验一轮，验完自动接着打开（见 _check_done
+        里对 _pending_open 的处理）；只有第二轮仍然不通才提示，且提示里给出下一步。
+        """
         import webbrowser
         if not self.sys_proxy_mgr.is_applied:
             self._on_toggle_system_proxy()
@@ -1659,12 +1677,22 @@ class MainWindow:
         self.status.set("keepalive", f"正在自检出口 {_host_of(url)}")
         ok, detail = self._ensure_egress(_host_of(url))
         if not ok:
+            if not retried and not self._busy:
+                # 自愈：节点可能整体失效，旧结论不可信。重验一轮，完成后自动开站。
+                self._pending_open = url
+                self.status.set("keepalive",
+                                f"出口不通，正在重新验证节点（{_host_of(url)}）")
+                self.prog_lbl.configure(text="出口不通 · 自动重新验证节点…")
+                self._on_check_all()
+                return
+            self._pending_open = ""
             ui_notify.warn(
                 "出口不通",
-                "当前上游建不起 HTTPS 隧道，浏览器打不开网站。\n\n"
+                f"没有能打开 {_host_of(url)} 的节点。\n\n"
                 f"自检结果：{detail}\n\n"
-                "已自动尝试其它「已验证可用」的节点。\n"
-                "请点「一键连通」重新验证一轮（或换一组订阅源）后再打开。")
+                "已自动重新验证过一轮，仍无可用出口。\n"
+                "下一步：在「配置」里确认订阅源可用后点「抓取节点」，"
+                "或在「节点」页「补全国家」后只验证你常用的那几个。")
             return
         self.status.set("keepalive", f"正在打开 {_host_of(url)} · {detail}")
         webbrowser.open(url)
@@ -1683,10 +1711,16 @@ class MainWindow:
             cur = self.server.rotator.current() or {}
             if cur:
                 tried.add((cur.get("ip"), cur.get("port")))
-            ok, detail = tunnel_check.probe_via_local_proxy(
-                self.server.host, self.server.port, host)
-            if ok:
-                return True, detail
+            # 同一个出口给两次机会：跨境首包 + TLS 握手偶发慢于超时是常态，
+            # 一次抖动就换节点（还要重启内核）会把几秒能成的事拖成几十秒。
+            ok, detail = False, ""
+            for attempt in range(2):
+                ok, detail = tunnel_check.probe_via_local_proxy(
+                    self.server.host, self.server.port, host)
+                if ok:
+                    return True, detail
+                if attempt == 0:
+                    self.status.set("keepalive", f"自检未通过，正在复测（{detail}）")
             last = detail
             nxt = self.server.rotator.lock_best_https(tried)
             if not nxt:
