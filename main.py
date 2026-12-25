@@ -2,7 +2,9 @@
 """Relay 主入口。"""
 import sys
 import os
+import time
 import ctypes
+import subprocess
 import threading
 
 # 让打包后能正确找到模块
@@ -31,6 +33,96 @@ def _claim_single_instance() -> bool:
         return False
     _MUTEX_HANDLE = handle
     return True
+
+
+def _window_pid(hwnd: int) -> int:
+    """窗口属于哪个进程。"""
+    pid = ctypes.c_ulong(0)
+    ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return int(pid.value)
+
+
+def _process_image(pid: int) -> str:
+    """进程的可执行文件全路径；取不到返回空串。"""
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    k32 = ctypes.windll.kernel32
+    h = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not h:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = ctypes.c_ulong(1024)
+        if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return buf.value
+    finally:
+        k32.CloseHandle(h)
+    return ""
+
+
+def _process_started_at(pid: int) -> float:
+    """进程启动时刻（Unix 秒）；取不到返回 0。"""
+    class FILETIME(ctypes.Structure):
+        _fields_ = [("dwLowDateTime", ctypes.c_ulong),
+                    ("dwHighDateTime", ctypes.c_ulong)]
+
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    k32 = ctypes.windll.kernel32
+    h = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not h:
+        return 0.0
+    try:
+        created, exited, kern, user = FILETIME(), FILETIME(), FILETIME(), FILETIME()
+        if not k32.GetProcessTimes(h, ctypes.byref(created), ctypes.byref(exited),
+                                   ctypes.byref(kern), ctypes.byref(user)):
+            return 0.0
+        ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
+        return ticks / 10_000_000.0 - 11644473600.0  # FILETIME(1601) → Unix(1970)
+    finally:
+        k32.CloseHandle(h)
+
+
+def _retire_stale_instance() -> bool:
+    """占着单实例锁的如果是「已经被替换掉的旧程序」，结束它并接管。
+
+    覆盖安装后旧进程常驻托盘：双击新版只会把旧窗口提到前台，用户看到的
+    还是旧界面、旧版本号，等于「装了没生效」。判定看两条事实：
+    ① 运行中的 exe 路径与当前 exe 不同（另一份安装）；
+    ② 运行中的 exe 文件被改写过——exe 的修改时间晚于进程启动时间，
+       说明进程跑的是替换前的旧文件。
+    命中任一条，就结束旧进程，等它释放互斥量后由当前版本接管。
+    """
+    hwnd = _find_app_window()
+    if not hwnd:
+        return False
+    pid = _window_pid(hwnd)
+    if pid <= 0:
+        return False
+    other = _process_image(pid)
+    me = os.path.abspath(sys.executable)
+    stale = False
+    if other:
+        same = os.path.normcase(os.path.abspath(other)) == os.path.normcase(me)
+        if not same:
+            stale = True
+        else:
+            try:
+                if os.path.getmtime(me) > _process_started_at(pid) + 1:
+                    stale = True
+            except Exception:
+                pass
+    if not stale:
+        return False
+    try:
+        subprocess.run(["taskkill", "/F", "/PID", str(pid)],
+                       capture_output=True, timeout=10,
+                       creationflags=0x08000000)  # CREATE_NO_WINDOW
+    except Exception:
+        return False
+    for _ in range(24):
+        time.sleep(0.25)
+        if _claim_single_instance():
+            return True
+    return False
 
 
 def _notify_already_running():
@@ -268,11 +360,14 @@ def main():
             print("[quick] " + rep["advice"])
         sys.exit(0 if rep["verdict"] == quickscan.VERDICT_OK else 1)
 
-    # 单实例：已有实例在运行时提示并退出
+    # 单实例：已有实例在运行时，先判断它是不是「被替换掉的旧程序」。
+    # 是旧程序就结束它、由当前版本接管（覆盖安装后必须看到新版本）；
+    # 是同一份程序才唤醒它，避免开两个实例抢同一个端口。
     if not _claim_single_instance():
-        if not _activate_existing_instance():
-            _notify_already_running()
-        return
+        if not _retire_stale_instance():
+            if not _activate_existing_instance():
+                _notify_already_running()
+            return
 
     # 数据迁移先于界面：老版本数据升级到当前结构，失败也不阻塞启动
     try:
