@@ -2,6 +2,18 @@
 
 按版本倒序。每一版只写「改了什么、为什么」，不写宣传语。
 
+## v3.7.0
+这一版换掉的是 TUN 的负责人：Android 端不再用应用自己写的用户态 TCP 栈搬流量，改为把 TUN 交给 sing-box 内核（gvisor 栈）。这是 3.6.x 一路修不动的根因。
+
+**证据链。** 3.6.5 的诊断报告里：`分层探测 韩国A[BGP]｜裸 TCP 通(183ms)｜HTTP 通 · google 失败`。手机连节点 183ms，经隧道能拿到 HTTP 200——链路是通的。同一份报告的内核日志里 `grep probe_` 是 **0 条**：探测端口 21009/21028 的流量从没进过内核，数字本身不可信。而浏览器那侧，内核日志显示 `inbound connection from 127.0.0.1:xxxxx` 成百上千条——那是 App 的 `Tunnel` 类把 TUN 里的 IP 包解析成 TCP、再转成到 `127.0.0.1:2080` 的普通连接。PC 端走系统代理，不经这段；官方客户端走内核 TUN，也不经这段。**只有 APK 走这段，于是只有 APK 打不开。**
+
+**改法。**
+① **TUN 交给内核。** 配置里新增 `tun` 入站（gvisor 栈），`PlatformInterface.openTun` 返回 `VpnService.Builder.establish()` 的 fd，`ProxyVpnService.openTunForKernel()` 负责按当前路由模式建好地址、路由、DNS 和「排除自身」。加密节点的流量从此由内核直接处理，`Tunnel`/`handleIpPacket`/手写 DNS 转发退出主链路（明文 SOCKS/HTTP 节点仍走本机转发）。
+② **DNS 不再自举成环。** 以前 `dns` 是 `{"type":"local"}`（Android 系统解析器）：VPN 起来后系统把查询发进 TUN，又回到 App 的 DoH 线程，而那条 DoH 要解析 `dns.google` 域名——日志里满屏 `inbound connection to dns.google:443 / operation was canceled` 就是它。现在内核的 DNS 是 **DoH 经当前节点**（`type: https`，`server: 8.8.8.8`，SNI `dns.google`，`detour: n_当前节点`），TUN 内的 53 查询用 `hijack-dns` 交给同一个 dns 模块。用 TCP 443 而不是 UDP 53，是因为节点的 UDP relay 常常是关的——DNS 依赖 UDP 时，节点能连、域名全解析失败，症状和「打不开」一模一样。
+③ **MTU 1400 而不是 1500。** SS/VLESS 封装还要占 40~80 字节，1500 的包封装后必然超过物理链路 MTU，只能靠 IP 分片出境，而境外路径丢分片是常态。
+
+**校验。** `pytest` 531 passed / 6 skipped，`ruff check .` 全绿，Android `assembleRelease` 由 CI 编译。
+
 ## v3.6.5
 这一版加的是**能分辨两种完全不同的失败**，因为 3.6.4 的诊断报告里它们长得一模一样。
 

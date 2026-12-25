@@ -51,6 +51,17 @@ object SingBoxManager {
 
     const val LOCAL_HOST = "127.0.0.1"
     const val LOCAL_PORT = 2080
+    /** TUN 入站标签：VPN 主流量走它，不再经 App 手写 TCP 栈。 */
+    const val TUN_INBOUND_TAG = "tun-in"
+    /** TUN 自身地址（VpnService.Builder.addAddress 必须与这里一致）。 */
+    const val TUN_IP = "10.0.2.1"
+    const val TUN_IPV6 = "fd00:2::1"
+    /**
+     * TUN MTU。1400 而不是 1500：SS/VLESS 封装还要占 40~80 字节，
+     * 1500 的包封装后必然超过物理链路 MTU，只能靠 IP 分片出境，
+     * 而境外路径上分片被丢是常态——症状正是「小请求通、大响应卡住」。
+     */
+    const val TUN_MTU = 1400
     const val PROBE_PORT_BASE = 21000
     /** 单次常驻的探测入站上限；超出时由 ReadyFinder 分批 */
     const val MAX_FLEET_NODES = 64
@@ -381,6 +392,28 @@ object SingBoxManager {
         val inbounds = JSONArray()
         val rules = JSONArray()
 
+        // TUN 入站：交给 sing-box 内核（gvisor 栈）直接处理 IP 包。
+        //
+        // 这里以前没有 TUN 入站——VPN 抓到的包由 App 自己写的用户态 TCP 栈
+        // （ProxyVpnService.Tunnel）解析、再转成到 127.0.0.1:2080 的普通连接。
+        // 那条路上小响应（一个 HTTP 200）能过，TLS 握手和多段资源（证书链、
+        // 整页资源、视频分片）过不去：浏览器 ERR_CONNECTION_TIMED_OUT、
+        // YouTube「你没有联网」，而隧道状态显示「已连接、有流量」。
+        // 官方客户端能用、PC 端能用，正是因为它们都不经过这段手写栈。
+        //
+        // auto_route=false：路由由 VpnService.Builder 已经加好，不让内核再改。
+        // stack=gvisor：与官方 SFA 一致，走用户态 TCP/IP，不再有分片/窗口假设。
+        inbounds.put(
+            JSONObject()
+                .put("type", "tun")
+                .put("tag", TUN_INBOUND_TAG)
+                .put("address", JSONArray().put("$TUN_IP/24").put("$TUN_IPV6/64"))
+                .put("mtu", TUN_MTU)
+                .put("stack", "gvisor")
+                .put("auto_route", false)
+                .put("strict_route", false)
+                .put("endpoint_independent_nat", false)
+        )
         inbounds.put(
             JSONObject()
                 .put("type", "mixed")
@@ -423,6 +456,22 @@ object SingBoxManager {
                     .put("outbound", "n_$idx")
             )
         }
+        // TUN 内的 DNS 查询交给 dns 模块（按 dns.final → dns-remote 经节点解析），
+        // 不能让它们被当成普通 UDP 流量直接送出去。
+        rules.put(
+            JSONObject()
+                .put("inbound", JSONArray().put(TUN_INBOUND_TAG))
+                .put("protocol", "dns")
+                .put("action", "hijack-dns")
+        )
+        // VPN 主流量（TUN 与 2080）一律走当前选中节点
+        if (vpnIndex in fleet.indices) {
+            rules.put(
+                JSONObject()
+                    .put("inbound", JSONArray().put(TUN_INBOUND_TAG).put(VPN_INBOUND_TAG))
+                    .put("outbound", "n_$vpnIndex")
+            )
+        }
         outbounds.put(JSONObject().put("type", "direct").put("tag", DIRECT_TAG))
 
         val logOpt = JSONObject().put("level", "info").put("timestamp", true)
@@ -433,10 +482,36 @@ object SingBoxManager {
         return JSONObject()
             .put("log", logOpt)
             .put(
-                "dns", JSONObject()
-                    .put("servers", JSONArray().put(JSONObject().put("type", "local").put("tag", "dns-local")))
-                    .put("final", "dns-local")
-                    .put("strategy", "prefer_ipv4")
+                "dns", JSONObject().apply {
+                    val servers = JSONArray()
+                    // 关键：以前是 {"type":"local"}，走 Android 系统解析器。
+                    // 系统解析器在 VPN 起来后把查询发进 TUN，再回到 App 的 DoH 线程，
+                    // 而那条 DoH 又要解析 dns.google —— 自举成环，日志里满屏
+                    // 「inbound connection to dns.google:443 / operation was canceled」。
+                    // 现在直接让内核通过节点去做 DNS：查询经加密隧道出境，
+                    // 既不经过国内 DNS（无污染），也不需要先解析 DNS 服务器域名。
+                    put(JSONObject().put("type", "local").put("tag", "dns-local"))
+                    if (vpnIndex in fleet.indices) {
+                        // 用 DoH（TCP 443）而不是 UDP 53：SS/VLESS 节点的 UDP relay
+                        // 经常是关的，DNS 一旦依赖 UDP，节点能连但所有域名都解析失败，
+                        // 表现和「打不开」完全一样。TCP 443 是每个节点都必须支持的。
+                        servers.put(
+                            JSONObject()
+                                .put("type", "https")
+                                .put("tag", "dns-remote")
+                                .put("server", "8.8.8.8")
+                                .put("detour", "n_$vpnIndex")
+                                .put(
+                                    "tls", JSONObject()
+                                        .put("enabled", true)
+                                        .put("server_name", "dns.google")
+                                )
+                        )
+                    }
+                    put("servers", servers)
+                    put("final", if (vpnIndex in fleet.indices) "dns-remote" else "dns-local")
+                    put("strategy", "prefer_ipv4")
+                }
             )
             .put("inbounds", inbounds)
             .put("outbounds", outbounds)
@@ -824,8 +899,18 @@ object SingBoxManager {
             runCatching { ProxyVpnService.instance?.protect(fd) }
         }
 
-        override fun openTun(options: TunOptions): Int =
-            throw UnsupportedOperationException("tun inbound is not used (mixed inbound mode)")
+        /**
+         * sing-box 启动 tun inbound 时向宿主索取 TUN 的 fd。
+         *
+         * TUN 由 VpnService.Builder 建立（地址、路由、DNS、排除自身都在
+         * ProxyVpnService 里配置），建立后把 fd 交给内核，从此 IP 包由
+         * sing-box 的 gvisor 栈处理，不再经过 App 手写 TCP 栈。
+         */
+        override fun openTun(options: TunOptions): Int {
+            val svc = ProxyVpnService.instance
+                ?: throw IllegalStateException("ProxyVpnService 未运行，无法建立 TUN")
+            return svc.openTunForKernel()
+        }
 
         override fun useProcFS(): Boolean = false
         /**

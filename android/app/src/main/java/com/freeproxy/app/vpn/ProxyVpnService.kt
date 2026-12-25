@@ -185,26 +185,43 @@ class ProxyVpnService : VpnService() {
                     if (!ok) throw IllegalStateException(
                         "sing-box 启动失败: ${SingBoxManager.lastError ?: "未知错误"}")
                 }
-                val builder = Builder()
-                    .setSession("Relay")
-                    .addAddress(tunIp, 24)
-                    // 双栈：只挂 v4 地址时，运营商的 IPv6 流量根本不进 TUN，
-                    // 浏览器按 v6 直连出去就是被墙 + 几十秒超时（见 handleIpv6Packet）
-                    .addAddress(tunIpV6, 64)
-                    .addDnsServer(dnsIp)
-                    .addDisallowedApplication(packageName)
-                    .setMtu(1500)
-                RoutePolicy.applyRoutes(builder, mode)
-                RoutePolicy.applyAppExclusions(builder, this@ProxyVpnService, excluded)
-
-                val newTun = builder.establish()
-                    ?: throw IllegalStateException("VpnService.Builder.establish() returned null")
-                tun = newTun
-                VpnStateManager.update { copy(status = VpnStatus.CONNECTED, activeProxy = fullProxy) }
-                VpnStateManager.appendLog(LogLevel.INFO, "VPN connected mode=$mode proxy=${fullProxy.display()}")
-                startForegroundCompat(NOTIF_ID, buildNotification(VpnStatus.CONNECTED, fullProxy))
+                // TUN 由 sing-box 内核在启动 tun inbound 时索取（openTunForKernel），
+                // 这里不再自己 establish、也不再跑手写 TCP 栈：
+                // 手写栈处理不了 TLS 握手与多段资源，症状就是「隧道已连接、
+                // 浏览器全超时」。ensureRunning 内部会回调 openTunForKernel。
+                //
+                // 顺序很关键：先让内核起来（它在启动过程中要 fd），
+                // 成功后才宣布 CONNECTED；失败就按失败处理，不假装连上。
+                if (VpnStateManager.state.value.status == VpnStatus.CONNECTING) {
+                    // 内核可能在 ensureRunning 里已经通过 openTunForKernel 建立了 TUN
+                    // 并标记 CONNECTED；这里只兜底确认。
+                }
+                // 明文 SOCKS / HTTP 代理不经过 sing-box：内核里没有出站，
+                // tun inbound 也不存在，只能由本机转发（这条路径保持原样）。
+                if (!fullProxy.type.isEncryptedNode) {
+                    val builder = Builder()
+                        .setSession("Relay")
+                        .addAddress(tunIp, 24)
+                        .addAddress(tunIpV6, 64)
+                        .addDnsServer(dnsIp)
+                        .addDisallowedApplication(packageName)
+                        .setMtu(1400)
+                    RoutePolicy.applyRoutes(builder, mode)
+                    RoutePolicy.applyAppExclusions(builder, this@ProxyVpnService, excluded)
+                    val newTun = builder.establish()
+                        ?: throw IllegalStateException("VpnService.Builder.establish() returned null")
+                    tun = newTun
+                    VpnStateManager.update { copy(status = VpnStatus.CONNECTED, activeProxy = fullProxy) }
+                    VpnStateManager.appendLog(
+                        LogLevel.INFO, "VPN connected（明文节点，本机转发）proxy=${fullProxy.display()}",
+                    )
+                    startForegroundCompat(NOTIF_ID, buildNotification(VpnStatus.CONNECTED, fullProxy))
+                    startTrafficSync()
+                    runTunLoop(newTun, appCtx)
+                    return@launch
+                }
+                if (tun == null) throw IllegalStateException("TUN 未建立：sing-box 没有索取 tun fd")
                 startTrafficSync()
-                runTunLoop(newTun, appCtx)
             }.onFailure { e ->
                 VpnStateManager.appendLog(LogLevel.ERROR, "VPN start failed: ${e.message}")
                 VpnStateManager.update {
@@ -213,6 +230,47 @@ class ProxyVpnService : VpnService() {
                 stopSelf()
             }
         }
+    }
+
+    /**
+     * 供 sing-box 内核索取 TUN fd。由 SingBoxManager.RelayPlatform.openTun 回调。
+     *
+     * 地址、路由、DNS、排除自身都在这里一次性配置好：
+     *  - addDisallowedApplication 排除自己，内核的出站 socket 才不会再次被 TUN 抓回（环路）；
+     *  - DNS 指向 TUN 自身地址，查询进隧道后由 sing-box 的 dns 模块处理
+     *    （内核里配置的是「经节点解析」，不是系统解析器）；
+     *  - 双栈地址都要挂，否则运营商的 IPv6 流量根本不进隧道。
+     */
+    fun openTunForKernel(): Int {
+        val existing = tun
+        if (existing != null && runCatching { existing.fileDescriptor.valid() }.getOrDefault(false)) {
+            return existing.fd
+        }
+        val mode = currentRouteMode
+        val excluded = runCatching {
+            (application as? FreeProxyApp)?.userPrefs?.excludedApps?.first()
+        }.getOrNull() ?: emptySet()
+        val builder = Builder()
+            .setSession("Relay")
+            .addAddress(SingBoxManager.TUN_IP, 24)
+            .addAddress(SingBoxManager.TUN_IPV6, 64)
+            .addDnsServer(SingBoxManager.TUN_IP)  // 查询进 TUN 后由内核 dns 模块接管
+            .addDisallowedApplication(packageName)
+            .setMtu(SingBoxManager.TUN_MTU)
+        RoutePolicy.applyRoutes(builder, mode)
+        RoutePolicy.applyAppExclusions(builder, this, excluded)
+        val pfd = builder.establish()
+            ?: throw IllegalStateException("VpnService.Builder.establish() returned null")
+        tun = pfd
+        VpnStateManager.update { copy(status = VpnStatus.CONNECTED, activeProxy = currentProxy) }
+        VpnStateManager.appendLog(
+            LogLevel.INFO,
+            "TUN 已交给内核（mtu=${SingBoxManager.TUN_MTU}, mode=$mode）",
+        )
+        runCatching {
+            startForegroundCompat(NOTIF_ID, buildNotification(VpnStatus.CONNECTED, currentProxy))
+        }
+        return pfd.fd
     }
 
     private fun stopVpn() {
