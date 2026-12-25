@@ -92,7 +92,7 @@ class FleetConfigTest {
 
     @Test
     fun `域名解析走节点且只要 A 记录`() {
-        val dns = cfg().getJSONObject("dns")
+        val dns = cfgWith(smart = true, rs = ruleSets()).getJSONObject("dns")
         assertEquals("ipv4_only", dns.optString("strategy"))
         // A/AAAA 走假地址、立刻返回（真解析推迟到拨号时经节点做），
         // 与 FlClash / Hiddify 的默认行为一致；final 仍是真解析器
@@ -116,7 +116,8 @@ class FleetConfigTest {
         )
         assertEquals(
             "dns-remote",
-            cfg().getJSONObject("route").optString("default_domain_resolver"),
+            cfgWith(smart = true, rs = ruleSets()).getJSONObject("route")
+                .optString("default_domain_resolver"),
         )
         val fake = (0 until servers.length())
             .map { servers.getJSONObject(it) }
