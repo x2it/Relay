@@ -247,8 +247,11 @@ class ProxyVpnService : VpnService() {
             return existing.fd
         }
         val mode = currentRouteMode
+        // openTunForKernel 由内核（非主线程）回调，这里同步取一次偏好即可。
         val excluded = runCatching {
-            (application as? FreeProxyApp)?.userPrefs?.excludedApps?.first()
+            kotlinx.coroutines.runBlocking {
+                (application as? FreeProxyApp)?.userPrefs?.excludedApps?.first()
+            }
         }.getOrNull() ?: emptySet()
         val builder = Builder()
             .setSession("Relay")

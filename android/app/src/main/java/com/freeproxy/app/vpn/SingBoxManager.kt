@@ -490,7 +490,7 @@ object SingBoxManager {
                     // 「inbound connection to dns.google:443 / operation was canceled」。
                     // 现在直接让内核通过节点去做 DNS：查询经加密隧道出境，
                     // 既不经过国内 DNS（无污染），也不需要先解析 DNS 服务器域名。
-                    put(JSONObject().put("type", "local").put("tag", "dns-local"))
+                    servers.put(JSONObject().put("type", "local").put("tag", "dns-local"))
                     if (vpnIndex in fleet.indices) {
                         // 用 DoH（TCP 443）而不是 UDP 53：SS/VLESS 节点的 UDP relay
                         // 经常是关的，DNS 一旦依赖 UDP，节点能连但所有域名都解析失败，
