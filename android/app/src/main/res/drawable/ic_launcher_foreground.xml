@@ -1,42 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Relay 桌面图标前景（方案B 同心聚焦·精修）：细环 + 渐变核心 -->
+<!-- 由 tools/gen_brand.py 从同一套几何生成，请勿手改 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-
-    <!-- 外环：对角线性渐变描边 -->
-    <path
-        android:pathData="M54,37 a17,17 0 1,0 0,34 a17,17 0 1,0 0,-34"
-        android:fillColor="@android:color/transparent"
-        android:strokeWidth="3.2"
-        android:strokeLineCap="round">
-        <aapt:attr name="android:strokeColor">
-            <gradient
-                android:type="linear"
-                android:startX="37"
-                android:startY="37"
-                android:endX="71"
-                android:endY="71"
-                android:startColor="#A7B8FF"
-                android:endColor="#3A56C8"/>
-        </aapt:attr>
-    </path>
-
-    <!-- 核心光点：亮心径向渐变 -->
-    <path
-        android:pathData="M54,48 a6,6 0 1,0 0,12 a6,6 0 1,0 0,-12">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="radial"
-                android:centerX="54"
-                android:centerY="54"
-                android:gradientRadius="6"
-                android:startColor="#E6ECFF"
-                android:endColor="#4B6BE8"/>
-        </aapt:attr>
-    </path>
-
+    <group
+        android:scaleX="0.8"
+        android:scaleY="0.8"
+        android:pivotX="54"
+        android:pivotY="54">
+        <path android:pathData="M32,24 L32,84"
+            android:strokeColor="#F8F9FF"
+            android:strokeWidth="9.6"
+            android:strokeLineCap="round"
+            android:fillColor="@android:color/transparent"/>
+        <path android:pathData="M32,24 A24,24 0 0 1 32,72"
+            android:strokeColor="#F8F9FF"
+            android:strokeWidth="9.6"
+            android:strokeLineCap="round"
+            android:fillColor="@android:color/transparent"/>
+        <path android:pathData="M32,72 L56,84"
+            android:strokeColor="#F8F9FF"
+            android:strokeWidth="9.6"
+            android:strokeLineCap="round"
+            android:fillColor="@android:color/transparent"/>
+    </group>
 </vector>

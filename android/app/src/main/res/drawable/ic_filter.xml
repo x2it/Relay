@@ -1,15 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 筛选：漏斗形 -->
+<!-- 由 tools/gen_tokens.py 生成，请勿手改 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path
-        android:strokeColor="@android:color/white"
-        android:fillColor="@android:color/transparent"
-        android:strokeWidth="1.6"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M4,5 L20,5 L14.5,12 L14.5,19 L9.5,17 L9.5,12 Z"/>
+    android:viewportHeight="24"
+    android:tint="@color/relay_icon">
+    <path android:fillColor="@android:color/transparent" android:strokeColor="@android:color/white" android:strokeWidth="1.75" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M4,5 L20,5 L14.5,12 L14.5,19 L9.5,17 L9.5,12 Z"/>
 </vector>

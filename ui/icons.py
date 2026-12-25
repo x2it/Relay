@@ -72,4 +72,4 @@ def icon(name: str, size: int = 20):
         return None
 
 
-ICON_NAMES = ['activity', 'bot', 'check', 'chevron-down', 'chevron-right', 'close', 'compass', 'copy', 'dot-bad', 'dot-ok', 'download', 'export', 'file', 'globe', 'grid', 'import', 'info', 'layers', 'link', 'lock', 'moon', 'play', 'plus', 'puzzle', 'qr', 'refresh', 'search', 'send', 'settings', 'share', 'shield', 'signal', 'stop', 'sun', 'trash', 'unlock', 'upload', 'warning']
+ICON_NAMES = ['activity', 'block', 'bot', 'check', 'chevron-down', 'chevron-right', 'close', 'compass', 'copy', 'discover', 'dot-bad', 'dot-ok', 'download', 'edit', 'export', 'file', 'file-json', 'filter', 'globe', 'grid', 'import', 'info', 'layers', 'link', 'lock', 'moon', 'more-vert', 'notification', 'play', 'plus', 'power', 'puzzle', 'qr', 'refresh', 'save', 'search', 'send', 'settings', 'share', 'shield', 'signal', 'speed', 'stop', 'sun', 'tab-home', 'tab-proxies', 'tab-settings', 'timer', 'trash', 'unlock', 'upload', 'warning']

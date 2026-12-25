@@ -86,6 +86,7 @@ code, .mono { font-family: var(--mono); font-size: .93em; }
   box-shadow: 0 6px 18px -8px color-mix(in srgb, var(--primary) 90%, transparent);
 }
 .mark .ico { stroke-width: 2; }
+.brand-mark { width: 22px; height: 22px; border-radius: 6px; flex: none; display: block; }
 .brand-name { font-weight: 650; letter-spacing: -.01em; font-size: 15.5px; }
 .ver {
   margin-left: auto; font-size: 10.5px; color: var(--text-faint);

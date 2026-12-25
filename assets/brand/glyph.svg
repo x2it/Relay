@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+  <!-- 由 tools/gen_brand.py 生成：只有字形，用于自适应图标前景/单色层 -->
+  <g fill="none" stroke="#F8F9FF" stroke-width="9.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M32 24 V84"/>
+    <path d="M32 24 A24 24 0 0 1 32 72"/>
+    <path d="M32 72 L56 84"/>
+  </g>
+</svg>

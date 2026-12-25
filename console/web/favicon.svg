@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- 由 tools/gen_brand.py 从同一套几何生成，请勿手改 -->
+  <defs>
+    <linearGradient id="t" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8E9CFF"/>
+      <stop offset="1" stop-color="#3E4BBC"/>
+    </linearGradient>
+  </defs>
+  <rect width="32" height="32" rx="7.41" fill="url(#t)"/>
+  <g fill="none" stroke="#F8F9FF" stroke-width="3.19" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M9.48 7.11 V24.89"/>
+    <path d="M9.48 7.11 A7.11 7.11 0 0 1 9.48 21.33"/>
+    <path d="M9.48 21.33 L16.59 24.89"/>
+  </g>
+</svg>
