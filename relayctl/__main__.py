@@ -486,6 +486,11 @@ def cmd_serve(args):
     from core.local_proxy import LocalProxyServer, ProxyRotator
     from console.api import build_default_app
 
+    if args.host not in ("127.0.0.1", "localhost", "::1") and not (args.token or ""):
+        # 提前说清，别等 LocalProxyServer 抛异常再打一串 traceback
+        print("拒绝启动：--host %s 是对外监听，必须同时给 --token <口令>，"
+              "否则同网段任何人都能把这里当跳板" % args.host, file=sys.stderr)
+        return 2
     proxies = store.load_proxies()
     settings = store.load_settings()
     rotator = ProxyRotator(get_proxies=lambda: proxies)
@@ -636,7 +641,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--json", action="store_true")
     s.set_defaults(func=cmd_settings)
     s = sub.add_parser("serve", help="无界面常驻服务")
-    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--host", default="127.0.0.1",
+                   help="监听地址；对外（0.0.0.0 / 局域网 IP）必须同时给 --token")
     s.add_argument("--port", type=int, default=8888)
     s.add_argument("--token", default="")
     s.set_defaults(func=cmd_serve)
