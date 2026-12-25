@@ -71,7 +71,6 @@ object SingBoxManager {
     private const val VPN_INBOUND_TAG = "vpn"
     private const val DIRECT_TAG = "direct"
     private const val DNS_REMOTE_TAG = "dns-remote"
-    private const val DNS_REMOTE2_TAG = "dns-remote2"
     private const val DNS_CN_TAG = "dns-cn"
     private const val RULESET_GEOSITE_CN = "geosite-cn"
     private const val RULESET_GEOIP_CN = "geoip-cn"
