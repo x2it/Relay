@@ -48,7 +48,7 @@ android {
         // 「卸载再装」，升级等于丢数据。密钥就是公开的 debug 凭据，
         // 只用于自签名分发，不代表任何身份。
         getByName("debug") {
-            storeFile = file("keystore/relay-debug.jks")
+            storeFile = rootProject.file("keystore/relay-debug.jks")
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
