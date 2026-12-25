@@ -155,6 +155,8 @@ powershell -ExecutionPolicy Bypass -File build.ps1 portable   # onedir 绿色版
 powershell -ExecutionPolicy Bypass -File build.ps1 installer  # 单文件 exe
 ```
 
+发版用的包不靠本机打：`Actions → Windows portable build → Run workflow`（填 tag）在 `windows-latest` 上跑 PyInstaller 并自动带上 `bin/sing-box.exe`，产物是一个 zip artifact。同一份 tag 谁都能重跑出同一个包，不再受某台机器的 Python 环境与磁盘余量影响。
+
 ### 技术栈
 
 Python 3.10+ / tkinter / requests / beautifulsoup4 / cryptography / PyInstaller
