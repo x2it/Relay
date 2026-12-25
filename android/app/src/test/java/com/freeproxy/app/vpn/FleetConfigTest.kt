@@ -24,9 +24,9 @@ class FleetConfigTest {
         configJson = """{"method":"aes-256-gcm","password":"x"}""",
     )
 
-    private fun cfg(tunActive: Boolean = true, count: Int = 2): JSONObject {
+    private fun cfg(tunActive: Boolean = true, count: Int = 2, vpnIndex: Int = 1): JSONObject {
         val fleet = (1..count).map { node("1.2.3.$it", 8000 + it) }
-        val text = SingBoxManager.buildFleetConfig(fleet, 1, tunActive)
+        val text = SingBoxManager.buildFleetConfig(fleet, vpnIndex, tunActive)
         assertNotNull(text)
         return JSONObject(text!!)
     }
@@ -97,7 +97,11 @@ class FleetConfigTest {
             .map { servers.getJSONObject(it) }
             .first { it.optString("tag") == "dns-remote" }
         assertEquals("https", remote.optString("type"))
-        assertEquals("n_1", remote.optString("detour"), "DoH 必须经当前节点，否则会拿到投毒结果")
+        assertEquals(
+            "DoH 必须经当前节点，否则会拿到投毒结果",
+            "n_1",
+            remote.optString("detour"),
+        )
         assertEquals(
             "dns-remote",
             cfg().getJSONObject("route").optString("default_domain_resolver"),
@@ -122,7 +126,8 @@ class FleetConfigTest {
 
     @Test
     fun `VPN 未运行时不得注入 tun 入站`() {
-        val o = cfg(tunActive = false)
+        // 探测阶段：内核里没有 VPN 服务、没有出口节点
+        val o = cfg(tunActive = false, vpnIndex = -1)
         val inbounds = o.getJSONArray("inbounds")
         val hasTun = (0 until inbounds.length())
             .any { inbounds.getJSONObject(it).optString("type") == "tun" }
