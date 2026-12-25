@@ -189,19 +189,43 @@ class ValidationTester(
         val probePort = if (useProbePort) com.freeproxy.app.vpn.SingBoxManager.probePort(p) else null
         var last: ValResult? = null
         var attempt = 0
+        // 每层（裸 TCP / 经内核 HTTP / 经内核 HTTPS）各自的结果。
+        // 以前只保留最后一次的 failReason，于是「手机根本连不到节点服务器」
+        // 和「能连到服务器但隧道建不起来」在报告里长得一模一样，
+        // 只能靠猜。这两件事的处置完全不同：前者换网络或换订阅，后者改客户端。
+        var l1Note: String? = null
+        var layerNotes: MutableList<String> = mutableListOf()
         while (attempt < retries) {
             attempt++
             var acc = ValResult(ok = false)
+            layerNotes = mutableListOf()
             try {
                 for (lvl in sortedLevels) {
-                    acc = when (lvl) {
-                        ValLevel.L1_TCP -> mergeL(acc, testL1(p, timeoutMs))
-                        ValLevel.L2_HTTP -> mergeL(acc, testL2(p, timeoutMs, probePort))
-                        ValLevel.L3_HTTPS_GOOGLE -> mergeL(
-                            acc, testTarget(p, targetUrl, timeoutMs, targetKey, probePort)
+                    val step = when (lvl) {
+                        ValLevel.L1_TCP -> testL1(p, timeoutMs)
+                        ValLevel.L2_HTTP -> testL2(p, timeoutMs, probePort)
+                        ValLevel.L3_HTTPS_GOOGLE -> testTarget(
+                            p, targetUrl, timeoutMs, targetKey, probePort
                         )
-                        ValLevel.L4_SITES -> mergeL(acc, testL4(p, timeoutMs, probePort))
+                        ValLevel.L4_SITES -> testL4(p, timeoutMs, probePort)
                     }
+                    when (lvl) {
+                        ValLevel.L1_TCP -> l1Note = if (step.okL1) {
+                            "通(${step.latencyMs}ms)"
+                        } else {
+                            "不通(${step.failReason ?: "原因未明"})"
+                        }
+                        ValLevel.L2_HTTP -> layerNotes.add(
+                            "HTTP " + if (step.okL2) "通" else "失败(${step.failReason ?: "原因未明"})"
+                        )
+                        ValLevel.L3_HTTPS_GOOGLE -> layerNotes.add(
+                            "$targetKey " + if (step.okTarget || step.okL3) "通" else "失败(${step.failReason ?: "原因未明"})"
+                        )
+                        ValLevel.L4_SITES -> layerNotes.add(
+                            "站点 " + if (step.okGithub || step.okFb || step.okL3) "通" else "失败"
+                        )
+                    }
+                    acc = mergeL(acc, step)
                 }
                 // 最终 ok = 要求的最高层 ok
                 val top = sortedLevels.last()
@@ -224,7 +248,23 @@ class ValidationTester(
                 )
             }
         }
-        last ?: ValResult(ok = false, failReason = "unknown")
+        val res = last ?: ValResult(ok = false, failReason = "unknown")
+        if (!res.ok) {
+            // 一行说清「卡在哪一层」：裸 TCP 就不通，说明这条网络到节点服务器
+            // 的连接被阻断（客户端改不了）；裸 TCP 通而隧道失败，才是客户端能修的。
+            VpnStateManager.appendLog(
+                LogLevel.DEBUG,
+                "分层探测 ${p.display()}｜裸 TCP ${l1Note ?: "未跑"}｜" +
+                    (if (layerNotes.isEmpty()) "" else layerNotes.joinToString(" · "))
+            )
+        }
+        // 失败原因按「最先断掉的那一层」给：连服务器都不通时，
+        // 报「目标站 502」只会误导人去查目标站。
+        if (res.ok) res else when {
+            l1Note?.startsWith("不通") == true -> res.copy(failReason = "服务器连不上")
+            l1Note != null -> res.copy(failReason = "隧道建不起来")
+            else -> res
+        }
     }
 
     /** 合并两次层级结果：保留每个 ok 的 OR、非空的延迟/速度、最新的失败原因/httpsTunnel */
