@@ -108,9 +108,11 @@ class ProxyRepository(ctx: Context) {
         val level = if (latencyMs != null) SpeedLevel.fromLatency(latencyMs) else p.speedLevel
         dao.update(
             p.copy(
-                latencyMs = latencyMs ?: p.latencyMs,
-                downloadKbps = kbps ?: p.downloadKbps,
-                speedLevel = level,
+                // 失败就清掉旧延迟：留着上一次的「90ms · 快」会让用户以为节点还活着，
+                // 而这正是「列表全绿、浏览器全打不开」的直接来源。
+                latencyMs = if (ok) (latencyMs ?: p.latencyMs) else latencyMs,
+                downloadKbps = if (ok) (kbps ?: p.downloadKbps) else kbps,
+                speedLevel = if (ok) level else SpeedLevel.UNKNOWN,
                 lastChecked = System.currentTimeMillis(),
                 workCount = p.workCount + (if (ok) 1 else 0),
                 failCount = p.failCount + (if (ok) 0 else 1),

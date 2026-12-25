@@ -919,6 +919,7 @@ private fun ProxyRow(
 
     val latColor = when {
         p.latencyMs == null -> OnSurfaceMute
+        !p.isUsable() -> OnSurfaceMute   // 历史延迟不代表现在能通，别用绿色骗人
         p.latencyMs < 200 -> Good
         p.latencyMs < 800 -> Warn
         else -> Bad
