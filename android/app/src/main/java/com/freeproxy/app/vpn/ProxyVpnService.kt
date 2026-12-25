@@ -45,6 +45,9 @@ import java.util.concurrent.atomic.AtomicLong
 class ProxyVpnService : VpnService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** TUN 是否已真正建立：出口切换据此判断「能只切 selector、不动隧道」。 */
+    val tunReady: Boolean get() = tun != null
     private var tun: ParcelFileDescriptor? = null
     private var vpnJob: Job? = null
     private var trafficSyncJob: Job? = null
@@ -139,6 +142,19 @@ class ProxyVpnService : VpnService() {
     }
 
     private fun startVpn(proxy: ProxyInfo) {
+        // 幂等：已经用同一个节点连着，且 TUN 还在，就什么都不做。
+        //
+        // 3.7.5 真机：2 分钟里 TUN 被重建 7 次。除了指纹抖动，另一个来源是
+        // 「重复的启动请求」——vpnJob 在连上后就已经结束（isActive=false），
+        // 旧的「job 还活着就忽略」根本挡不住，于是每次重连提示都把整条隧道拆了重建。
+        // 这里按「节点 + 状态 + TUN」判定，重复请求零副作用。
+        if (tun != null &&
+            VpnStateManager.state.value.status in listOf(VpnStatus.CONNECTED, VpnStatus.CONNECTING) &&
+            currentProxy?.let { it.id == proxy.id && it.host == proxy.host && it.port == proxy.port } == true
+        ) {
+            VpnStateManager.appendLog(LogLevel.INFO, "已在连接中，忽略重复的启动请求（不重建隧道）")
+            return
+        }
         if (vpnJob?.isActive == true) {
             // 已有连接在进行：仍需满足 startForeground 契约，避免系统抛
             // ForegroundServiceDidNotStartInTimeException

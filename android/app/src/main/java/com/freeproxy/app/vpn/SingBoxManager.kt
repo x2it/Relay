@@ -72,6 +72,17 @@ object SingBoxManager {
     private const val DIRECT_TAG = "direct"
     private const val DNS_REMOTE_TAG = "dns-remote"
     private const val DNS_CN_TAG = "dns-cn"
+    /**
+     * VPN 出口选择器（selector）的 tag。
+     *
+     * 3.7.5 之前换出口 = 重建整份配置 = 关闭并重建 TUN = 全机连接当场断。
+     * 现在 fleet 是静态的，出口由 selector 指向某个 n_x，换出口只是
+     * 一次本地 HTTP 调用（clash_api 的 PUT /proxies），TUN 一根头发都不动。
+     */
+    private const val VPN_OUT_TAG = "vpn-out"
+    /** 本地 clash_api 端口：只监听 127.0.0.1，配合 secret，不对外暴露。 */
+    const val CLASH_API_PORT = 2090
+    private const val CLASH_API_SECRET = "relay-local-exit"
     private const val RULESET_GEOSITE_CN = "geosite-cn"
     private const val RULESET_GEOIP_CN = "geoip-cn"
 
@@ -308,6 +319,38 @@ object SingBoxManager {
         return ensureFleet(merged, vpnNode, appContext, allowVpnReload = false)
     }
 
+    /**
+     * 切换 VPN 出口：改 selector 指向，不重建内核、不重建 TUN。
+     *
+     * 走 sing-box 自带的本地 clash_api（127.0.0.1，带 secret），
+     * 一次 PUT /proxies/vpn-out 就完成切换，在途连接只受「出口变了」影响，
+     * 不会像重载那样把整块 TUN 拆掉。
+     *
+     * @return false 表示节点不在已部署的 fleet 里，调用方需要走部署路径
+     */
+    fun selectExit(proxy: ProxyInfo): Boolean {
+        val idx = currentFleet.indexOfFirst { sameNode(it, proxy) }
+        if (idx < 0) return false
+        return runCatching {
+            val url = java.net.URL("http://127.0.0.1:$CLASH_API_PORT/proxies/$VPN_OUT_TAG")
+            val c = url.openConnection() as java.net.HttpURLConnection
+            c.requestMethod = "PUT"
+            c.doOutput = true
+            c.connectTimeout = 2500
+            c.readTimeout = 2500
+            c.setRequestProperty("Content-Type", "application/json")
+            c.setRequestProperty("Authorization", "Bearer $CLASH_API_SECRET")
+            c.outputStream.use { it.write("{\"name\":\"n_$idx\"}".toByteArray()) }
+            val code = c.responseCode
+            c.disconnect()
+            code in 200..299
+        }.getOrDefault(false)
+    }
+
+    private fun selectExitQuietly(proxy: ProxyInfo) {
+        runCatching { selectExit(proxy) }
+    }
+
     /** 连接中重载内核被拦下时的原因；没有拦下返回 null。 */
     fun reloadBlockedReason(): String? =
         if (activeVpnNode() != null) "连接中不重载内核（重载会重建 TUN，打断当前所有连接）" else null
@@ -323,6 +366,17 @@ object SingBoxManager {
     ): Boolean {
         // 连接时一次性把候选池（最多 64）部署进内核：
         // 之后连接中探测只在这些已部署节点里做，不需要再重载，也就不会打断浏览。
+        // 已在连接中且目标节点就在核内：只切出口选择器，绝不重建内核。
+        // 这是「换节点 = 断网」的老账：以前换出口必然重载配置，TUN 跟着重建，
+        // 正在传的一切当场断。现在换出口不碰 TUN。
+        val tunUp = ProxyVpnService.instance?.tunReady == true
+        if (server != null && tunUp && currentFleet.any { sameNode(it, proxy) } && selectExit(proxy)) {
+            VpnStateManager.appendLog(
+                LogLevel.INFO,
+                "出口已切到 ${proxy.display()}（不重建隧道）",
+            )
+            return true
+        }
         val merged = (currentFleet + candidates + proxy).distinctBy { proxyFingerprint(it) }
         if (ensureFleet(merged, proxy, appContext, allowVpnReload = true)) return true
         // 候选池里只要有一个节点配置残缺，整份配置就会生成失败；
@@ -359,15 +413,25 @@ object SingBoxManager {
             base.take(MAX_FLEET_NODES - 1) + vpnNode!!
         } else base
         val vpnIndex = if (vpnNode == null) -1 else fleet.indexOfFirst { sameNode(it, vpnNode) }
+        // 指纹只描述「这份配置的语义」，不含顺序、不含出口下标。
+        //
+        // 3.7.5 的真机日志：2 分钟里 TUN 被重建 7 次，其中最后 4 次 fleet 大小与
+        // vpnIndex 完全相同——差别只在顺序。而指纹是按下标拼的，顺序一变就判「配置变了」，
+        // 于是整份配置重载、TUN 重建、所有在途连接当场断。用户看到的就是「一直脱机」。
+        // 现在：fleet 取排序后的集合，出口由 selector 承担（换出口不再改配置），
+        // 于是「同一批节点」永远命中同一份配置，绝不会因为重新排序而重建。
         val fp = buildString {
-            fleet.forEach { append(proxyFingerprint(it)).append('|') }
-            append('#').append(vpnIndex)
+            fleet.map { proxyFingerprint(it) }.sorted().forEach { append(it).append('|') }
             // 路由模式决定规则集怎么用，必须进指纹：切换「智能/全局」后
             // 指纹不变就不会重建配置，用户改了设置却毫无效果。
             append("@smart=").append(smartRouting)
             append("@rs=").append(geositeCnFile?.length() ?: -1)
         }
-        if (server != null && startedFingerprint == fp) return true
+        if (server != null && startedFingerprint == fp) {
+            // 配置语义没变：如果这次请求要换出口，只切 selector，不重建内核。
+            if (vpnNode != null) selectExitQuietly(vpnNode)
+            return true
+        }
         // 连接中禁止重载：重载会关闭并重建 tun inbound，所有在途连接当场断掉。
         if (server != null && !allowVpnReload && activeVpnNode() != null) {
             appendReloadBlocked()
@@ -691,13 +755,24 @@ object SingBoxManager {
                     .put("outbound", DIRECT_TAG)
             )
         }
-        // VPN 主流量（TUN 与 2080）一律走当前选中节点
+        // VPN 主流量（TUN 与 2080）走出口选择器：换节点不再重建配置。
         if (vpnIndex in fleet.indices) {
             rules.put(
                 JSONObject()
                     .put("inbound", if (tunActive) JSONArray().put(TUN_INBOUND_TAG).put(VPN_INBOUND_TAG)
                                  else JSONArray().put(VPN_INBOUND_TAG))
-                    .put("outbound", "n_$vpnIndex")
+                    .put("outbound", VPN_OUT_TAG)
+            )
+        }
+        if (vpnIndex in fleet.indices) {
+            val members = JSONArray()
+            fleet.indices.forEach { members.put("n_$it") }
+            outbounds.put(
+                JSONObject()
+                    .put("type", "selector")
+                    .put("tag", VPN_OUT_TAG)
+                    .put("outbounds", members)
+                    .put("default", "n_$vpnIndex")
             )
         }
         outbounds.put(
@@ -718,6 +793,15 @@ object SingBoxManager {
 
         return JSONObject()
             .put("log", logOpt)
+            // 本地控制面：换出口只需要一次 PUT，不重建 TUN。
+            // 只监听 127.0.0.1 且带固定 secret，外部连不进来。
+            .put(
+                "experimental", JSONObject().put(
+                    "clash_api", JSONObject()
+                        .put("external_controller", "127.0.0.1:$CLASH_API_PORT")
+                        .put("secret", CLASH_API_SECRET)
+                )
+            )
             .put(
                 "dns", JSONObject().apply {
                     val servers = JSONArray()
@@ -753,7 +837,7 @@ object SingBoxManager {
                                 .put("type", "https")
                                 .put("tag", "dns-remote")
                                 .put("server", "8.8.8.8")
-                                .put("detour", "n_$vpnIndex")
+                                .put("detour", VPN_OUT_TAG)
                                 .put(
                                     "tls", JSONObject()
                                         .put("enabled", true)
@@ -765,7 +849,7 @@ object SingBoxManager {
                                 .put("type", "https")
                                 .put("tag", "dns-remote2")
                                 .put("server", "1.1.1.1")
-                                .put("detour", "n_$vpnIndex")
+                                .put("detour", VPN_OUT_TAG)
                                 .put(
                                     "tls", JSONObject()
                                         .put("enabled", true)
@@ -821,7 +905,7 @@ object SingBoxManager {
                         )
                     }
                     put("rules", rules)
-                    put("final", if (vpnIndex in fleet.indices) "n_$vpnIndex" else DIRECT_TAG)
+                    put("final", if (vpnIndex in fleet.indices) VPN_OUT_TAG else DIRECT_TAG)
                 }
             )
             .toString()

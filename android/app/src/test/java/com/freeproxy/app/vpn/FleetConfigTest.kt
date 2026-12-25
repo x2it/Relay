@@ -99,8 +99,8 @@ class FleetConfigTest {
             .first { it.optString("tag") == "dns-remote" }
         assertEquals("https", remote.optString("type"))
         assertEquals(
-            "DoH 必须经当前节点，否则会拿到投毒结果",
-            "n_1",
+            "DoH 必须经出口，否则会拿到投毒结果",
+            "vpn-out",
             remote.optString("detour"),
         )
         assertEquals(
@@ -110,19 +110,36 @@ class FleetConfigTest {
     }
 
     @Test
-    fun `主入站与 TUN 都指向选中节点`() {
+    fun `主入站与 TUN 都指向出口选择器`() {
         val o = cfg()
-        assertEquals("n_1", o.getJSONObject("route").optString("final"))
+        assertEquals("vpn-out", o.getJSONObject("route").optString("final"))
         val rules = o.getJSONObject("route").getJSONArray("rules")
         var routed = false
         for (i in 0 until rules.length()) {
             val r = rules.getJSONObject(i)
-            if (r.optString("outbound") != "n_1") continue
+            if (r.optString("outbound") != "vpn-out") continue
             val inb = r.optJSONArray("inbound") ?: continue
             val tags = (0 until inb.length()).map { inb.getString(it) }
             if (tags.contains(SingBoxManager.TUN_INBOUND_TAG) && tags.contains("vpn")) routed = true
         }
-        assertTrue("TUN 与 2080 必须都路由到 n_1", routed)
+        assertTrue("TUN 与 2080 必须都路由到 vpn-out", routed)
+    }
+
+    @Test
+    fun `出口是选择器 —— 换节点不需要重建配置`() {
+        val o = cfg(count = 3, vpnIndex = 1)
+        val outs = o.getJSONArray("outbounds")
+        val sel = (0 until outs.length())
+            .map { outs.getJSONObject(it) }
+            .first { it.optString("tag") == "vpn-out" }
+        assertEquals("selector", sel.optString("type"))
+        assertEquals("n_1", sel.optString("default"))
+        val members = sel.getJSONArray("outbounds")
+        assertEquals(3, members.length())
+        // clash_api 必须只监听本地且带 secret，否则换出口这条路就是敞开的
+        val api = o.getJSONObject("experimental").getJSONObject("clash_api")
+        assertTrue(api.optString("external_controller").startsWith("127.0.0.1:"))
+        assertTrue(api.optString("secret").isNotEmpty())
     }
 
     @Test
@@ -182,7 +199,7 @@ class FleetConfigTest {
         for (i in 0 until r.length()) {
             val row = r.getJSONObject(i)
             val inb = row.optJSONArray("inbound") ?: continue
-            if (row.optString("outbound") == "n_1" &&
+            if (row.optString("outbound") == "vpn-out" &&
                 (0 until inb.length()).any { inb.getString(it) == SingBoxManager.TUN_INBOUND_TAG }
             ) return i
         }

@@ -52,7 +52,13 @@ class ReadyWatchdog(
             // 用户看到的「隧道已连接、90ms」，实际内核 dial 节点 i/o timeout
             // （诊断日志里 `dial tcp 82.38.81.24:25070: i/o timeout` 就是这个）。
             // 以前第一次校验要等 30~60 秒，这段时间里浏览器全是白的。
-            delay(3000)
+            delay(6000)
+            // 连续不达标次数：一次没验过不等于节点坏了。
+            // 3.7.5 真机里「维持」每轮都判定不可用 → 立刻换节点 → 重连 → 重建 TUN，
+            // 自己把自己拆成了「一直脱机」。现在要连续两次不达标才换，
+            // 且两次换节点之间至少隔 45 秒。
+            var fails = 0
+            var lastSwitchAt = 0L
             while (isActive) {
                 ensureActive()
                 val cur = current()
@@ -62,17 +68,31 @@ class ReadyWatchdog(
                 } else {
                     val ok = finder.verifyStillReady(cur, bar)
                     if (ok) {
+                        fails = 0
                         onMessage("维持：${cur.display()} 仍可访问 ${bar.site.label}")
                     } else {
-                        onMessage("维持：${cur.display()} 已不可用，正在切换")
-                        val next = finder.readyFromPool(bar, excludeId = cur.id).firstOrNull()
-                        if (next != null) {
-                            repo.setSelected(next.id)
-                            onSwitch(next)
-                            onMessage("维持：已切到 ${next.display()}（${next.latencyMs ?: 0}ms）")
+                        fails++
+                        val now = System.currentTimeMillis()
+                        val cooling = now - lastSwitchAt < 45_000L
+                        if (fails < 2) {
+                            onMessage("维持：${cur.display()} 本轮未通过，下一轮复验（连续 $fails 次）")
+                        } else if (cooling) {
+                            onMessage("维持：${cur.display()} 连续 $fails 次未通过，45 秒内不重复换节点")
                         } else {
-                            onMessage("维持：池中已无可用节点，开始补货")
-                            restock(scope, bar, onSwitch, onMessage)
+                            onMessage("维持：${cur.display()} 连续 $fails 次不可用，正在切换")
+                            val next = finder.readyFromPool(bar, excludeId = cur.id).firstOrNull()
+                            if (next != null) {
+                                repo.setSelected(next.id)
+                                onSwitch(next)
+                                lastSwitchAt = now
+                                fails = 0
+                                onMessage("维持：已切到 ${next.display()}（${next.latencyMs ?: 0}ms）")
+                            } else {
+                                onMessage("维持：池中已无可用节点，开始补货")
+                                restock(scope, bar, onSwitch, onMessage)
+                                lastSwitchAt = now
+                                fails = 0
+                            }
                         }
                     }
                 }

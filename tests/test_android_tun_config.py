@@ -132,7 +132,7 @@ def test_smart_mode_splits_cn_before_proxy():
     assert "splitReady" in body
     geo = body.index(".put(\"rule_set\", JSONArray().put(RULESET_GEOSITE_CN))")
     ip = body.index(".put(\"rule_set\", JSONArray().put(RULESET_GEOIP_CN))")
-    via = body.index('.put("outbound", "n_$vpnIndex")')
+    via = body.index('.put("outbound", VPN_OUT_TAG)')
     assert geo < via and ip < via, "国内直连规则必须排在「inbound→节点」之前"
 
 
@@ -162,3 +162,30 @@ def test_global_mode_has_no_cn_split():
     """全局模式不得掺入国内分流：那是另一条产品语义，不能靠规则偷偷改。"""
     body = _cfg_body()
     assert "val splitReady = smart && ruleSets != null" in body
+
+
+def test_exit_is_selector_not_index():
+    """出口必须是 selector：换节点只改指向，不重建配置。
+
+    3.7.5 真机：2 分钟里 TUN 被重建 7 次，最后 4 次 fleet 与 vpnIndex 完全相同，
+    差别只在顺序 —— 指纹按下标拼，顺序一变就整份重载、TUN 重建，
+    在途连接全部断掉，用户看到的是一直播报「脱机」。
+    """
+    src = _read(VPN, "SingBoxManager.kt")
+    assert 'VPN_OUT_TAG = "vpn-out"' in src
+    assert '"selector"' in src
+    assert "fun selectExit(" in src
+    body = _cfg_body()
+    assert 'put("final", if (vpnIndex in fleet.indices) VPN_OUT_TAG else DIRECT_TAG)' in body
+    # 指纹不得包含顺序或出口下标
+    assert "sorted()" in src, "指纹必须按集合计算，不能依赖顺序"
+    assert '.append("#").append(vpnIndex)' not in src, "出口下标不得进入指纹"
+
+
+def test_selected_exit_switch_does_not_reload():
+    """连接中换出口不得重载内核。"""
+    src = _read(VPN, "SingBoxManager.kt")
+    assert "tunReady" in src
+    svc = _read(VPN, "ProxyVpnService.kt")
+    assert "val tunReady" in svc
+    assert "忽略重复的启动请求" in svc, "重复启动必须幂等，否则会把隧道拆掉重建"

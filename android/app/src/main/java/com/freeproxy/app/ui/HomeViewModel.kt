@@ -18,7 +18,9 @@ import com.freeproxy.app.net.TargetSite
 import com.freeproxy.app.net.ValLevel
 import com.freeproxy.app.net.ValidationTester
 import com.freeproxy.app.proxy.LocalHttpProxyServer
+import com.freeproxy.app.vpn.LogLevel
 import com.freeproxy.app.vpn.ProxyVpnService
+import com.freeproxy.app.vpn.SingBoxManager
 import com.freeproxy.app.vpn.VpnStateManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -504,6 +506,30 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 换出口但不断隧道：先让内核把 selector 指到目标节点，成功就只更新状态；
+     * 目标节点不在已部署的 fleet 里（例如刚补货的新节点）才退回「断开重连」。
+     */
+    private fun switchExitSeamless(p: ProxyInfo) {
+        viewModelScope.launch(Dispatchers.IO) {
+            // 列表流是轻量投影（不含 configJson），必须取完整实体才能和核内节点对上
+            val full = runCatching { repo.getById(p.id) }.getOrNull() ?: p
+            val ok = runCatching { SingBoxManager.selectExit(full) }.getOrDefault(false)
+            if (ok) {
+                VpnStateManager.update { copy(activeProxy = full) }
+                VpnStateManager.appendLog(
+                    LogLevel.INFO, "出口已切到 ${full.display()}（隧道未重建）",
+                )
+                log("已切到 ${full.display()}（隧道未中断）", LogLine.Level.OK)
+            } else {
+                log("目标节点未部署，断开重连到 ${full.display()}", LogLine.Level.WARN)
+                stopVpn()
+                delay(600)
+                startVpn(full)
+            }
+        }
+    }
+
     private fun startProxyVpnServiceSvc(p: ProxyInfo) {
         val svc = Intent(appCtx, ProxyVpnService::class.java)
             .setAction(ProxyVpnService.ACTION_START)
@@ -598,11 +624,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 current = { state.value.selectedProxy },
                 onSwitch = { next ->
                     log("维持：切换到 ${next.display()}", LogLine.Level.WARN)
-                    stopVpn()
-                    viewModelScope.launch {
-                        delay(800)
-                        startVpn(next)
-                    }
+                    switchExitSeamless(next)
                 },
                 onMessage = { msg -> log(msg, LogLine.Level.INFO) },
             )
