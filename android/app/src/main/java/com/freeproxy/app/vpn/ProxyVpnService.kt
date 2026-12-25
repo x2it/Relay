@@ -179,9 +179,14 @@ class ProxyVpnService : VpnService() {
                 } else proxy
                 currentProxy = fullProxy
 
+                // 一次性把候选池部署进内核（连接中不再重载，探测只测已部署节点）
+                val pool = runCatching {
+                    appCtx?.repository?.topValid(SingBoxManager.MAX_FLEET_NODES - 1)
+                }.getOrNull().orEmpty().filter { it.type.isEncryptedNode }
+
                 // 加密节点：先启动本地 sing-box，保证 DNS/TCP 都走加密出站
                 if (fullProxy.type.isEncryptedNode) {
-                    val ok = SingBoxManager.ensureForVpn(fullProxy, this@ProxyVpnService)
+                    val ok = SingBoxManager.ensureForVpn(fullProxy, this@ProxyVpnService, pool)
                     if (!ok) throw IllegalStateException(
                         "sing-box 启动失败: ${SingBoxManager.lastError ?: "未知错误"}")
                 }
@@ -223,7 +228,7 @@ class ProxyVpnService : VpnService() {
                     // 内核没有索取 tun fd：说明它仍在跑上一次「没有 tun 入站」的配置
                     // （指纹相同，ensure 直接早退了）。停掉重载一次，让它真正建 tun。
                     SingBoxManager.stop()
-                    if (!SingBoxManager.ensureForVpn(fullProxy, this@ProxyVpnService)) {
+                    if (!SingBoxManager.ensureForVpn(fullProxy, this@ProxyVpnService, pool)) {
                         throw IllegalStateException(
                             "sing-box 启动失败: ${SingBoxManager.lastError ?: "未知错误"}")
                     }

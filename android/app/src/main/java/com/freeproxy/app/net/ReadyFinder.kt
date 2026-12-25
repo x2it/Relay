@@ -127,17 +127,25 @@ class ReadyFinder(
         for (chunk in candidates.chunked(com.freeproxy.app.vpn.SingBoxManager.MAX_FLEET_NODES)) {
             scope.ensureActive()
             // 一次性把本批节点常驻内核，探测全程不切换、不打断 VPN
-            if (chunk.any { it.type.isEncryptedNode } && !fleetGuard(chunk)) {
+            // 只有「本批里有还没进内核的加密节点」才需要重载内核。
+            // 连接中该重载会被拦下（重载会重建 TUN，打断当前所有连接），
+            // 这时已部署的节点照常探测，没部署的如实标原因，不再一律判成「内核启动失败」。
+            val needsReload = chunk.any {
+                it.type.isEncryptedNode &&
+                    com.freeproxy.app.vpn.SingBoxManager.probePortOrNull(it) == null
+            }
+            if (needsReload && !fleetGuard(chunk)) {
+                val why = com.freeproxy.app.vpn.SingBoxManager.reloadBlockedReason()
+                    ?: "内核启动失败"
                 for (p in chunk) {
+                    if (com.freeproxy.app.vpn.SingBoxManager.probePortOrNull(p) != null) continue
                     runCatching {
                         repo.updateValidation(
                             p.id,
-                            com.freeproxy.app.net.ValResult(ok = false, failReason = "内核启动失败"),
+                            com.freeproxy.app.net.ValResult(ok = false, failReason = why),
                         )
                     }
                 }
-                probed += chunk.size
-                continue
             }
             val defs = chunk.map { p ->
                 scope.async(Dispatchers.IO) {

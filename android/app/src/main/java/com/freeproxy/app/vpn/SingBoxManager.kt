@@ -250,20 +250,38 @@ object SingBoxManager {
     @Synchronized
     fun ensureProbe(proxy: ProxyInfo, appContext: Context): Boolean {
         val vpnNode = activeVpnNode()
+        if (vpnNode != null) {
+            // 连接中：绝不重载内核。
+            // 每次重载 sing-box 都会关掉 tun inbound 再重新 establish，
+            // 所有正在传输的连接（网页、视频、DNS 查询）当场断掉。
+            // 真机日志里 4 分钟重载 62 次，用户看到的就是「一连上就断网」。
+            // 已部署的节点照常可测；没部署的如实报「未部署」，等断开或换节点再测。
+            return probePorts.containsKey(proxy.id) || server == null
+        }
         val merged = (currentFleet + proxy).distinctBy { proxyFingerprint(it) }
-        return ensureFleet(merged, vpnNode, appContext)
+        return ensureFleet(merged, vpnNode, appContext, allowVpnReload = false)
     }
+
+    /** 连接中重载内核被拦下时的原因；没有拦下返回 null。 */
+    fun reloadBlockedReason(): String? =
+        if (activeVpnNode() != null) "连接中不重载内核（重载会重建 TUN，打断当前所有连接）" else null
 
     /**
      * VPN 连接用：保住现有 fleet（不缩成单节点），只把出口指向选中节点。
      */
     @Synchronized
-    fun ensureForVpn(proxy: ProxyInfo, appContext: Context): Boolean {
-        val merged = (currentFleet + proxy).distinctBy { proxyFingerprint(it) }
-        if (ensureFleet(merged, proxy, appContext)) return true
-        // 合并后的 fleet 里只要有一个节点配置残缺，整份配置就会生成失败；
+    fun ensureForVpn(
+        proxy: ProxyInfo,
+        appContext: Context,
+        candidates: List<ProxyInfo> = emptyList(),
+    ): Boolean {
+        // 连接时一次性把候选池（最多 64）部署进内核：
+        // 之后连接中探测只在这些已部署节点里做，不需要再重载，也就不会打断浏览。
+        val merged = (currentFleet + candidates + proxy).distinctBy { proxyFingerprint(it) }
+        if (ensureFleet(merged, proxy, appContext, allowVpnReload = true)) return true
+        // 候选池里只要有一个节点配置残缺，整份配置就会生成失败；
         // 这时退回单节点，保证「连接」这条主线永远不被一个坏节点拖死。
-        return ensureFleet(listOf(proxy), proxy, appContext)
+        return ensureFleet(listOf(proxy), proxy, appContext, allowVpnReload = true)
     }
 
     /** 当前正在使用的 VPN 出口节点；没有连接时返回 null。 */
@@ -285,6 +303,7 @@ object SingBoxManager {
         proxies: List<ProxyInfo>,
         vpnNode: ProxyInfo?,
         appContext: Context,
+        allowVpnReload: Boolean = false,
     ): Boolean {
         // 当前 VPN 出口节点必须常驻于 fleet，否则 route.final 会退化成 direct，
         // 结果就是「界面显示已连接、实际流量直连、网站打不开」。
@@ -299,6 +318,11 @@ object SingBoxManager {
             append('#').append(vpnIndex)
         }
         if (server != null && startedFingerprint == fp) return true
+        // 连接中禁止重载：重载会关闭并重建 tun inbound，所有在途连接当场断掉。
+        if (server != null && !allowVpnReload && activeVpnNode() != null) {
+            appendReloadBlocked()
+            return false
+        }
 
         return runCatching {
             ensureSetup(appContext)
@@ -355,6 +379,18 @@ object SingBoxManager {
         }
     }
 
+    @Volatile private var reloadBlockedLogged = false
+
+    private fun appendReloadBlocked() {
+        if (reloadBlockedLogged) return
+        reloadBlockedLogged = true
+        VpnStateManager.appendLog(
+            LogLevel.INFO,
+            "连接中：已停止重载内核（重载会重建 TUN 并断开当前所有连接）；" +
+                "探测只覆盖内核里已有的 ${probePorts.size} 个节点",
+        )
+    }
+
     private fun sameNode(a: ProxyInfo, b: ProxyInfo): Boolean =
         proxyFingerprint(a) == proxyFingerprint(b)
 
@@ -369,6 +405,8 @@ object SingBoxManager {
         platform?.closeMonitor()
         platform = null
         probePorts = emptyMap()
+        currentFleet = emptyList()
+        reloadBlockedLogged = false
         val s = server ?: return
         server = null
         startedFingerprint = null

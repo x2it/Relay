@@ -98,3 +98,21 @@ def test_measurements_never_fall_back_to_vpn_exit():
     speed = _read(NET, "SpeedTester.kt")
     assert "probePortOrNull" in speed
     assert "未部署进内核" in speed
+
+
+def test_no_kernel_reload_while_connected():
+    """连接中禁止重载内核。
+
+    真机 3.7.3 日志：4 分钟重载 62 次，每次重载都关闭并重建 tun inbound，
+    所有在途连接当场断掉 —— 用户看到的就是「一连上就断网」。
+    """
+    src = _read(VPN, "SingBoxManager.kt")
+    assert "allowVpnReload" in src
+    assert "appendReloadBlocked" in src
+    # 连接中拦截点必须存在
+    assert "!allowVpnReload && activeVpnNode() != null" in src
+    # 连接路径必须显式放行
+    assert "allowVpnReload = true" in src
+    # 连接时一次性部署候选池，连接后不必再重载
+    svc = _read(VPN, "ProxyVpnService.kt")
+    assert "topValid(SingBoxManager.MAX_FLEET_NODES - 1)" in svc

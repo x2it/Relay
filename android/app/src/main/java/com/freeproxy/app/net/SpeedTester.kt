@@ -62,12 +62,20 @@ class SpeedTester(
         if (p.type.isEncryptedNode) {
             kernelLock.withLock {
                 if (!kernelGuard(p)) {
-                    return TestResult(false, error = "内核启动失败，无法测速")
+                    return TestResult(
+                        false,
+                        error = com.freeproxy.app.vpn.SingBoxManager.reloadBlockedReason()
+                            ?: "内核启动失败，无法测速",
+                    )
                 }
                 // 必须走这个节点自己的探测端口。经 2080 测的是当前 VPN 出口，
                 // 测出来的数字和被测节点毫无关系——那才是「速度列全是同一个值」的来源。
                 val port = com.freeproxy.app.vpn.SingBoxManager.probePortOrNull(p)
-                    ?: return TestResult(false, error = "未部署进内核（配置残缺），无法测速")
+                    ?: return TestResult(
+                        false,
+                        error = com.freeproxy.app.vpn.SingBoxManager.reloadBlockedReason()
+                            ?: "未部署进内核（配置残缺），无法测速",
+                    )
                 return doTestHttp(p, targetUrl, timeoutMs, downloadMaxBytes, port)
             }
         }

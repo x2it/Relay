@@ -146,13 +146,21 @@ class ValidationTester(
         if (p.type.isEncryptedNode && !useProbePort) {
             kernelLock.withLock {
                 if (!kernelGuard(p)) {
-                    return ValResult(ok = false, failReason = "内核启动失败，无法验证加密节点")
+                    return ValResult(
+                        ok = false,
+                        failReason = com.freeproxy.app.vpn.SingBoxManager.reloadBlockedReason()
+                            ?: "内核启动失败，无法验证加密节点",
+                    )
                 }
                 // 节点刚被并入 fleet：必须用它**自己的**探测端口验证。
                 // 以前这里传 useProbePort=false，于是落到 2080（当前 VPN 出口），
                 // 结果是「验证」测的是出口而非节点——出口好则全绿、出口坏则全红。
                 val port = com.freeproxy.app.vpn.SingBoxManager.probePortOrNull(p)
-                    ?: return ValResult(ok = false, failReason = "未部署进内核（配置残缺），无法验证")
+                    ?: return ValResult(
+                        ok = false,
+                        failReason = com.freeproxy.app.vpn.SingBoxManager.reloadBlockedReason()
+                            ?: "未部署进内核（配置残缺），无法验证",
+                    )
                 return guardedValidate(
                     p, levels, timeoutMs, retries, targetUrl, targetKey,
                     useProbePort = true, forcedPort = port,
