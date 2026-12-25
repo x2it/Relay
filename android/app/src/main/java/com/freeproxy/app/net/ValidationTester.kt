@@ -148,7 +148,15 @@ class ValidationTester(
                 if (!kernelGuard(p)) {
                     return ValResult(ok = false, failReason = "内核启动失败，无法验证加密节点")
                 }
-                return guardedValidate(p, levels, timeoutMs, retries, targetUrl, targetKey, false)
+                // 节点刚被并入 fleet：必须用它**自己的**探测端口验证。
+                // 以前这里传 useProbePort=false，于是落到 2080（当前 VPN 出口），
+                // 结果是「验证」测的是出口而非节点——出口好则全绿、出口坏则全红。
+                val port = com.freeproxy.app.vpn.SingBoxManager.probePortOrNull(p)
+                    ?: return ValResult(ok = false, failReason = "未部署进内核（配置残缺），无法验证")
+                return guardedValidate(
+                    p, levels, timeoutMs, retries, targetUrl, targetKey,
+                    useProbePort = true, forcedPort = port,
+                )
             }
         }
         return guardedValidate(p, levels, timeoutMs, retries, targetUrl, targetKey, useProbePort)
@@ -163,9 +171,10 @@ class ValidationTester(
         targetUrl: String,
         targetKey: String?,
         useProbePort: Boolean,
+        forcedPort: Int? = null,
     ): ValResult = try {
         withTimeout(PROBE_TIMEOUT_MS) {
-            doValidate(p, levels, timeoutMs, retries, targetUrl, targetKey, useProbePort)
+            doValidate(p, levels, timeoutMs, retries, targetUrl, targetKey, useProbePort, forcedPort)
         }
     } catch (t: TimeoutCancellationException) {
         ValResult(ok = false, failReason = "timeout")
@@ -183,10 +192,15 @@ class ValidationTester(
         targetUrl: String,
         targetKey: String?,
         useProbePort: Boolean,
+        forcedPort: Int? = null,
     ): ValResult = withContext(Dispatchers.IO) {
         val sortedLevels = levels
             .sortedBy { it.ordinal } // 按 L1→L2→L3→L4 顺序跑
-        val probePort = if (useProbePort) com.freeproxy.app.vpn.SingBoxManager.probePort(p) else null
+        val probePort = forcedPort
+            ?: if (useProbePort) com.freeproxy.app.vpn.SingBoxManager.probePortOrNull(p) else null
+        // 没进内核的节点（配置残缺 / 超出 fleet 上限）绝对不能拿 2080 代测：
+        // 那样测出来的是当前出口的状态，会把整列节点判成同一个结论。
+        val notDeployed = useProbePort && p.type.isEncryptedNode && probePort == null
         var last: ValResult? = null
         var attempt = 0
         // 每层（裸 TCP / 经内核 HTTP / 经内核 HTTPS）各自的结果。
@@ -201,6 +215,9 @@ class ValidationTester(
             layerNotes = mutableListOf()
             try {
                 for (lvl in sortedLevels) {
+                    // 未部署：只保留「裸 TCP 到节点服务器」这一条与本机内核无关的事实，
+                    // 经由内核的 HTTP/HTTPS/站点结论一律不产出。
+                    if (notDeployed && lvl != ValLevel.L1_TCP) continue
                     val step = when (lvl) {
                         ValLevel.L1_TCP -> testL1(p, timeoutMs)
                         ValLevel.L2_HTTP -> testL2(p, timeoutMs, probePort)
@@ -260,6 +277,13 @@ class ValidationTester(
         }
         // 失败原因按「最先断掉的那一层」给：连服务器都不通时，
         // 报「目标站 502」只会误导人去查目标站。
+        if (notDeployed) {
+            return res.copy(
+                ok = false,
+                failReason = if (l1Note?.startsWith("通") == true)
+                    "未部署进内核（配置残缺），无法经由隧道验证" else "服务器连不上",
+            )
+        }
         if (res.ok) res else when {
             l1Note?.startsWith("不通") == true -> res.copy(failReason = "服务器连不上")
             l1Note != null -> res.copy(failReason = "隧道建不起来")

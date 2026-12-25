@@ -73,6 +73,18 @@ object SingBoxManager {
     @Volatile private var server: CommandServer? = null
     @Volatile private var startedFingerprint: String? = null
 
+    /**
+     * 当前内核里常驻的节点（完整实体，含 configJson）。
+     *
+     * 存在的理由：VPN 连接时**不能**把 fleet 缩成 1 个节点。
+     * 旧实现 startVpn 调 ensureRunning(单节点)，内核被重载成「只有 VPN 那个节点」，
+     * 用户随后一按「验证」/「测速」又重载一次——每一次重载都会让内核关闭并重建
+     * tun inbound，而重建时 App 交出去的还是那个已经失效的旧 fd，
+     * 结果是「显示已连接、整机断网」。这里保留 fleet，让重载只发生在
+     * 节点集合真的变化时，并且永远保住正在使用的出口节点。
+     */
+    @Volatile private var currentFleet: List<ProxyInfo> = emptyList()
+
     @Volatile var probePorts: Map<Long, Int> = emptyMap()
         private set
 
@@ -97,6 +109,15 @@ object SingBoxManager {
 
     /** 节点对应的探测入站端口；未部署在 fleet 中时回退到 VPN 主入站 */
     fun probePort(p: ProxyInfo): Int = probePorts[p.id] ?: LOCAL_PORT
+
+    /**
+     * 节点自己的探测端口；**没有部署进内核时返回 null**。
+     *
+     * 探测必须用 null 判断「这个节点压根没进内核」，而不是回退到 2080：
+     * 回退 2080 测的是当前 VPN 出口，出口坏了所有节点一起判死，
+     * 出口好了所有节点一起判活 —— 两种结论都是假的。
+     */
+    fun probePortOrNull(p: ProxyInfo): Int? = probePorts[p.id]
 
     /**
      * 读取 sing-box 内核日志尾部。
@@ -219,6 +240,40 @@ object SingBoxManager {
         ensureFleet(listOf(proxy), proxy, appContext)
 
     /**
+     * 测速/验证用：把一个节点并入常驻 fleet，**不改动 VPN 出口**。
+     *
+     * 旧实现的测速走 ensureRunning(被测节点)，等于把 VPN 主入站临时切到被测节点上：
+     * 用户正在看视频，后台一测速，出口就被换走、tun 被重建。
+     * 现在 VPN 出口固定取 VpnStateManager 里的 activeProxy，测速只加探测入站。
+     */
+    @Synchronized
+    fun ensureProbe(proxy: ProxyInfo, appContext: Context): Boolean {
+        val vpnNode = activeVpnNode()
+        val merged = (currentFleet + proxy).distinctBy { proxyFingerprint(it) }
+        return ensureFleet(merged, vpnNode, appContext)
+    }
+
+    /**
+     * VPN 连接用：保住现有 fleet（不缩成单节点），只把出口指向选中节点。
+     */
+    @Synchronized
+    fun ensureForVpn(proxy: ProxyInfo, appContext: Context): Boolean {
+        val merged = (currentFleet + proxy).distinctBy { proxyFingerprint(it) }
+        if (ensureFleet(merged, proxy, appContext)) return true
+        // 合并后的 fleet 里只要有一个节点配置残缺，整份配置就会生成失败；
+        // 这时退回单节点，保证「连接」这条主线永远不被一个坏节点拖死。
+        return ensureFleet(listOf(proxy), proxy, appContext)
+    }
+
+    /** 当前正在使用的 VPN 出口节点；没有连接时返回 null。 */
+    private fun activeVpnNode(): ProxyInfo? {
+        if (ProxyVpnService.instance == null) return null
+        val s = VpnStateManager.state.value
+        if (s.status != VpnStatus.CONNECTED && s.status != VpnStatus.CONNECTING) return null
+        return s.activeProxy ?: currentFleet.firstOrNull()
+    }
+
+    /**
      * 一次加载全部节点 + 探测入站，启动/热重载 sing-box。
      *
      * @param proxies 待常驻的节点（顺序决定探测端口 21001+index）
@@ -266,6 +321,7 @@ object SingBoxManager {
             writeKernelLog("fleet start: ${fleet.size} outbounds, vpnIndex=$vpnIndex")
             s.startOrReloadService(config, OverrideOptions().apply { autoRedirect = false })
             startedFingerprint = fp
+            currentFleet = fleet
 
             val byId = mutableMapOf<Long, Int>()
             fleet.forEachIndexed { idx, p ->
@@ -473,6 +529,14 @@ object SingBoxManager {
             // 少了嗅探，发往 10.0.2.1:53 的查询会被当成普通 UDP 交给节点，
             // 而 10.0.2.1 是隧道内地址、节点侧根本不存在 —— 结果是所有域名
             // 解析失败：Chrome 报 DNS_PROBE_FINISHED_NO_INTERNET，所有 App 打不开。
+            // IPv6：TUN 只挂 v4 地址，v6 包进来没有出口。必须显式「拒绝」，
+            // 不能让它落进黑洞：黑洞会让浏览器一直等，直到超时才回落；
+            // 明确拒绝等于立刻回 ICMP unreachable，Happy Eyeballs 250ms 内改走 v4。
+            rules.put(
+                JSONObject()
+                    .put("ip_version", 6)
+                    .put("action", "reject")
+            )
             rules.put(
                 JSONObject()
                     .put("action", "sniff")
@@ -482,6 +546,16 @@ object SingBoxManager {
                 JSONObject()
                     .put("protocol", "dns")
                     .put("action", "hijack-dns")
+            )
+            // QUIC（UDP/443）：SS / VLESS 节点的 UDP relay 大多不可用或半通。
+            // QUIC 试探失败时浏览器会长时间卡在「正在建立安全连接」，用户看到的是
+            // 「连上了但页面一直转」。直接拒绝 UDP/443，浏览器秒回 TCP/443。
+            // DNS 走的是上面的 hijack-dns，不受影响。
+            rules.put(
+                JSONObject()
+                    .put("network", "udp")
+                    .put("port", 443)
+                    .put("action", "reject")
             )
         }
         // VPN 主流量（TUN 与 2080）一律走当前选中节点

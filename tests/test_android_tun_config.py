@@ -1,0 +1,100 @@
+# -*- coding: utf-8 -*-
+"""Android TUN 配置不变式守卫。
+
+这里锁定的每一条都对应一次真机上的「连上就断网 / 数字不可信」：
+如果有人把其中一条改回去，CI 必须红，而不是等用户发现打不开再回头查。
+
+只做源码结构断言，不需要 Android SDK。
+"""
+import io
+import os
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+VPN = os.path.join(ROOT, "android", "app", "src", "main", "java", "com", "freeproxy", "app", "vpn")
+NET = os.path.join(ROOT, "android", "app", "src", "main", "java", "com", "freeproxy", "app", "net")
+
+
+def _read(base, name):
+    with io.open(os.path.join(base, name), encoding="utf-8") as f:
+        return f.read()
+
+
+def _cfg_body():
+    """buildFleetConfig 的函数体（到 buildOutbound 之前）。"""
+    src = _read(VPN, "SingBoxManager.kt")
+    start = src.index("private fun buildFleetConfig")
+    end = src.index("private fun buildOutbound")
+    return src[start:end]
+
+
+def test_sniff_before_hijack_dns():
+    """必须先嗅探出 dns 协议，hijack-dns 才可能命中。
+
+    少了 sniff，发往 10.0.2.1:53 的查询会被当普通 UDP 交给节点，
+    节点侧没有这个地址 → 全机域名解析失败 → DNS_PROBE_FINISHED_NO_INTERNET。
+    """
+    body = _cfg_body()
+    sniff = body.index('"sniff"')
+    hijack = body.index('"hijack-dns"')
+    assert sniff < hijack, "sniff 必须排在 hijack-dns 之前"
+
+
+def test_tun_address_is_ipv4_only():
+    """TUN 只挂 v4 地址：挂 v6 而节点是 v4，浏览器优先 v6 就一直转圈。"""
+    body = _cfg_body()
+    assert '.put("address", JSONArray().put("$TUN_IP/24"))' in body
+    assert "TUN_IPV6" not in body, "TUN 地址里不得再出现 IPv6"
+
+
+def test_default_domain_resolver_goes_through_node():
+    """域名必须经节点解析；指到系统解析器会拿到投毒 IP。"""
+    body = _cfg_body()
+    assert '"default_domain_resolver"' in body
+    assert '"dns-remote"' in body
+
+
+def test_ipv6_is_rejected_not_blackholed():
+    """v6 必须显式 reject：黑洞会让浏览器等到超时才回落 v4。"""
+    body = _cfg_body()
+    assert '.put("ip_version", 6)' in body
+    assert 'reject' in body
+
+
+def test_quic_rejected_to_force_tcp():
+    """SS/VLESS 的 UDP relay 普遍不通，QUIC 卡死比快速回 TCP 更糟。"""
+    body = _cfg_body()
+    assert '.put("network", "udp")' in body
+    assert '.put("port", 443)' in body
+
+
+def test_open_tun_always_reestablishes():
+    """内核每次重建 tun inbound 都会重新索取 fd，旧 fd 已失效，复用即黑洞。"""
+    src = _read(VPN, "ProxyVpnService.kt")
+    start = src.index("fun openTunForKernel")
+    body = src[start:start + 1200]
+    assert "tun?.close()" in body, "索取 fd 前必须先关掉旧 fd"
+    assert "establish()" in body
+
+
+def test_vpn_start_keeps_fleet():
+    """连接不得把常驻 fleet 缩成单节点，否则探测端口全部消失。"""
+    src = _read(VPN, "SingBoxManager.kt")
+    assert "fun ensureForVpn" in src
+    assert "fun ensureProbe" in src
+    # VPN 启动路径必须走 ensureForVpn
+    svc = _read(VPN, "ProxyVpnService.kt")
+    assert "ensureForVpn(fullProxy" in svc
+
+
+def test_measurements_never_fall_back_to_vpn_exit():
+    """测速 / 验证必须用节点自己的探测端口，绝不能落到 2080。
+
+    2080 是当前 VPN 出口：出口好则全部判活、出口坏则全部判死，
+    两种结论都和被测节点无关。
+    """
+    val = _read(NET, "ValidationTester.kt")
+    assert "probePortOrNull" in val
+    assert "未部署进内核" in val
+    speed = _read(NET, "SpeedTester.kt")
+    assert "probePortOrNull" in speed
+    assert "未部署进内核" in speed

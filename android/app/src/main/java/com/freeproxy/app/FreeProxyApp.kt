@@ -46,7 +46,7 @@ class FreeProxyApp : Application() {
         } else p
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             kotlinx.coroutines.withTimeoutOrNull(15_000) {
-                com.freeproxy.app.vpn.SingBoxManager.ensureRunning(full, this@FreeProxyApp)
+                com.freeproxy.app.vpn.SingBoxManager.ensureProbe(full, this@FreeProxyApp)
             } ?: false
         }
     }

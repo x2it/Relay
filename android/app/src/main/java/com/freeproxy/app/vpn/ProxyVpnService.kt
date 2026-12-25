@@ -181,7 +181,7 @@ class ProxyVpnService : VpnService() {
 
                 // 加密节点：先启动本地 sing-box，保证 DNS/TCP 都走加密出站
                 if (fullProxy.type.isEncryptedNode) {
-                    val ok = SingBoxManager.ensureRunning(fullProxy, this@ProxyVpnService)
+                    val ok = SingBoxManager.ensureForVpn(fullProxy, this@ProxyVpnService)
                     if (!ok) throw IllegalStateException(
                         "sing-box 启动失败: ${SingBoxManager.lastError ?: "未知错误"}")
                 }
@@ -219,6 +219,15 @@ class ProxyVpnService : VpnService() {
                     runTunLoop(newTun, appCtx)
                     return@launch
                 }
+                if (tun == null) {
+                    // 内核没有索取 tun fd：说明它仍在跑上一次「没有 tun 入站」的配置
+                    // （指纹相同，ensure 直接早退了）。停掉重载一次，让它真正建 tun。
+                    SingBoxManager.stop()
+                    if (!SingBoxManager.ensureForVpn(fullProxy, this@ProxyVpnService)) {
+                        throw IllegalStateException(
+                            "sing-box 启动失败: ${SingBoxManager.lastError ?: "未知错误"}")
+                    }
+                }
                 if (tun == null) throw IllegalStateException("TUN 未建立：sing-box 没有索取 tun fd")
                 startTrafficSync()
             }.onFailure { e ->
@@ -241,10 +250,11 @@ class ProxyVpnService : VpnService() {
      *  - 双栈地址都要挂，否则运营商的 IPv6 流量根本不进隧道。
      */
     fun openTunForKernel(): Int {
-        val existing = tun
-        if (existing != null && runCatching { existing.fileDescriptor.valid() }.getOrDefault(false)) {
-            return existing.fd
-        }
+        // 每次内核启动/重载 tun inbound 都会重新索取 fd，而它已经关掉了上一份。
+        // 旧实现「fd 还有效就直接复用」，重载后交回去的是已被关闭的描述符，
+        // 内核读写全部 EBADF —— 表现就是「连接着，但一个包也发不出去」。
+        runCatching { tun?.close() }
+        tun = null
         val mode = currentRouteMode
         // openTunForKernel 由内核（非主线程）回调，这里同步取一次偏好即可。
         val excluded = runCatching {
@@ -1032,7 +1042,7 @@ class ProxyVpnService : VpnService() {
         val type = proxy.type
         // 加密节点：走本地 sing-box mixed 入站（复用 HTTP CONNECT 隧道）
         if (type.isEncryptedNode) {
-            if (!SingBoxManager.ensureRunning(proxy, this)) {
+            if (!SingBoxManager.ensureProbe(proxy, this)) {
                 throw IllegalStateException(SingBoxManager.lastError ?: "sing-box 启动失败")
             }
             val localSock = Socket(JvmProxy.NO_PROXY)

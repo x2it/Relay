@@ -64,10 +64,14 @@ class SpeedTester(
                 if (!kernelGuard(p)) {
                     return TestResult(false, error = "内核启动失败，无法测速")
                 }
-                return doTestHttp(p, targetUrl, timeoutMs, downloadMaxBytes)
+                // 必须走这个节点自己的探测端口。经 2080 测的是当前 VPN 出口，
+                // 测出来的数字和被测节点毫无关系——那才是「速度列全是同一个值」的来源。
+                val port = com.freeproxy.app.vpn.SingBoxManager.probePortOrNull(p)
+                    ?: return TestResult(false, error = "未部署进内核（配置残缺），无法测速")
+                return doTestHttp(p, targetUrl, timeoutMs, downloadMaxBytes, port)
             }
         }
-        return doTestHttp(p, targetUrl, timeoutMs, downloadMaxBytes)
+        return doTestHttp(p, targetUrl, timeoutMs, downloadMaxBytes, null)
     }
 
     private suspend fun doTestHttp(
@@ -75,9 +79,10 @@ class SpeedTester(
         targetUrl: String,
         timeoutMs: Int,
         downloadMaxBytes: Long,
+        probePort: Int?,
     ): TestResult = withContext(Dispatchers.IO) {
         runCatching {
-            val client = OkHttpFactory.clientWithProxy(baseClient, p, timeoutMs)
+            val client = OkHttpFactory.clientWithProxy(baseClient, p, timeoutMs, probePort = probePort)
             val req = Request.Builder().url(targetUrl)
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36 Relay/1.0")
                 .header("Cache-Control", "no-cache")

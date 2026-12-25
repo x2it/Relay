@@ -25,9 +25,9 @@
 
 | 版本 | 平台 | 路径 | 当前版本 |
 |------|------|------|------|
-| Relay Desktop | Windows 桌面 | 根目录 | v3.7.2 | 修「连上就断网」：嗅探 + DNS 劫持、域名经节点解析、TUN 只挂 IPv4、智能模式不再漏 Google 段；流量按 UID 统计；签名固定可覆盖安装 |
+| Relay Desktop | Windows 桌面 | 根目录 | v3.7.3 | 修「连上就断网」：嗅探 + DNS 劫持、域名经节点解析、TUN 只挂 IPv4、智能模式不再漏 Google 段；流量按 UID 统计；签名固定可覆盖安装 |
 | v3.7.2 |
-| Relay Android | Android | `android/` | v3.7.2（源码版本） |
+| Relay Android | Android | `android/` | v3.7.3（源码版本） |
 
 ### 三端能力对照
 
@@ -127,10 +127,11 @@ pip install -r requirements.txt
 python main.py
 ```
 
-> 当前桌面版 **v3.7.2**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)，这里只放最近三版的一句话。
+> 当前桌面版 **v3.7.3**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)，这里只放最近三版的一句话。
 
 | 版本 | 一句话 |
 |---|---|
+| v3.7.3 | 连接与探测彻底分家：连接不再把内核缩成单节点、测速验证不再借 2080（当前出口）代测、tun fd 每次重建（不再复用失效 fd）、IPv6 与 QUIC 显式拒绝不再黑洞 |
 | v3.7.2 | 锁定的死节点两次失败即让位（不再让浏览器一直 ERR_TUNNEL_CONNECTION_FAILED）；开站自检移出 UI 线程（不再「未响应」）；Android 双栈 TUN 收编 IPv6 |
 | v3.7.2 | ① 覆盖安装后自动接管旧进程（旧程序占着单实例锁时结束它），界面版本号立刻是新的；② 安卓 libbox 默认编入 `with_gvisor`，TUN 入站才建得起来；③ tun 入站只在 VPN 服务运行时注入，探测不再被 `ProxyVpnService 未运行` 废掉 |
 | v3.6.3 | 写盘改原子写、系统代理强杀后可自愈、失败留痕（诊断第 7 节）；智能模式改「默认直连、境外才走节点」并双向兜底；检测/抓取可随时停止；不再弹黑色命令行窗口；exe 版本资源与界面同源 |
