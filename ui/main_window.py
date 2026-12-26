@@ -589,7 +589,7 @@ class MainWindow:
         self._vsep(row2)
         RoundedButton(row2, f"{Icon.CLEAR} 清理失效", command=self._on_clear_dead, kind="ghost").pack(side="left", padx=6)
         RoundedButton(row2, f"{Icon.DELETE} 删除选中", command=self._on_delete, kind="danger").pack(side="left", padx=6)
-        self.btn_sys_proxy = RoundedButton(row2, "系统代理：关（全机）", command=self._on_toggle_system_proxy, kind="soft")
+        self.btn_sys_proxy = RoundedButton(row2, "全机代理：关", command=self._on_toggle_system_proxy, kind="soft")
         self.btn_sys_proxy.pack(side="right", padx=(6, 0))
 
         # 进程可视化行
@@ -634,8 +634,7 @@ class MainWindow:
         self.home_upstream_lbl = self._over_rows["当前上游"][1]
         self.home_stats_lbl = self._over_rows["流量统计"][1]
 
-        self.home_tip = tk.Label(oi, text=("快速开始：抓取、验证、再连上。本机代理只管 127.0.0.1 这个端口，"
-                  "只有手动指向它的程序走；点右侧「系统代理」才让全机程序都走它"),
+        self.home_tip = tk.Label(oi, text="本机代理只管 127.0.0.1 这个端口；全机代理才让所有程序都走它",
                                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
                                  font=(FONT_FAMILY, FONT_SIZE - 1))
         self.home_tip.pack(anchor="w", pady=(14, 0))
@@ -864,10 +863,10 @@ class MainWindow:
                             borderwidth=0, selectcolor=theme.COLOR_PRIMARY)
         # 「锁定此节点」= 让浏览器走这个 IP：真测隧道 + 立刻切内核，
         # 与旧菜单里那个只改指针的「设为当前上游」是同一条语义，所以合并成一个。
-        self.menu.add_command(label="锁定此节点（用它上网）", command=self._lock_selected)
-        self.menu.add_command(label="解除锁定（回到自动）", command=self._unlock)
+        self.menu.add_command(label="用此节点上网", command=self._lock_selected)
+        self.menu.add_command(label="恢复自动选路", command=self._unlock)
         self.menu.add_command(label="单独验证", command=self._on_check_selected)
-        self.menu.add_command(label="复制 ip:port", command=self._copy_selected)
+        self.menu.add_command(label="复制地址", command=self._copy_selected)
         self.menu.add_separator()
         self.menu.add_command(label="删除", command=self._on_delete)
         return v
@@ -915,9 +914,39 @@ class MainWindow:
                 pass
 
     # ============ CONF 视图：设置入口 ============
+    def _scroll_host(self, parent):
+        """给一页内容套上纵向滚动容器，返回内容区 Frame。
+
+        配置页以前是死 Frame：窗口一矮，「关于」那张卡就被切掉、滚也滚不到。
+        抽成一个方法，谁的内容会长高就用它，不必再各写一遍 Canvas。
+        """
+        canvas = tk.Canvas(parent, bg=theme.COLOR_BG, highlightthickness=0, bd=0)
+        vsb = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        inner = tk.Frame(canvas, bg=theme.COLOR_BG)
+        holder = canvas.create_window((0, 0), window=inner, anchor="nw")
+
+        def _sync(_e=None):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+        def _on_configure(e):
+            canvas.itemconfigure(holder, width=e.width)
+
+        def _on_wheel(e):
+            canvas.yview_scroll(-1 if getattr(e, "delta", 0) > 0 else 1, "units")
+
+        inner.bind("<Configure>", _sync)
+        canvas.bind("<Configure>", _on_configure)
+        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            canvas.bind_all(seq, _on_wheel)
+        return inner
+
     def _build_view_conf(self, parent):
         v = tk.Frame(parent, bg=theme.COLOR_BG)
-        pad = tk.Frame(v, bg=theme.COLOR_BG)
+        body = self._scroll_host(v)
+        pad = tk.Frame(body, bg=theme.COLOR_BG)
         pad.pack(fill="both", expand=True, padx=16, pady=12)
 
         card = Card(pad)
@@ -980,12 +1009,11 @@ class MainWindow:
         tk.Label(ai, text="HTTP / HTTPS / SOCKS4 / SOCKS5 与 SS / VMess / VLESS / Trojan 统一调度",
                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(anchor="w", pady=(4, 0))
-        # 「可用」这个口径被问过两次：不是 ping 通，也不是「什么网页都能开」。
-        # 与其让人猜，不如在关于里写死一句话。
-        tk.Label(ai, text="「可用」= 能对 www.google.com:443 建立 HTTPS 隧道；具体某个网站能否打开，看「出口自检」",
+        # 口径解释（「可用」到底是什么意思、某站打不开怎么查）统一放帮助里，
+        # 关于卡只留身份信息：产品名、版本、协议范围、版权与源码。
+        tk.Label(ai, text="「可用」的口径与自检清单见帮助",
                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
-                 font=(FONT_FAMILY, FONT_SIZE - 1), justify="left",
-                 wraplength=560).pack(anchor="w", pady=(2, 0))
+                 font=(FONT_FAMILY, FONT_SIZE - 1)).pack(anchor="w", pady=(2, 0))
         foot = tk.Frame(ai, bg=theme.COLOR_CARD)
         foot.pack(anchor="w", pady=(10, 0))
         tk.Label(foot, text="©", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
@@ -1160,11 +1188,15 @@ class MainWindow:
                 tags.append("bad")
             if n % 2 == 1:
                 tags.append("alt")
-            proto = p.get("protocol", "http")
-            if p.get("alive") and (proto in ENCRYPTED_PROTOCOLS or p.get("https_ok")):
-                https_mark = "✓"
+            # 「可用」列说人话：是 / 否 / —（没测过）。
+            # ✓ 这种符号在中文表格里既不好读，也解释不了「✓ 到什么程度」。
+            if p.get("alive") and (p.get("protocol", "http") in ENCRYPTED_PROTOCOLS
+                                   or p.get("https_ok")):
+                https_mark = "是"
+            elif p.get("last_check"):
+                https_mark = "否"
             else:
-                https_mark = ""
+                https_mark = "—"
             self.tree.insert("", "end", iid=str(i), values=(
                 start + n + 1, p["ip"], p["port"],
                 proto_label(p.get("protocol", "http")), https_mark,
@@ -1623,18 +1655,15 @@ class MainWindow:
         m = tk.Menu(self.root, tearoff=0, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
                     activebackground=theme.COLOR_HOVER, activeforeground=theme.COLOR_TEXT,
                     bd=0, relief="flat", font=("Microsoft YaHei UI", 10))
-        info = store.snapshot_info()
-        label = ("一键复用（复用上次可用节点）" if info["fresh"] and info["count"]
-                 else "一键复用（抓取、验证、启动）")
-        m.add_command(label=label, command=self._on_oneshot)
+        m.add_command(label="一键复用", command=self._on_oneshot)
         m.add_command(label="重新抓取并验证", command=lambda: self._on_oneshot(force=True))
         m.add_separator()
         for label, url in oneshot_entries(self.settings):
             m.add_command(label=label, command=lambda u=url: self._open_site(u))
         m.add_command(label="编辑快捷站点…", command=self._edit_shortcuts)
         m.add_separator()
-        m.add_command(label="一键配置（开系统代理，全机生效）", command=self._on_quick_config)
-        m.add_command(label="一键恢复（关系统代理，回到默认）", command=self._on_quick_restore)
+        m.add_command(label="全机代理：接管", command=self._on_quick_config)
+        m.add_command(label="全机代理：还原直连", command=self._on_quick_restore)
         try:
             x = self.btn_oneshot.winfo_rootx()
             y = self.btn_oneshot.winfo_rooty() + self.btn_oneshot.winfo_height() + 4
@@ -2532,9 +2561,9 @@ class MainWindow:
     def _update_sys_proxy_btn(self):
         """系统代理按钮：配色全部来自 token，只按状态换 kind。"""
         if self.sys_proxy_mgr.is_applied:
-            self.btn_sys_proxy.rebuild("系统代理：开（全机）", kind="danger")
+            self.btn_sys_proxy.rebuild("全机代理：开", kind="danger")
         else:
-            self.btn_sys_proxy.rebuild("系统代理：关（全机）", kind="soft")
+            self.btn_sys_proxy.rebuild("全机代理：关", kind="soft")
 
     def _open_prefs(self, dialog_cls, restart_listener: bool = False):
         """打开一个配置域对话框并应用结果。
