@@ -287,6 +287,12 @@ def _set_window_icon(root: tk.Tk):
 
 def main():
     # 无界面自检：安装后验证这台机器能否真的出去（不进界面、不占单实例锁）
+    # `Relay.exe --version`：不用打开界面就能确认「手上这个 exe 是哪一版」。
+    # 覆盖安装后「界面没变」的疑问，最后都落在这句上。
+    if "--version" in sys.argv or "-V" in sys.argv:
+        print(f"{APP_NAME} {APP_VERSION}")
+        return
+
     if "--selftest" in sys.argv:
         from core import selftest
         sys.exit(selftest.main([a for a in sys.argv[1:] if a != "--selftest"]))
