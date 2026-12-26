@@ -89,7 +89,8 @@ def test_glyph_style_is_uniform():
 
 def test_web_page_uses_the_brand_file():
     html = (WEB / "index.html").read_text(encoding="utf-8")
-    assert 'href="favicon.svg"' in html
+    # 必须挂到 /ui 绝对路径：页面可能以 /ui（无尾斜杠）打开，相对路径会 404 成破图
+    assert '"/ui/favicon.svg"' in html
     assert "data:image/svg+xml" not in html.split("<head>")[1].split("</head>")[0], \
         "favicon 还是内联 data URI，会和品牌母版漂移"
     assert (WEB / "favicon.svg").is_file() and (WEB / "favicon-32.png").is_file()

@@ -4,7 +4,7 @@
 ![Version](https://img.shields.io/github/v/release/x2it/Relay)
 ![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)
 
-**能打开才算数 · 智能选路。** 抓取公开节点、分层验证、经本地 HTTP 代理或 VPN 隧道转发。Windows 桌面（Python + tkinter）、Web 控制台、Android（Kotlin + Compose）三端同源，知行工作室出品。
+**山高水长，总有去处。** 一切能打开的地方，都叫远方：抓取公开节点、分层验证、经本地代理或全机代理转发。Windows 桌面（Python + tkinter）、Web 控制台、Android（Kotlin + Compose）三端同源，知行工作室出品。
 
 **Relay** is a free proxy toolbox: fetch from open sources, validate in layers, forward through a local HTTP proxy or a VPN tunnel. Windows desktop, Web console and Android, one engine.
 
@@ -163,10 +163,11 @@ pip install -r requirements.txt
 python main.py
 ```
 
-> 当前桌面版 **v3.8.9**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)，这里只留最近三版。
+> 当前桌面版 **v3.9.0**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)，这里只留最近三版。
 
 | 版本 | 一句话 |
 |---|---|
+| v3.9.0 | 网页端修真 bug：PATCH 501、`/ui` 破图、点「最近打开」跳回控制台；帮助收成「?」并集中口径；安卓长按改底部操作单；定位语定稿「山高水长，总有去处」 |
 | v3.8.9 | 术语收口：出口 / 节点池 / 本地代理 / 全机代理 / 公开源各归一个词，顶栏「模式」改「分流」，动作名统一为「锁定 / 解锁」；`relay.route` 补齐四端；CLI 新增 `lock` / `unlock` / `route`；安卓提示条不再白底白字 |
 | v3.8.8 | 安卓补齐「锁定出口」：锁定后任何路径都不换节点，失效只复测这一条、不过就停在断开；锁定与自动挑互斥；断线重连优先锁定节点 |
 | v3.8.7 | 速度列出数的真根因是 SOCKS5 握手把「最多 n 字节」当「一定收满」；右键菜单与快速开始统一按主题上色；「用此节点上网」失败不再弹白框，改为写回该节点「否」并在状态行说明保持原出口 |

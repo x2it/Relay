@@ -332,6 +332,14 @@ function setView(name, push = true) {
   if (name === 'agent') loadAgent();
   if (name === 'extensions') loadExtensions();
   $('.scroll').scrollTop = 0;
+  // 手机上导航是横向滚动的：切到某个视图后把当前项带回可视区中间，
+  // 否则从「插件」切到「总览」时高亮项还停在屏幕外，看着像没切换。
+  const nav = $('.nav');
+  const active = $('.nav-item.active');
+  if (nav && active && nav.scrollWidth > nav.clientWidth + 1) {
+    const target = active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2;
+    nav.scrollTo({ left: Math.max(0, target), behavior: 'smooth' });
+  }
 }
 
 /* ---------------- 出口自检 ---------------- */
@@ -1269,8 +1277,19 @@ function bind() {
   });
 
   $('#drawerClose').onclick = () => { $('#drawer').hidden = true; };
+
+  // 帮助：一个「?」打开面板，Esc 关闭；按 "?" 也能开。
+  // 页面各处的解释性长句都收到了这里，主界面只留动作名。
+  const helpSheet = $('#helpSheet');
+  const openHelp = () => { if (helpSheet && !helpSheet.open) helpSheet.showModal(); };
+  if ($('#helpBtn')) $('#helpBtn').onclick = openHelp;
+  if ($('#helpClose')) $('#helpClose').onclick = () => helpSheet.close();
+  helpSheet && (helpSheet.onclick = e => { if (e.target === helpSheet) helpSheet.close(); });
+
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { $('#drawer').hidden = true; }
+    const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
+    if (e.key === '?' && !typing && !e.metaKey && !e.ctrlKey) { e.preventDefault(); openHelp(); }
     if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
       e.preventDefault();
       setView('nodes');

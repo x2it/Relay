@@ -89,6 +89,16 @@ def make_handler(app: ConsoleApp):
         def do_DELETE(self):  # noqa: N802
             self._dispatch("DELETE")
 
+        # PATCH / PUT 必须显式实现：BaseHTTPRequestHandler 默认对未实现的方法
+        # 直接回 501。前端「编辑订阅」「编辑公开源」用的就是 PATCH，
+        # 少了这两个方法，独立运行的控制台里一保存就是 501（桌面端走
+        # local_proxy 转发，反而是好的，所以这个坑只在 console 模式下出现）。
+        def do_PATCH(self):  # noqa: N802
+            self._dispatch("PATCH")
+
+        def do_PUT(self):  # noqa: N802
+            self._dispatch("PUT")
+
         def log_message(self, fmt, *args):  # 静音
             pass
 

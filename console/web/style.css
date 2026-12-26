@@ -88,6 +88,25 @@ code, .mono { font-family: var(--mono); font-size: .93em; }
 .mark .ico { stroke-width: 2; }
 .brand-mark { width: 22px; height: 22px; border-radius: 6px; flex: none; display: block; }
 .brand-name { font-weight: 650; letter-spacing: -.01em; font-size: 15.5px; }
+/* 定位语：只在大屏出现在品牌名右侧；窄屏让位给导航，宁可不显示也不折行 */
+.brand-line { font-size: 12px; color: var(--text-faint); letter-spacing: .02em; white-space: nowrap; }
+/* 帮助面板：<dialog> 居中浮层，窄屏自动收边 */
+.sheet { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface);
+         color: var(--text); padding: 0; width: min(560px, calc(100vw - 32px));
+         max-height: min(78vh, 640px); box-shadow: 0 24px 64px var(--shadow); }
+.sheet::backdrop { background: var(--overlay); opacity: .72; }
+.sheet-head { display: flex; align-items: center; justify-content: space-between;
+              padding: 16px 18px 12px; border-bottom: 1px solid var(--divider); }
+.sheet-head h3 { margin: 0; font-size: 15px; font-weight: 650; color: var(--text); }
+.sheet-body { padding: 14px 18px 18px; overflow: auto; max-height: calc(min(78vh, 640px) - 58px); }
+.sheet-lead { margin: 0 0 14px; font-size: 13px; color: var(--text-faint); letter-spacing: .02em; }
+.sheet-body h4 { margin: 14px 0 6px; font-size: 12.5px; font-weight: 600; color: var(--text-muted); }
+.sheet-body h4:first-of-type { margin-top: 0; }
+.sheet-body dl { margin: 0; display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 7px 12px; font-size: 13px; line-height: 1.55; }
+.sheet-body dt { color: var(--text); font-weight: 600; }
+.sheet-body dd { margin: 0; color: var(--text-muted); }
+.sheet-body ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; color: var(--text-muted); }
+.sheet-body code { font: 12px var(--mono); color: var(--text); }
 .ver {
   margin-left: auto; font-size: 10.5px; color: var(--text-faint);
   border: 1px solid var(--border); border-radius: var(--r-pill); padding: 1px 7px;
@@ -132,6 +151,10 @@ code, .mono { font-family: var(--mono); font-size: .93em; }
   backdrop-filter: blur(12px); z-index: 5; flex: none;
 }
 .titles { min-width: 0; }
+/* 页头右侧工具条：主题 / 刷新 / 帮助 + 运行时长与版本。
+   原来挂在侧栏底部，手机上一隐藏就全没了入口 —— 工具属于页头，不属于导航。 */
+.head-icons { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
+.head-icons .uptime { margin-left: 0; }
 .titles h1 { margin: 0; font-size: 18px; font-weight: 640; letter-spacing: -.015em; }
 .titles p { margin: 2px 0 0; font-size: 12.5px; color: var(--text-faint); }
 .top-actions { margin-left: auto; display: flex; align-items: center; gap: 9px; min-width: 0; }
@@ -530,7 +553,7 @@ input[type="checkbox"]:checked::after {
 /* 平板：侧栏收成图标条 */
 @media (max-width: 1080px) {
   .app { grid-template-columns: 68px minmax(0, 1fr); }
-  .brand-name, .ver, .nav-item .label, .uptime, .endpoint .mono { display: none; }
+  .brand-name, .brand-line, .ver, .nav-item .label, .uptime, .endpoint .mono { display: none; }
   .nav-item { justify-content: center; padding: 11px 0; }
   .sidebar { align-items: center; padding: 16px 8px; }
   .endpoint { justify-content: center; padding: 8px; }
@@ -567,6 +590,12 @@ input[type="checkbox"]:checked::after {
   .brand .brand-name { display: block; font-size: 14px; }
   .sidebar-foot { display: none; }
 
+  /* 8 个分段塞不满 390px，导航右侧加一道渐隐 —— 露出半截本身就是「还能滑」的提示 */
+  .nav {
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent);
+            mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent);
+  }
+
   /* 导航变成横向滚动的分段控件：整行可滑动，不换行、不压缩 */
   .nav {
     flex-direction: row; gap: 4px; flex: 1; min-width: 0;
@@ -579,8 +608,8 @@ input[type="checkbox"]:checked::after {
   .nav-item {
     flex: 0 0 auto;                 /* 不被压缩 */
     white-space: nowrap;            /* 文字不换行 */
-    padding: 8px 12px;
-    font-size: 13px;
+    padding: 8px 10px;
+    font-size: 12.5px;
     scroll-snap-align: start;
     border-radius: var(--r-pill);
     background: color-mix(in srgb, var(--text) 4%, transparent);
@@ -596,9 +625,11 @@ input[type="checkbox"]:checked::after {
   /* 内容区 */
   .main { min-height: 0; }
   .topbar {
-    flex-direction: column; align-items: stretch; gap: 10px;
-    padding: 12px 14px 10px;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+    gap: 8px 10px; padding: 12px 14px 10px;
   }
+  .head-icons { grid-column: 2; grid-row: 1; margin-left: 0; }
+  .top-actions { grid-column: 1 / -1; grid-row: 2; }
   .titles h1 { font-size: 17px; }
   .titles p { font-size: 12px; }
   .top-actions {
@@ -606,6 +637,8 @@ input[type="checkbox"]:checked::after {
     grid-template-columns: repeat(auto-fit, minmax(120px, minmax(0, 1fr))); gap: 8px;
   }
   .top-actions .btn { width: 100%; height: var(--size-control-touch); }
+  /* 图标按钮（刷新 / 帮助）在手机上保持方形触控目标，不铺满整格 */
+  .top-actions .icon-btn { width: var(--size-control-touch); height: var(--size-control-touch); justify-self: end; }
   .top-actions .task-chip { grid-column: 1 / -1; justify-content: center; }
   /* 演示数据标识独占一行：它挤在按钮旁边会让人以为是按钮的一部分 */
   .top-actions .demo-chip { grid-column: 1 / -1; justify-self: start; }
@@ -978,4 +1011,17 @@ input[type="checkbox"]:checked::after {
 
   /* 对外供应：地址更长，说明单独一行且允许换行 */
   .share-body .src-row .meta { white-space: normal; overflow-wrap: anywhere; }
+}
+
+/* 移动端修正补丁：本文件里同一批选择器在桌面段之后还会再声明一次
+   （.go-bar .input 在 780 行附近），特异性相同、位置更靠后，会把上面的
+   移动端规则顶掉 —— 表现就是手机上输入框被挤成三个字符宽。
+   规则统一放在文件末尾，靠后即生效。 */
+@media (max-width: 720px) {
+  .go-bar { flex-wrap: wrap; }
+  .go-bar .input { flex: 1 1 100%; height: var(--size-control-touch); }
+  .go-bar .btn { flex: 1 1 auto; height: var(--size-control-touch); }
+  /* 接入方式：手机上一列读，两列会把每段压成一行几个字 */
+  .migrate { grid-template-columns: minmax(0, 1fr); }
+  .mig-item { padding: 12px 13px; }
 }

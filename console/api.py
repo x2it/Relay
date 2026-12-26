@@ -590,9 +590,22 @@ class ConsoleApp:
                body: bytes = b"", headers: Optional[Dict[str, str]] = None,
                peer: Optional[str] = None) -> Response:
         headers = headers or {}
+        # 尾斜杠归一：/ui 必须 301 到 /ui/。
+        # 否则页面里的相对资源（favicon.svg、icons.svg）会按 / 目录解析成
+        # /favicon.svg → 404，表现为「Web 端 logo 破图、标签页没图标」。
+        if path in ("/ui", "/console"):
+            return Response(b"", 301, "text/plain; charset=utf-8",
+                            [("Location", path + "/")])
+        # 浏览器默认会自己来要 /favicon.ico，缺了它标签页就是空白占位
+        if path == "/favicon.ico":
+            try:
+                with open(os.path.join(WEB_DIR, "favicon.svg"), "rb") as f:
+                    return Response(f.read(), 200, "image/svg+xml")
+            except OSError:
+                return Response(b"", 404, "text/plain; charset=utf-8")
         # 统一挂载前缀：无论经桌面 local_proxy 还是独立 console 启动，
         # 前端一律使用 /ui/...，此处剥离前缀后路由到同一份静态资源与能力接口。
-        while path == "/ui" or path.startswith("/ui/"):
+        while path.startswith("/ui/"):
             path = path[3:] or "/"
         if path.startswith("/api/") and not self._auth_ok(query, headers, peer):
             return json_res({"error": "unauthorized",

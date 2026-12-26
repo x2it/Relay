@@ -29,9 +29,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -61,6 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.freeproxy.app.R
@@ -438,82 +442,100 @@ fun ProxyListScreen(
         }
     }
 
-    // 长按操作菜单
+    // 长按操作单：底部弹出、动作竖排。
+    //
+    // 旧实现是 AlertDialog 里横排 5 个 TextButton（取消/测速/锁定/选中/删除）：
+    // 窄屏上挤成一排、都能被拇指误触，而「删除」还和「锁定」同色同区。
+    // 现在把动作分层：常态动作在上、删除单独一条分隔线下的危险区、取消单独一行，
+    // 每个动作右侧带一句说明，长按之后不用猜它会做什么。
     actionTarget?.let { target ->
-        AlertDialog(
+        ModalBottomSheet(
             onDismissRequest = { actionTarget = null },
-            confirmButton = {},
-            title = { Text("代理操作", color = OnSurface, fontWeight = FontWeight.SemiBold) },
-            text = {
-                Column {
-                    target.latencyMs?.let {
-                        Text("延迟：${it}ms", color = OnSurfaceDim, fontSize = 12.sp)
-                        Spacer(Modifier.height(4.dp))
+            containerColor = Surface3,
+            contentColor = OnSurface,
+            dragHandle = { BottomSheetDefaults.DragHandle(color = Outline) },
+        ) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 2.dp)) {
+                    Text(
+                        target.display(),
+                        color = OnSurface,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val facts = buildList {
+                        target.latencyMs?.let { add("延迟 ${it}ms") }
+                        if (target.workCount + target.failCount > 0) {
+                            add("成功 ${target.workCount} · 失败 ${target.failCount}")
+                        }
+                        if (state.lockedId == target.id) add("出口已锁定")
                     }
-                    Text("代理：${target.display()}", color = OnSurfaceDim, fontSize = 12.sp)
-                    if (target.workCount + target.failCount > 0) {
-                        Spacer(Modifier.height(4.dp))
-                        Text("历史测试：成功 ${target.workCount} 次 / 失败 ${target.failCount} 次",
-                            color = OnSurfaceDim, fontSize = 12.sp)
+                    if (facts.isNotEmpty()) {
+                        Text(
+                            facts.joinToString(" · "),
+                            color = OnSurfaceDim,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 3.dp),
+                        )
                     }
                 }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { actionTarget = null }) {
-                        Text("取消", color = OnSurfaceDim)
-                    }
-                    TextButton(onClick = {
-                        onTestOne(target); actionTarget = null
-                    }) { Text("测速", color = Seed) }
-                    if (state.lockedId == target.id) {
-                        TextButton(onClick = {
-                            onUnlock(); actionTarget = null
-                            scope.launch {
-                                snackbarHostState.showSnackbar(
-                                    message = "已解锁 · 连接前重新挑最快",
-                                    withDismissAction = true,
-                                )
-                            }
-                        }) { Text("解锁", color = Seed) }
-                    } else {
-                        TextButton(onClick = {
-                            onLock(target); actionTarget = null
-                            scope.launch {
-                                snackbarHostState.showSnackbar(
-                                    message = "已锁定 ${target.display()} · 出口固定",
-                                    withDismissAction = true,
-                                )
-                            }
-                        }) { Text("锁定", color = Seed) }
-                    }
-                    TextButton(onClick = {
-                        onSelect(target)
-                        actionTarget = null
+                Spacer(Modifier.height(6.dp))
+
+                if (state.lockedId == target.id) {
+                    SheetAction("解锁", "回到自动选路，切到最快的出口") {
+                        onUnlock(); actionTarget = null
                         scope.launch {
                             snackbarHostState.showSnackbar(
-                                message = "已选中 ${target.display()}",
-                                withDismissAction = true,
-                            )
+                                message = "已解锁 · 自动选路", withDismissAction = true)
                         }
-                    }) { Text("选中", color = Seed) }
-                    TextButton(onClick = {
-                        actionTarget = null
-                        onDelete(target)
+                    }
+                } else {
+                    SheetAction("锁定", "出口固定为这一座，不再自动切换") {
+                        onLock(target); actionTarget = null
                         scope.launch {
-                            val r = snackbarHostState.showSnackbar(
-                                message = "已删除 1 条",
-                                actionLabel = "撤销",
-                                withDismissAction = true,
-                            )
-                            if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) {
-                                onAddBack(target)
-                            }
+                            snackbarHostState.showSnackbar(
+                                message = "已锁定 ${target.display()} · 出口固定",
+                                withDismissAction = true)
                         }
-                    }) { Text("删除", color = Bad) }
+                    }
                 }
-            },
-        )
+                SheetAction("选中", "本次连接用它，不改变锁定状态") {
+                    onSelect(target); actionTarget = null
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            message = "已选中 ${target.display()}", withDismissAction = true)
+                    }
+                }
+                SheetAction("测速", "只测这一座，结果直接写回列表") {
+                    onTestOne(target); actionTarget = null
+                }
+
+                HorizontalDivider(
+                    color = Outline.copy(alpha = 0.7f),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                )
+                SheetAction("删除", "从列表移除，可在提示条上撤销", color = Bad) {
+                    actionTarget = null
+                    onDelete(target)
+                    scope.launch {
+                        val r = snackbarHostState.showSnackbar(
+                            message = "已删除 1 条", actionLabel = "撤销", withDismissAction = true)
+                        if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                            onAddBack(target)
+                        }
+                    }
+                }
+
+                TextButton(
+                    onClick = { actionTarget = null },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                ) {
+                    Text("取消", color = OnSurfaceDim)
+                }
+            }
+        }
     }
 
     if (showClearConfirm) {
@@ -1243,4 +1265,31 @@ private fun TDivider() {
             .height(0.5.dp)
             .background(Outline.copy(alpha = 0.3f))
     )
+}
+
+/**
+ * 操作单里的一行：左边动作名，右边一句「它会做什么」。
+ * 危险动作用 Bad 色单独传色，不靠位置让用户猜。
+ */
+@Composable
+private fun SheetAction(
+    label: String,
+    hint: String? = null,
+    color: Color = OnSurface,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = color, fontSize = 15.sp)
+        if (!hint.isNullOrBlank()) {
+            Spacer(Modifier.width(10.dp))
+            Text(hint, color = OnSurfaceDim, fontSize = 12.sp, maxLines = 1,
+                 overflow = TextOverflow.Ellipsis)
+        }
+    }
 }

@@ -38,6 +38,10 @@ BANNED = {
     "锁定上游": "锁定出口",
     "上游节点": "出口节点",
     "当前上游": "当前出口",
+    # 三个开关（分流 / 隐私 / 选路）都曾被叫「模式」，顶栏那个现在叫「分流」。
+    # 短语级禁掉，避免又把它们混成一句「三种模式」。
+    "顶栏模式": "顶栏「分流」",
+    "三种模式": "分流三档",
 }
 
 # 例外：这些位置说禁词是**对的**（解释句、DNS 概念、注释本身）
@@ -122,8 +126,8 @@ def test_same_action_same_verb_across_surfaces():
         encoding="utf-8").read()
     web = open(os.path.join(ROOT, "console/web/app.js"), encoding="utf-8").read()
     # 动作名只有两个字：锁定 / 解锁，四端一字不差
-    assert 'Text("锁定"' in android
-    assert 'Text("解锁"' in android
+    assert 'SheetAction("锁定"' in android
+    assert 'SheetAction("解锁"' in android
     assert "锁定" in web and "解锁" in web
     assert 'label="锁定"' in desk
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 
 import pytest
 
@@ -143,3 +144,16 @@ def test_cli_has_lock_and_route_shortcuts():
     assert "node" in lock_opts
     route_opts = {s.dest for s in table["route"]._actions}
     assert "set" in route_opts
+
+
+def test_console_server_implements_patch():
+    """独立控制台必须实现 PATCH / PUT。
+
+    BaseHTTPRequestHandler 对没写 do_* 的方法一律 501，而网页「编辑订阅」
+    「编辑公开源」发的正是 PATCH —— 少了它，界面上点保存就是 501，
+    桌面端因为走 local_proxy 转发反而看不出问题。
+    """
+    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            "console/server.py"), encoding="utf-8").read()
+    for method in ("GET", "POST", "PATCH", "PUT", "DELETE"):
+        assert f"do_{method}" in src, f"控制台服务缺 do_{method}，该方法会 501"

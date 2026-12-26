@@ -29,13 +29,25 @@ def test_missing_url_is_explained(app):
     assert "url" in r.body.decode().lower()
 
 
-def test_default_mode_does_not_rewrite_html(app):
-    """没接通时不返回"改写过的页面"，而是说清楚缺什么。"""
+def test_default_mode_degrades_honestly(app):
+    """没接通时只有两种结果，且都必须自报家门。
+
+    ① 服务端经出口真取到了 → 200 + `rewrite-readonly`，页面顶部有「只读模式」横幅；
+    ② 取不到 → 502，写明缺出口，不再把用户送回控制台首页。
+
+    以前是第三种：直接吐一页「回控制台」，用户以为链接写错了。
+    """
     r = _go(app, {"url": ["https://example.com/"]})
     body = r.body.decode()
-    assert r.status == 200
-    assert "还没选好出口" in body
-    assert "mode=text" in body          # 给一条可用的退路，而不是死胡同
+    if r.status == 200:
+        assert dict(r.headers).get("X-Relay-Webproxy") == "rewrite-readonly"
+        assert "只读模式" in body
+    else:
+        assert r.status == 502
+        assert "没取回来" in body
+        # 必须给出真实的下一步，而不是只留一句"去控制台"
+        assert "节点" in body or "接通" in body
+        assert "回控制台" in body
 
 
 def test_redirect_when_egress_ready(app):

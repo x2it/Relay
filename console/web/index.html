@@ -5,9 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0F1216">
-<title>Relay · 控制台 · 2026 知行工作室（w3b.pub）</title>
-<link rel="icon" type="image/svg+xml" href="favicon.svg">
-<link rel="alternate icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<title>Relay · 山高水长，总有去处</title>
+<link rel="icon" type="image/svg+xml" href="/ui/favicon.svg">
+<link rel="apple-touch-icon" href="/ui/favicon-32.png">
+<link rel="alternate icon" type="image/png" sizes="32x32" href="/ui/favicon-32.png">
 <!-- 样式由 tools/gen_tokens.py 内联注入 -->
 <!-- relay-css:start -->
 <style>
@@ -221,6 +222,25 @@ code, .mono { font-family: var(--mono); font-size: .93em; }
 .mark .ico { stroke-width: 2; }
 .brand-mark { width: 22px; height: 22px; border-radius: 6px; flex: none; display: block; }
 .brand-name { font-weight: 650; letter-spacing: -.01em; font-size: 15.5px; }
+/* 定位语：只在大屏出现在品牌名右侧；窄屏让位给导航，宁可不显示也不折行 */
+.brand-line { font-size: 12px; color: var(--text-faint); letter-spacing: .02em; white-space: nowrap; }
+/* 帮助面板：<dialog> 居中浮层，窄屏自动收边 */
+.sheet { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface);
+         color: var(--text); padding: 0; width: min(560px, calc(100vw - 32px));
+         max-height: min(78vh, 640px); box-shadow: 0 24px 64px var(--shadow); }
+.sheet::backdrop { background: var(--overlay); opacity: .72; }
+.sheet-head { display: flex; align-items: center; justify-content: space-between;
+              padding: 16px 18px 12px; border-bottom: 1px solid var(--divider); }
+.sheet-head h3 { margin: 0; font-size: 15px; font-weight: 650; color: var(--text); }
+.sheet-body { padding: 14px 18px 18px; overflow: auto; max-height: calc(min(78vh, 640px) - 58px); }
+.sheet-lead { margin: 0 0 14px; font-size: 13px; color: var(--text-faint); letter-spacing: .02em; }
+.sheet-body h4 { margin: 14px 0 6px; font-size: 12.5px; font-weight: 600; color: var(--text-muted); }
+.sheet-body h4:first-of-type { margin-top: 0; }
+.sheet-body dl { margin: 0; display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 7px 12px; font-size: 13px; line-height: 1.55; }
+.sheet-body dt { color: var(--text); font-weight: 600; }
+.sheet-body dd { margin: 0; color: var(--text-muted); }
+.sheet-body ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; color: var(--text-muted); }
+.sheet-body code { font: 12px var(--mono); color: var(--text); }
 .ver {
   margin-left: auto; font-size: 10.5px; color: var(--text-faint);
   border: 1px solid var(--border); border-radius: var(--r-pill); padding: 1px 7px;
@@ -265,6 +285,10 @@ code, .mono { font-family: var(--mono); font-size: .93em; }
   backdrop-filter: blur(12px); z-index: 5; flex: none;
 }
 .titles { min-width: 0; }
+/* 页头右侧工具条：主题 / 刷新 / 帮助 + 运行时长与版本。
+   原来挂在侧栏底部，手机上一隐藏就全没了入口 —— 工具属于页头，不属于导航。 */
+.head-icons { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
+.head-icons .uptime { margin-left: 0; }
 .titles h1 { margin: 0; font-size: 18px; font-weight: 640; letter-spacing: -.015em; }
 .titles p { margin: 2px 0 0; font-size: 12.5px; color: var(--text-faint); }
 .top-actions { margin-left: auto; display: flex; align-items: center; gap: 9px; min-width: 0; }
@@ -663,7 +687,7 @@ input[type="checkbox"]:checked::after {
 /* 平板：侧栏收成图标条 */
 @media (max-width: 1080px) {
   .app { grid-template-columns: 68px minmax(0, 1fr); }
-  .brand-name, .ver, .nav-item .label, .uptime, .endpoint .mono { display: none; }
+  .brand-name, .brand-line, .ver, .nav-item .label, .uptime, .endpoint .mono { display: none; }
   .nav-item { justify-content: center; padding: 11px 0; }
   .sidebar { align-items: center; padding: 16px 8px; }
   .endpoint { justify-content: center; padding: 8px; }
@@ -700,6 +724,12 @@ input[type="checkbox"]:checked::after {
   .brand .brand-name { display: block; font-size: 14px; }
   .sidebar-foot { display: none; }
 
+  /* 8 个分段塞不满 390px，导航右侧加一道渐隐 —— 露出半截本身就是「还能滑」的提示 */
+  .nav {
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent);
+            mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent);
+  }
+
   /* 导航变成横向滚动的分段控件：整行可滑动，不换行、不压缩 */
   .nav {
     flex-direction: row; gap: 4px; flex: 1; min-width: 0;
@@ -712,8 +742,8 @@ input[type="checkbox"]:checked::after {
   .nav-item {
     flex: 0 0 auto;                 /* 不被压缩 */
     white-space: nowrap;            /* 文字不换行 */
-    padding: 8px 12px;
-    font-size: 13px;
+    padding: 8px 10px;
+    font-size: 12.5px;
     scroll-snap-align: start;
     border-radius: var(--r-pill);
     background: color-mix(in srgb, var(--text) 4%, transparent);
@@ -729,9 +759,11 @@ input[type="checkbox"]:checked::after {
   /* 内容区 */
   .main { min-height: 0; }
   .topbar {
-    flex-direction: column; align-items: stretch; gap: 10px;
-    padding: 12px 14px 10px;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+    gap: 8px 10px; padding: 12px 14px 10px;
   }
+  .head-icons { grid-column: 2; grid-row: 1; margin-left: 0; }
+  .top-actions { grid-column: 1 / -1; grid-row: 2; }
   .titles h1 { font-size: 17px; }
   .titles p { font-size: 12px; }
   .top-actions {
@@ -739,6 +771,8 @@ input[type="checkbox"]:checked::after {
     grid-template-columns: repeat(auto-fit, minmax(120px, minmax(0, 1fr))); gap: 8px;
   }
   .top-actions .btn { width: 100%; height: var(--size-control-touch); }
+  /* 图标按钮（刷新 / 帮助）在手机上保持方形触控目标，不铺满整格 */
+  .top-actions .icon-btn { width: var(--size-control-touch); height: var(--size-control-touch); justify-self: end; }
   .top-actions .task-chip { grid-column: 1 / -1; justify-content: center; }
   /* 演示数据标识独占一行：它挤在按钮旁边会让人以为是按钮的一部分 */
   .top-actions .demo-chip { grid-column: 1 / -1; justify-self: start; }
@@ -1112,6 +1146,19 @@ input[type="checkbox"]:checked::after {
   /* 对外供应：地址更长，说明单独一行且允许换行 */
   .share-body .src-row .meta { white-space: normal; overflow-wrap: anywhere; }
 }
+
+/* 移动端修正补丁：本文件里同一批选择器在桌面段之后还会再声明一次
+   （.go-bar .input 在 780 行附近），特异性相同、位置更靠后，会把上面的
+   移动端规则顶掉 —— 表现就是手机上输入框被挤成三个字符宽。
+   规则统一放在文件末尾，靠后即生效。 */
+@media (max-width: 720px) {
+  .go-bar { flex-wrap: wrap; }
+  .go-bar .input { flex: 1 1 100%; height: var(--size-control-touch); }
+  .go-bar .btn { flex: 1 1 auto; height: var(--size-control-touch); }
+  /* 接入方式：手机上一列读，两列会把每段压成一行几个字 */
+  .migrate { grid-template-columns: minmax(0, 1fr); }
+  .mig-item { padding: 12px 13px; }
+}
 </style>
 <!-- relay-css:end -->
 </head>
@@ -1141,6 +1188,7 @@ input[type="checkbox"]:checked::after {
 <symbol id="i-filter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path fill="none" d="M4,5 L20,5 L14.5,12 L14.5,19 L9.5,17 L9.5,12 Z" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path fill="none" d="M3 12h18"/><path fill="none" d="M12 3c2.5 3 2.5 15 0 18"/><path fill="none" d="M12 3c-2.5 3-2.5 15 0 18"/></symbol>
 <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+<symbol id="i-help" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path fill="none" d="M9.6 9.3a2.5 2.5 0 1 1 3.6 2.3c-.7.4-1.1 1-1.1 1.8v.2"/><path fill="none" d="M12 16.8v.2"/></symbol>
 <symbol id="i-import" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path fill="none" d="M12 3v12"/><path fill="none" d="m7 10 5 5 5-5"/><path fill="none" d="M4 20h16"/></symbol>
 <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path fill="none" d="M12 11v5"/><path fill="none" d="M12 7.6v.4"/></symbol>
 <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path fill="none" d="m12 3 9 5-9 5-9-5 9-5Z"/><path fill="none" d="m3 13 9 5 9-5"/></symbol>
@@ -1178,7 +1226,7 @@ input[type="checkbox"]:checked::after {
 <script>
 <!-- relay-icons:start -->
 /* 由 tools/gen_tokens.py 生成，请勿手改。图标名清单与 sprite 一一对应。 */
-window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chevron-right", "close", "compass", "copy", "discover", "dot-bad", "dot-ok", "download", "edit", "export", "file", "file-json", "filter", "globe", "grid", "import", "info", "layers", "link", "lock", "moon", "more-vert", "notification", "play", "plus", "power", "puzzle", "qr", "refresh", "save", "search", "send", "settings", "share", "shield", "signal", "speed", "stop", "sun", "tab-home", "tab-proxies", "tab-settings", "timer", "trash", "unlock", "upload", "warning"];
+window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chevron-right", "close", "compass", "copy", "discover", "dot-bad", "dot-ok", "download", "edit", "export", "file", "file-json", "filter", "globe", "grid", "help", "import", "info", "layers", "link", "lock", "moon", "more-vert", "notification", "play", "plus", "power", "puzzle", "qr", "refresh", "save", "search", "send", "settings", "share", "shield", "signal", "speed", "stop", "sun", "tab-home", "tab-proxies", "tab-settings", "timer", "trash", "unlock", "upload", "warning"];
 <!-- relay-icons:end -->
 </script>
 
@@ -1201,8 +1249,9 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
   <aside class="sidebar">
     <div class="brand">
       <!-- 品牌标记直接用 favicon.svg：同一份文件，永远不会和桌面/安卓漂移 -->
-      <img class="brand-mark" src="favicon.svg" alt="Relay" width="22" height="22">
+      <img class="brand-mark" src="/ui/favicon.svg" alt="Relay" width="22" height="22">
       <span class="brand-name">relay</span>
+      <span class="brand-line">山高水长，总有去处</span>
     </div>
 
     <nav class="nav" role="tablist">
@@ -1221,16 +1270,7 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
         <span class="dot" id="statusDot"></span>
         <span class="mono" id="endpoint">127.0.0.1:8888</span>
       </div>
-      <div class="foot-row">
-        <button class="icon-btn" id="themeBtn" title="切换主题" aria-label="切换主题">
-          <svg class="ico sm" aria-hidden="true"><use href="#i-moon"></use></svg>
-        </button>
-        <button class="icon-btn" id="refreshBtn" title="刷新数据" aria-label="刷新数据">
-          <svg class="ico sm" aria-hidden="true"><use href="#i-refresh"></use></svg>
-        </button>
-        <span class="uptime" id="uptime"></span>
-        <span class="ver" id="verChip" title="版本"></span>
-      </div>
+      <!-- 主题 / 刷新 / 帮助已经搬到页头：手机上侧栏整体隐藏，放在这里等于没有入口 -->
       <a class="brand-sign" href="https://w3b.pub/" target="_blank" rel="noreferrer"
          title="2026 知行工作室 · 打开 w3b.pub">2026 知行工作室 · w3b.pub</a>
     </div>
@@ -1241,6 +1281,19 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
       <div class="titles">
         <h1 id="pageTitle">总览</h1>
         <p id="pageSub">节点池健康度与快速开始</p>
+      </div>
+      <div class="head-icons">
+        <span class="uptime" id="uptime"></span>
+        <span class="ver" id="verChip" title="版本"></span>
+        <button class="icon-btn" id="themeBtn" title="切换主题" aria-label="切换主题">
+          <svg class="ico sm" aria-hidden="true"><use href="#i-moon"></use></svg>
+        </button>
+        <button class="icon-btn" id="refreshBtn" title="刷新数据" aria-label="刷新数据">
+          <svg class="ico sm" aria-hidden="true"><use href="#i-refresh"></use></svg>
+        </button>
+        <button class="icon-btn" id="helpBtn" title="帮助" aria-label="帮助">
+          <svg class="ico sm" aria-hidden="true"><use href="#i-help"></use></svg>
+        </button>
       </div>
       <div class="top-actions">
         <div class="chip demo-chip" id="demoChip" hidden title="当前是演示数据，不是真实节点">演示数据</div>
@@ -1623,6 +1676,44 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
     </div>
   </main>
 </div>
+
+<dialog class="sheet" id="helpSheet" aria-labelledby="helpTitle">
+  <div class="sheet-head">
+    <h3 id="helpTitle">帮助</h3>
+    <button class="icon-btn" id="helpClose" aria-label="关闭"><svg class="ico sm" aria-hidden="true"><use href="#i-close"></use></svg></button>
+  </div>
+  <div class="sheet-body">
+    <p class="sheet-lead">一切能打开的地方，都叫远方</p>
+    <h4>三个开关各管什么</h4>
+    <dl>
+      <dt>本地代理</dt><dd>只在本机开一个 <code>127.0.0.1:8888</code> 端口，谁主动指向它谁才走。浏览器装 SwitchyOmega 或系统网络设置里填它。</dd>
+      <dt>全机代理</dt><dd>接管这台机器的系统代理，所有程序都走。它依赖本地代理，所以点它会先把本地代理起起来。</dd>
+      <dt>分流</dt><dd>智能：国内直连、海外走代理；全局：全部走代理；直连：不经过任何节点。</dd>
+    </dl>
+
+    <h4>「锁定」是什么意思</h4>
+    <ul>
+      <li>锁定后出口固定在所选节点，不再自动换。有些平台要求同一出口 IP，换得太勤会触发风控。</li>
+      <li>解锁就回到自动选路：随时切到最快的那座——日常上网、看视频更合适。</li>
+      <li>只上上网、不在乎 IP 是否变化，就保持解锁；登录、支付、后台这类对稳定性敏感的，先锁定。</li>
+    </ul>
+
+    <h4>两个指标怎么读</h4>
+    <ul>
+      <li><b>延迟</b>：建 HTTPS 隧道（含 DNS 与握手）的耗时，越小越跟手。</li>
+      <li><b>速度</b>：经该节点下载 256 KB 的实测值。两者互不换算。</li>
+      <li><b>可用</b>：对 <code>www.google.com:443</code> 能建起 TLS 才算可用；某座节点显示可用，不代表每个站点都能开。</li>
+    </ul>
+
+    <h4>打不开怎么查</h4>
+    <ul>
+      <li>全都不通：先看可用节点是不是 0，再确认本地代理在运行。</li>
+      <li>国外不通、国内能开：可用节点都挂了，或锁定的那座太慢，解锁等自动切换。</li>
+      <li>国内不通：分流改成「智能」，或到配置里恢复默认直连域名。</li>
+      <li><code>localhost</code> / <code>192.168.x.x</code> 打不开：确认分流为「智能」，本机地址默认直连。</li>
+    </ul>
+  </div>
+</dialog>
 
 <div id="toasts" class="toasts"></div>
 

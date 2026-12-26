@@ -8,7 +8,8 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk, messagebox, filedialog
 
-from config import (APP_VERSION, BRAND_NAME, BRAND_REPO, BRAND_SITE, BRAND_TAGLINE,
+from config import (APP_VERSION, BRAND_NAME, BRAND_REPO, BRAND_SITE, BRAND_SUBTAGLINE,
+                    BRAND_TAGLINE,
                     BRAND_URL, FONT_FAMILY, FONT_SIZE,
                     MODE_LABELS,
                     theme)
@@ -305,8 +306,10 @@ class MainWindow:
         for it in (self.nav_home, self.nav_list, self.nav_conf):
             it.pack(side="left", padx=6)
 
-        # 帮助 / 退出（常驻 ghost 样式，不抢戏但始终可见）
-        RoundedButton(top, "帮助", command=self._open_help, kind="ghost").pack(
+        # 帮助 / 退出：帮助收成一个「?」，页面少一个长词，动作本身是通用认知。
+        # 「?」= 全部口径解释（可用怎么算、锁定是什么、打不开怎么查），
+        # 顶栏与各页不再摆解释性句子。
+        RoundedButton(top, "?", command=self._open_help, kind="ghost").pack(
             side="right", padx=(6, 0), pady=9)
         RoundedButton(top, "退出", command=self.quit_app, kind="ghost").pack(
             side="right", padx=(2, 0), pady=9)
@@ -1003,6 +1006,8 @@ class MainWindow:
         SectionTitle(ai, "关于").pack(anchor="w", pady=(0, 8))
         tk.Label(ai, text=BRAND_TAGLINE, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
                  font=(FONT_FAMILY, FONT_SIZE + 1)).pack(anchor="w")
+        tk.Label(ai, text=BRAND_SUBTAGLINE, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
+                 font=(FONT_FAMILY, FONT_SIZE)).pack(anchor="w", pady=(2, 0))
         tk.Label(ai, text=f"版本 {APP_VERSION}  ·  本地优先，节点与令牌只存在这台机器上",
                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(anchor="w")
@@ -2523,29 +2528,50 @@ class MainWindow:
         self.status.set("local", f"本地代理 {self.settings['local_host']}:{self.settings['local_port']} 未运行")
 
     def _on_toggle_system_proxy(self):
-        """切换系统代理（两阶段提交：必须本地代理在运行）。"""
+        """全机代理开关：一个按钮做完两步，用户不需要知道"端口上得先有人听"。
+
+        为什么会有顺序：全机代理干的事就是把 Windows 系统代理指向
+        `127.0.0.1:port`。这个端口要是没人监听，所有程序的请求就会打到死端口、
+        直接被拒——全机断网。所以「先有本地代理，再改系统代理」不是多余的规矩，
+        而是这件事本身的物理前提（Clash / v2rayN 内部也是这个顺序）。
+
+        但前提归前提，**不该让用户自己去凑**：点「全机代理」时先自动起监听、
+        确认端口真的能收连接，再接系统代理；任何一步不成就停在这一步、
+        在状态行说清楚原因，并且保证系统代理没被改动（不会留下指向死端口的状态）。
+        """
         if self.sys_proxy_mgr.is_applied:
-            # 关闭
             self.sys_proxy_mgr.restore()
             self._update_sys_proxy_btn()
-            self.status.set("local", "代理已关闭 · 流量直连")
+            self.status.set("local", "全机代理：关 · 流量直连")
+            self.status.set("keepalive", "浏览器已不再经过本地端口")
+            return
+
+        host = self.settings["local_host"]
+        port = int(self.settings["local_port"])
+
+        # 第一步：端口上必须真的有人听（没有就顺手起来，不弹框问用户）
+        if not self.server or not getattr(self.server, "_running", False):
+            self.status.set("keepalive", "正在启动本地代理…")
+            self._start_server()
+            if not self.server or not getattr(self.server, "_running", False):
+                self.status.set("keepalive", f"本地代理没起来（{host}:{port}），全机代理未改动")
+                self.status.set("local", "全机代理：关 · 本地代理未运行")
+                return
+
+        # 第二步：没有可用出口时全机也等于断网，如实拦下
+        alive = sum(1 for p in self.proxies if store.usable(p))
+        if alive == 0:
+            self.status.set("keepalive", "没有可用出口：先抓取节点并验证，再开全机代理")
+            return
+
+        # 第三步：接系统代理（内部会用 host:port 真连一次做握手确认）
+        if self.sys_proxy_mgr.enable(host, port):
+            self._update_sys_proxy_btn()
+            self.status.set("local", f"全机代理：开 · 全机程序走 {host}:{port}")
+            self.status.set("keepalive", "浏览器零配置即可用，点「恢复」随时还原")
         else:
-            # 开启：必须先有本地代理 + 可用出口
-            if not self.server or not self.server._running:
-                ui_notify.warn("无法开启", "请先启动本地代理（点「启动本地代理」）")
-                return
-            alive = sum(1 for p in self.proxies if store.usable(p))
-            if alive == 0:
-                ui_notify.warn("无法开启", "没有可用代理，请先「抓取节点」再「验证全部」")
-                return
-            host = self.settings["local_host"]
-            port = self.settings["local_port"]
-            ok = self.sys_proxy_mgr.enable(host, port)
-            if ok:
-                self._update_sys_proxy_btn()
-                self.status.set("local", f"代理已开启 · 浏览器走 {host}:{port}")
-            else:
-                ui_notify.error("开启失败", f"无法连接 {host}:{port}，本地代理可能未就绪")
+            self.status.set("keepalive", f"接管失败：{host}:{port} 连不上，系统代理保持原样")
+            self._update_sys_proxy_btn()
 
     def _on_emergency_restore(self):
         """紧急恢复网络：关闭系统代理 + 恢复原值 + 重置所有相关状态。"""

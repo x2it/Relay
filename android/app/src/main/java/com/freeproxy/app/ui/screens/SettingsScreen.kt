@@ -362,6 +362,19 @@ fun SettingsScreen(
             GroupHeader("关于")
             TNav("内核自检", "初始化 sing-box 内核 · 输出环境状态", { showKernelCheck = true })
             TNav("日志与诊断", "崩溃堆栈 · 内核日志 · 一键导出", { showCrashLog = true })
+            // 定位语与桌面顶栏、Web 品牌区同一句；副标只在关于页出现
+            Text(
+                "山高水长，总有去处",
+                fontSize = 13.sp,
+                color = OnSurface,
+                modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+            )
+            Text(
+                "一切能打开的地方，都叫远方",
+                fontSize = 11.sp,
+                color = OnSurfaceDim,
+                modifier = Modifier.padding(start = 4.dp, top = 1.dp),
+            )
             Text(
                 "Relay v${com.freeproxy.app.BuildConfig.VERSION_NAME} · 本地代理客户端",
                 fontFamily = FontFamily.Monospace,

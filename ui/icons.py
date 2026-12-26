@@ -72,4 +72,4 @@ def icon(name: str, size: int = 20):
         return None
 
 
-ICON_NAMES = ['activity', 'block', 'bot', 'check', 'chevron-down', 'chevron-right', 'close', 'compass', 'copy', 'discover', 'dot-bad', 'dot-ok', 'download', 'edit', 'export', 'file', 'file-json', 'filter', 'globe', 'grid', 'import', 'info', 'layers', 'link', 'lock', 'moon', 'more-vert', 'notification', 'play', 'plus', 'power', 'puzzle', 'qr', 'refresh', 'save', 'search', 'send', 'settings', 'share', 'shield', 'signal', 'speed', 'stop', 'sun', 'tab-home', 'tab-proxies', 'tab-settings', 'timer', 'trash', 'unlock', 'upload', 'warning']
+ICON_NAMES = ['activity', 'block', 'bot', 'check', 'chevron-down', 'chevron-right', 'close', 'compass', 'copy', 'discover', 'dot-bad', 'dot-ok', 'download', 'edit', 'export', 'file', 'file-json', 'filter', 'globe', 'grid', 'help', 'import', 'info', 'layers', 'link', 'lock', 'moon', 'more-vert', 'notification', 'play', 'plus', 'power', 'puzzle', 'qr', 'refresh', 'save', 'search', 'send', 'settings', 'share', 'shield', 'signal', 'speed', 'stop', 'sun', 'tab-home', 'tab-proxies', 'tab-settings', 'timer', 'trash', 'unlock', 'upload', 'warning']

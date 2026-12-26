@@ -32,23 +32,73 @@ PRESETS = [
 ]
 
 
-def _error_page(msg: str, url: str) -> Response:
+def _error_page(msg: str, url: str, hint: str = "") -> Response:
+    """取数失败时的独立页面。
+
+    以前这里一开口就是「回控制台」，用户在网页页里点「最近打开」，
+    结果被送回了控制台首页——看起来像链接写错，其实是"没接通"。
+    现在说清是哪个环节不通，并把返回做成浏览器上一页/控制台两个真链接。
+    """
     html = f"""<!doctype html><meta charset="utf-8">
-<title>Relay 取数失败</title>
-<style>body{{margin:0;min-height:100vh;display:grid;place-items:center;
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay · 这个页面没取回来</title>
+<style>body{{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;
 background:#0f1117;color:#e8e8ee;font:14px/1.7 -apple-system,Segoe UI,Roboto,sans-serif}}
-.card{{max-width:560px;padding:28px 30px;border:1px solid rgba(255,255,255,.1);
+.card{{max-width:560px;padding:26px 28px;border:1px solid rgba(255,255,255,.1);
 border-radius:16px;background:rgba(255,255,255,.03)}}
 h1{{font-size:16px;margin:0 0 10px;color:#ff8f8f}}
 code{{color:#a596ff;word-break:break-all}}
-a{{color:#8ab4ff;text-decoration:none}}</style>
+a{{color:#8ab4ff;text-decoration:none}}
+p{{margin:8px 0;color:#b9bfd0}}
+.row{{margin-top:16px;display:flex;gap:14px;flex-wrap:wrap}}</style>
 <div class="card"><h1>这个页面没取回来</h1>
 <p><code>{core_web._attr_escape(url)}</code></p>
 <p>{core_web._attr_escape(msg)}</p>
-<p style="opacity:.6">常见原因：当前没有可用节点 / 节点被墙 / 站点要求登录。回
-<a href="/ui#nodes">控制台</a> 验证一批节点再来。</p>
-<p><a href="/ui">← 返回控制台</a></p></div>"""
+{f'<p style="opacity:.75">{core_web._attr_escape(hint)}</p>' if hint else ''}
+<div class="row"><a href="/ui/">回控制台</a>
+<a href="javascript:history.back()">返回上一页</a></div></div>"""
     return Response(html.encode("utf-8"), 502, "text/html; charset=utf-8")
+
+
+
+
+
+def _shell_page(url: str, inner: str) -> str:
+    """只读模式的外壳：一条自己的横幅 + 一个 iframe 装站点内容。
+
+    这样做的好处是三方互不打扰：横幅不受站点 CSS 影响，站点也拿不到我们的样式，
+    而且刷新/返回都只影响 iframe 内的文档。
+    """
+    from html import escape as _esc
+    from urllib.parse import urlsplit as _us
+    host = _us(url).netloc or url
+    return (
+        "<!doctype html><html lang=zh-CN><head><meta charset=utf-8>"
+        "<meta name=viewport content='width=device-width,initial-scale=1'>"
+        "<title>" + _esc(host) + " · 只读模式</title>"
+        "<style>"
+        "html,body{margin:0;height:100%;background:#0C0E12;color:#EDEFF2;"
+        "font:13.5px/1.5 -apple-system,Segoe UI,Roboto,'PingFang SC','Microsoft YaHei',sans-serif}"
+        "header{display:flex;gap:10px;align-items:center;flex-wrap:wrap;"
+        "padding:9px 14px;background:#1b1f2a;border-bottom:1px solid rgba(255,255,255,.12)}"
+        ".dot{width:7px;height:7px;border-radius:50%;background:#E0A03E;flex:none}"
+        ".who{color:#A0A8B3;font-size:12.5px;max-width:46vw;overflow:hidden;"
+        "text-overflow:ellipsis;white-space:nowrap}"
+        "a{color:#8ab4ff;text-decoration:none}"
+        "a:hover{text-decoration:underline}"
+        ".sp{margin-left:auto}"
+        "iframe{display:block;width:100%;height:calc(100% - 44px);border:0;background:#fff}"
+        "@media (max-width:560px){.who{max-width:38vw}iframe{height:calc(100% - 62px)}}"
+        "</style></head><body>"
+        "<header><span class=dot></span>"
+        "<span class=who title='" + _esc(url) + "'>" + _esc(host) + "</span>"
+        "<span>只读模式：样式与脚本已简化</span>"
+        "<a class=sp href='" + _esc(url) + "' target=_blank rel=noreferrer>打开原站</a>"
+        "<a href='/ui/'>控制台</a></header>"
+        "<iframe src='" + _esc(inner) + "' referrerpolicy=no-referrer "
+        "sandbox='allow-same-origin allow-popups'></iframe>"
+        "</body></html>"
+    )
 
 
 def apply(ctx, config):
@@ -128,11 +178,43 @@ p{{margin:8px 0;color:#b9bfd0}}</style>
 
         # 默认：不代管页面。改写 HTML 只能拿到一个没有样式和脚本的骨架，
         # 现代站点全是 JS + 相对路径资源，越改越乱；正确做法是让浏览器直连。
-        if not _ready():
-            return _home_page(url)
-        return Response(b"", 302, "text/plain; charset=utf-8",
-                        [("Location", url), ("X-Relay-Webproxy", "redirect"),
-                         ("Cache-Control", "no-store")])
+        if _ready():
+            return Response(b"", 302, "text/plain; charset=utf-8",
+                            [("Location", url), ("X-Relay-Webproxy", "redirect"),
+                             ("Cache-Control", "no-store")])
+
+        # 浏览器没有经 Relay（系统代理没开 / 没接管）时，302 到原站等于把用户
+        # 送到一个打不开的地址，还会让人以为链接坏了。这里改成"服务端代取"：
+        # 由 Relay 经出口把页面取回来，能读就先读，读不到才如实说没接通。
+        r = web.fetch(url)
+        if not r.ok:
+            return _error_page(
+                r.error or "取不到内容", url,
+                "这个页面需要经节点取回：先在控制台「节点」里验证出一批可用节点，"
+                "或在桌面端接上全机代理后再打开。")
+        if 300 <= r.status < 400 and r.headers.get("location"):
+            from urllib.parse import quote as _q, urljoin
+            target = urljoin(url, r.headers["location"])
+            return Response(b"", 302, "text/plain; charset=utf-8",
+                            [("Location", "/ui/go?url=" + _q(target, safe=""),
+                              ("Cache-Control", "no-store"))])
+        if core_web._is_html(r.content_type):
+            html = web.rewrite_html(r.text, url)
+            frame = (c["query"].get("frame") or [""])[0] == "1"
+            if frame:
+                # 内容层：只有站点自己的 HTML，不再往别人的 DOM 里塞任何东西
+                return Response(html.encode("utf-8"), 200, "text/html; charset=utf-8",
+                                [("X-Relay-Webproxy", "rewrite-readonly")])
+            # 外壳层：横幅是我们自己的界面，放在 iframe 外面。
+            # 之前把横幅注入站点 DOM，被站点 `div{width:600px;margin:8% auto}`
+            # 一类全局规则套成一张居中的白卡，跑到正文中间（example.com 就是），
+            # 换自定义标签、加 !important 都只是和对方的 CSS 打架，不划算。
+            from urllib.parse import quote as _quote
+            shell = _shell_page(url, "/ui/go?url=" + _quote(url, safe="") + "&frame=1")
+            return Response(shell.encode("utf-8"), 200, "text/html; charset=utf-8",
+                            [("X-Relay-Webproxy", "rewrite-readonly")])
+        ctype = r.content_type or "application/octet-stream"
+        return Response(r.body, r.status, ctype, [("X-Relay-Webproxy", "raw")])
 
     def go_raw(c):
         url = _url(c)
