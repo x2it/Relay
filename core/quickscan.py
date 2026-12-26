@@ -73,6 +73,8 @@ def sample(nodes: List[Dict], limit: int = SAMPLE_LIMIT,
 
     picked: List[Dict] = []
     order = sorted(buckets, key=lambda p: -len(buckets[p]))
+    if limit is not None and limit <= 0:      # 0 = 不限，全量快筛
+        limit = sum(len(v) for v in buckets.values()) or 1
     while len(picked) < limit and any(buckets[p] for p in order):
         for proto in order:
             if buckets[proto] and len(picked) < limit:
@@ -87,12 +89,16 @@ def encrypted_count(nodes: List[Dict]) -> int:
 
 # ------------------------------------------------------------------ 探测
 def _default_probe(node: Dict, timeout: float = PROBE_TIMEOUT) -> bool:
-    """直接开 CONNECT 隧道并读 TLS 数据 —— 与浏览器要的东西一致。"""
+    """直接开 CONNECT 隧道并读 TLS 数据 —— 与浏览器要的东西一致。
+
+    证书被中间人换掉的节点在这里也要判否：快筛的结论必须与「验证」同口径，
+    否则快筛说「有戏」、点开浏览器一片红色告警。
+    """
     from core import checker
     try:
-        ok, _latency = checker._test_connect_tunnel(
+        ok, _latency, cert, _detail = checker._test_connect_tunnel(
             node, "www.google.com", 443, timeout=timeout)
-        return bool(ok)
+        return bool(ok) and cert != checker.CERT_BAD
     except Exception:
         return False
 
@@ -106,7 +112,12 @@ def scan(nodes: List[Dict], budget_s: float = BUDGET_S,
     `probe` 可注入（测试/离线演示），默认实现就是真的开隧道。
     """
     probe = probe or (lambda n: _default_probe(n, timeout=timeout))
+    probe_able = sum(1 for n in (nodes or [])
+                     if str(n.get("protocol") or "").lower() in QUICK_PROTOCOLS)
     picked = sample(nodes, limit=limit)
+    # 「抽样」与「全量」是在说事实：抽到的就是这个池子里所有能直连探测的节点时，
+    # 再说「抽样」会让人以为还有没测的。
+    sampled_all = bool(picked) and len(picked) >= probe_able
     started = time.time()
     result: Dict = {
         "verdict": VERDICT_EMPTY,
@@ -120,6 +131,7 @@ def scan(nodes: List[Dict], budget_s: float = BUDGET_S,
         "elapsed_s": 0.0,
         "budget_s": float(budget_s),
         "partial": False,
+        "sampled_all": sampled_all,
         "advice": "",
     }
     if not picked:
@@ -181,15 +193,16 @@ def advice_for(verdict: str, info: Optional[Dict] = None) -> str:
     https_ok = info.get("https_ok", 0)
     skipped = info.get("encrypted_skipped", 0)
     partial = "（预算到点，样本未跑完）" if info.get("partial") else ""
+    scope = "全量" if info.get("sampled_all") else "抽样"
     if verdict == VERDICT_OK:
-        return (f"抽样 {probed} 个有 {https_ok} 个能开 HTTPS{partial}；"
+        return (f"{scope} {probed} 个有 {https_ok} 个能开 HTTPS{partial}；"
                 f"可以继续全量验证，或直接用已通过的节点")
     if verdict == VERDICT_HTTP_ONLY:
-        return (f"抽样 {probed} 个只通明文 HTTP、开不了 HTTPS{partial}；"
+        return (f"{scope} {probed} 个只通明文 HTTP、开不了 HTTPS{partial}；"
                 f"这批节点打不开 Google，建议导入自己的订阅")
     if verdict == VERDICT_NONE:
         tail = f"，另有 {skipped} 个加密节点未快筛" if skipped else ""
-        return (f"抽样 {probed} 个全部连不上{tail}{partial}；"
+        return (f"{scope} {probed} 个全部连不上{tail}{partial}；"
                 f"今天免费池没戏，别再等全量验证，导入订阅更快")
     if verdict == VERDICT_EMPTY:
         if skipped:
@@ -201,6 +214,7 @@ def advice_for(verdict: str, info: Optional[Dict] = None) -> str:
 
 def summary_text(result: Dict) -> str:
     """一行摘要，进度条/命令行/网页共用。"""
-    return (f"{result.get('label', '')} · 抽样 {result.get('probed', 0)}"
+    word = "全量" if result.get("sampled_all") else "抽样"
+    return (f"{result.get('label', '')} · {word} {result.get('probed', 0)}"
             f" · 可用 {result.get('https_ok', 0)}"
             f" · {result.get('elapsed_s', 0)}s")

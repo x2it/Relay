@@ -7,6 +7,7 @@ from tkinter import ttk, messagebox
 
 from config import (FONT_FAMILY, FONT_SIZE, PROTOCOL_LABELS,
                     theme, APP_NAME)
+from core import detection as DETECTION
 from ui.style import RoundedButton, RelayEntry, DialogTitle, Select
 from ui import theme_service
 
@@ -133,17 +134,36 @@ class ListenDialog(_PrefsDialog):
 
 
 class RoutingDialog(_PrefsDialog):
-    """验证与选路：什么样的节点算合格。"""
+    """验证与选路：测哪些、什么样的节点算合格、失效后换不换。"""
 
     TITLE = "验证与选路"
-    SUBTITLE = "决定哪些节点会被选中、失效后是否自动换"
+    SUBTITLE = "决定哪些节点要重测、哪些算合格、失效后是否自动换"
     TIP = NL.join([
+        "检测范围：「只测待测」只测没测过或 10 分钟内没测过的；「全部重测」不看新鲜度，一条不留。",
+        "快筛样本：抓完先抽这么多个试开隧道，填 0 就是不抽样、全部试一遍（更慢，结论更硬）。",
         "延迟上限与速度下限是准入门槛：超过上限或低于下限的节点不会被选为出口。",
-        "改完对下一次选路即生效，不需要重启代理。",
+        "改完对下一次检测与选路即生效，不需要重启代理。",
     ])
-    SIZE = "580x360"
+    SIZE = "600x486"
+
+    ROLE_LABELS = {DETECTION.SCOPE_PENDING: DETECTION.LABELS[DETECTION.SCOPE_PENDING],
+                   DETECTION.SCOPE_ALL: DETECTION.LABELS[DETECTION.SCOPE_ALL]}
+    LABEL_ROLES = {v: k for k, v in ROLE_LABELS.items()}
 
     def _build(self, g, s):
+        scope_row = self._row_index
+        tk.Label(g, text="检测范围", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
+                 font=(FONT_FAMILY, FONT_SIZE)).grid(
+            row=scope_row, column=0, sticky="w", pady=7, padx=(0, 12))
+        cur = DETECTION.scope_of(s)
+        self.scope_var = tk.StringVar(value=self.ROLE_LABELS[cur])
+        Select(g, textvariable=self.scope_var,
+               values=[self.ROLE_LABELS[DETECTION.SCOPE_PENDING],
+                       self.ROLE_LABELS[DETECTION.SCOPE_ALL]], width=12).grid(
+            row=scope_row, column=1, sticky="w", pady=7)
+        self._row_index += 1
+        self.sample_var = tk.StringVar(value=str(DETECTION.sample_of(s)))
+        self._field("快筛样本 (个)", self.sample_var)
         self.max_lat_var = tk.StringVar(value=str(s.get("max_latency_ms", 3000)))
         self.min_spd_var = tk.StringVar(value=str(s.get("min_speed_kbps", 0)))
         self.auto_var = tk.IntVar(value=1 if s.get("auto_switch", True) else 0)
@@ -160,11 +180,17 @@ class RoutingDialog(_PrefsDialog):
         try:
             max_lat = int(self.max_lat_var.get())
             min_spd = float(self.min_spd_var.get())
+            sample = int(self.sample_var.get())
         except ValueError:
-            raise ValueError("延迟上限需为整数毫秒，速度下限需为数字")
+            raise ValueError("延迟上限需为整数毫秒，速度下限与快筛样本需为数字")
         if max_lat <= 0 or min_spd < 0:
             raise ValueError("延迟上限需大于 0，速度下限不能为负")
+        if sample < 0 or sample > DETECTION.SAMPLE_MAX:
+            raise ValueError(f"快筛样本需在 0（不限）到 {DETECTION.SAMPLE_MAX} 之间")
+        scope = self.LABEL_ROLES.get(self.scope_var.get(), DETECTION.SCOPE_PENDING)
         return {
+            "check_scope": scope,
+            "quick_sample": DETECTION.normalize_sample(sample),
             "max_latency_ms": max_lat,
             "min_speed_kbps": min_spd,
             "auto_switch": bool(self.auto_var.get()),
@@ -1307,6 +1333,9 @@ class HelpDialog(tk.Toplevel):
          "  256 KB 的实测速度。两个指标、两种测法，不互相换算\n"
          "· 「可用」列写「是」= 这座节点能对 www.google.com:443 建起 HTTPS 隧道；\n"
          "  「否」= 测过但打不开；「—」= 还没测过。某个具体网站能不能开看「诊断 · 出口自检」\n"
+         "· 检测范围：「验证待测」只测 10 分钟内没测过的（省时间）；要一条不留地重测，\n"
+         "  点它旁边的「全部重测」。默认用哪种、快筛抽多少个，在「配置 · 验证与选路」里改；\n"
+         "  快筛样本填 0 = 不抽样，全部试一遍\n"
          "· 每天点一次「快速开始」刷新：免费节点失效率高\n"
          "· 点窗口右上角关闭只是收进托盘（加速继续），不是退出；\
 要从托盘双击唤回，或用顶栏「退出」真退出\n"

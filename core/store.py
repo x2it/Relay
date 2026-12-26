@@ -189,6 +189,11 @@ def load_settings() -> Dict:
         "max_latency_ms": 3000,
         "min_speed_kbps": 0,
         "mode": "smart",           # global / smart / direct
+        # 检测范围：pending 只测没测过或过期（可用性 10 分钟）的；all 全部重测。
+        # 口径与措辞的唯一真源在 core/detection.py。
+        "check_scope": "pending",
+        # 快筛样本上限（个）；0 = 不限，全量快筛
+        "quick_sample": 160,
         "direct_domains": list(DIRECT_DOMAINS_CN),   # 直连域名清单
         "proxy_domains": list(PROXY_DOMAINS),         # 强制代理清单
     }

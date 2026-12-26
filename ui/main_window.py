@@ -23,11 +23,12 @@ from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog, ShortcutD
 from core import shortcuts as core_shortcuts
 from core import sorting
 from core import store, fetcher, checker, session, geoip
+from core import detection as DETECTION
 from core import state as runtime_state
 from core.local_proxy import LocalProxyServer, ProxyRotator, SystemProxyManager
 from core.protocols import (UI_PROTOCOL_ORDER, PROTOCOL_LABELS, ENCRYPTED_PROTOCOLS,
                             proto_label)
-from config import STATUS_LABELS, STATUS_HINT
+from config import STATUS_HINT, STATUS_LABELS
 
 
 def oneshot_entries(settings) -> list:
@@ -75,39 +76,39 @@ def _host_of(url: str) -> str:
 # 右键菜单里「恢复自动选路」的固定索引：启用状态按索引改，不按文案改
 MENU_ITEM_RESTORE = 1
 
-COLUMNS = ("idx", "ip", "port", "protocol", "https", "country",
+COLUMNS = ("idx", "ip", "port", "protocol", "https", "cert", "country",
            "latency", "speed", "source", "last_check")
 COL_HEADERS = {
     "idx": "#", "ip": "IP 地址", "port": "端口", "protocol": "协议",
-    "https": "可用", "country": "国家",
+    "https": "可用", "cert": "证书", "country": "国家",
     "latency": "延迟", "speed": "速度",
     "source": "来源", "last_check": "最后检测",
 }
 # 表头与单元格必须同一个对齐方式：表头默认居中、单元格按列左右对齐，
 # 看起来就是「有的居中、有的左对齐」。文本列一律左对齐、数字列右对齐、
 # 「可用」这种单字符标记居中——表头跟着走，视觉上才是一条线。
-SORTABLE = ("idx", "ip", "port", "protocol", "https", "country",
+SORTABLE = ("idx", "ip", "port", "protocol", "https", "cert", "country",
             "latency", "speed", "source", "last_check")
 
 COL_ANCHOR = {
     "idx": "e", "ip": "w", "port": "e", "protocol": "w", "https": "center",
-    "country": "w", "latency": "e", "speed": "e", "source": "w", "last_check": "w",
+    "cert": "center", "country": "w", "latency": "e", "speed": "e", "source": "w", "last_check": "w",
 }
 
 COL_WIDTH = {
-    "idx": 42, "ip": 236, "port": 62, "protocol": 96, "https": 52,
+    "idx": 42, "ip": 236, "port": 62, "protocol": 96, "https": 52, "cert": 56,
     "country": 62, "latency": 72, "speed": 88,
     "source": 120, "last_check": 112,
 }
 # 列宽是"权重 + 最小宽度"，实际宽度按窗口算（见 _fit_columns）：
 # 固定像素的后果是窗口一变就横向溢出，右侧列被挤出可视区，看起来像"错位"。
 COL_MIN = {
-    "idx": 34, "ip": 160, "port": 52, "protocol": 78, "https": 44,
+    "idx": 34, "ip": 160, "port": 52, "protocol": 78, "https": 44, "cert": 46,
     "country": 50, "latency": 62, "speed": 66,
     "source": 76, "last_check": 96,
 }
 COL_WEIGHT = {
-    "idx": 0.5, "ip": 3.6, "port": 0.8, "protocol": 1.3, "https": 0.7,
+    "idx": 0.5, "ip": 3.4, "port": 0.8, "protocol": 1.3, "https": 0.7, "cert": 0.7,
     "country": 0.8, "latency": 1.0, "speed": 1.0,
     "source": 1.4, "last_check": 1.4,
 }
@@ -116,22 +117,14 @@ _PAGE_SIZE = 200          # 列表一页多少行：一次性插 3 万行 Treevi
 COL_STRETCH = {"source"}
 
 
-def _status_text(p):
-    """状态列五态（窄列短式）：HTTPS / 仅 HTTP / 证书异常 / 不可用 / 未检测。
-
-    判据：HTTPS＝隧道内已读到目标站 TLS **且** 证书可信。证书被替换的节点
-    单列一态：它能建隧道、能收到字节，但浏览器会拦成「连接不是专用连接」，
-    混进「不可用」会让人以为只是节点慢。
-    """
-    if store.cert_bad(p):
-        return STATUS_LABELS["unsafe"]
-    if not p.get("last_check"):
-        return STATUS_LABELS["untested"]
-    if store.usable(p):
-        return STATUS_LABELS["https"]
-    if store.http_only(p):
-        return STATUS_LABELS["http_only"]
-    return STATUS_LABELS["dead"]
+def _cert_mark(p):
+    """证书列：是（可信）/ 否（被替换，浏览器会拦）/ —（还没判过）。"""
+    state = p.get("cert")
+    if state == "ok":
+        return "是"
+    if state == "bad":
+        return "否"
+    return "—"
 
 
 def _latency_text(p):
@@ -256,6 +249,7 @@ class MainWindow:
         root.bind("<Control-Q>", lambda _e: self.quit_app())
         self._busy = False
         self._check_cancel = threading.Event()  # 验证取消标志：点"取消验证"后 set
+        self._check_scope_label = ""            # 本轮验证范围（待测 / 全部重测）
         self._sort_key = None      # 当前排序列: ip/port/latency/speed
         self._sort_desc = False    # 降序？
         # 规则引擎（智能分流）
@@ -269,10 +263,14 @@ class MainWindow:
         self._restore_session()
         self._refresh_table()
         self._update_status_bar()
-        # 启动时显示已加载代理数
+        # 启动时显示已加载代理数，并说清下一次点验证会测多少（范围可见，不靠猜）
         if self.proxies:
             n = store.tally(self.proxies)
-            self.prog_lbl.configure(text=f"已加载 {n['total']} 个节点 · {n['usable']} 个可用")
+            todo = DETECTION.counts(self.proxies)
+            extra = "" if DETECTION.scope_of(self.settings) == DETECTION.SCOPE_ALL \
+                else f" · 待测 {todo['pending']}"
+            self.prog_lbl.configure(
+                text=f"已加载 {n['total']} 个节点 · {n['usable']} 个可用{extra}")
         # 启动即拉起本地代理监听，省去手动点「启动本地代理」
         self._auto_start_proxy()
 
@@ -524,7 +522,9 @@ class MainWindow:
         self._update_sys_proxy_btn()
         # 刷新 4 个核心按钮颜色
         self.btn_fetch.rebuild(f"{Icon.FETCH} 抓取节点", kind="soft")
-        self.btn_check.rebuild(f"{Icon.CHECK} 验证全部", kind="soft")
+        self.btn_check.rebuild(
+                f"{Icon.CHECK} {DETECTION.button_label(DETECTION.scope_of(self.settings))}",
+                kind="soft")
         self.btn_oneshot.rebuild(f"{Icon.ONESHOT} 快速开始 ▾", kind="primary")
         self.btn_toggle.rebuild(
             (f"{Icon.STOP} 停止本地代理" if self.server and self.server.is_running()
@@ -565,8 +565,18 @@ class MainWindow:
         self.btn_fetch = RoundedButton(row1, f"{Icon.FETCH} 抓取节点", command=self._on_fetch,
                                        kind="soft")
         self.btn_fetch.pack(side="left", padx=(0, 6))
-        self.btn_check = RoundedButton(row1, f"{Icon.CHECK} 验证全部", command=self._on_check_btn_click, kind="soft")
-        self.btn_check.pack(side="left", padx=6)
+        # 验证放一个小组：主按钮按设置走（待测 / 全部），旁边常驻「全部重测」，
+        # 想立刻一条不留地重测不用先进配置。范围设为「全部重测」时这个副按钮
+        # 自动收起——两个按钮做同一件事只会让人犹豫点哪个。
+        self._check_group = tk.Frame(row1, bg=theme.COLOR_CARD)
+        self._check_group.pack(side="left")
+        self.btn_check = RoundedButton(self._check_group, f"{Icon.CHECK} 验证待测",
+                                       command=self._on_check_btn_click, kind="soft")
+        self.btn_check.pack(side="left", padx=(0, 6))
+        self.btn_recheck = RoundedButton(self._check_group, "全部重测",
+                                         command=self._on_recheck_all, kind="ghost")
+        self.btn_recheck.pack(side="left", padx=(0, 6))
+        self._sync_check_buttons()
         self._vsep(row1)
         self.btn_oneshot = RoundedButton(row1, f"{Icon.ONESHOT} 快速开始 ▾",
                                          command=self._show_oneshot_menu)
@@ -574,19 +584,21 @@ class MainWindow:
         self._vsep(row1)
         self.btn_toggle = RoundedButton(row1, f"{Icon.START} 启动本地代理", command=self._on_toggle_server)
         self.btn_toggle.pack(side="left", padx=6)
-        RoundedButton(row1, "诊断", command=self._open_diagnostic, kind="ghost").pack(side="left", padx=6)
-        self.btn_console = RoundedButton(row1, "控制台", command=self._open_console, kind="ghost")
-        self.btn_console.pack(side="left", padx=6)
-
+        # 诊断 / 控制台是「工具」，不是主流程：放到第二行。第一行只留
+        # 抓取 → 验证 → 快速开始 → 启动本地代理 这条主线，窗口窄到 1024 也不挤掉按钮。
         row2 = tk.Frame(tb, bg=theme.COLOR_CARD)
         row2.pack(fill="x", pady=(10, 0))
-        RoundedButton(row2, f"{Icon.IMPORT} 导入", command=self._on_import, kind="ghost").pack(side="left", padx=(0, 6))
-        RoundedButton(row2, f"{Icon.EXPORT} 导出", command=self._on_export, kind="ghost").pack(side="left", padx=6)
+        RoundedButton(row2, f"{Icon.IMPORT} 导入", command=self._on_import, kind="ghost", padx=10).pack(side="left", padx=(0, 6))
+        RoundedButton(row2, f"{Icon.EXPORT} 导出", command=self._on_export, kind="ghost", padx=10).pack(side="left", padx=6)
         RoundedButton(row2, f"{Icon.SUBSCRIBE} 订阅导入", command=self._on_import_subscription,
-                      kind="ghost").pack(side="left", padx=6)
+                      kind="ghost", padx=10).pack(side="left", padx=6)
         self._vsep(row2)
-        RoundedButton(row2, f"{Icon.CLEAR} 清理失效", command=self._on_clear_dead, kind="ghost").pack(side="left", padx=6)
-        RoundedButton(row2, f"{Icon.DELETE} 删除选中", command=self._on_delete, kind="danger").pack(side="left", padx=6)
+        RoundedButton(row2, f"{Icon.CLEAR} 清理失效", command=self._on_clear_dead, kind="ghost", padx=10).pack(side="left", padx=6)
+        RoundedButton(row2, f"{Icon.DELETE} 删除选中", command=self._on_delete, kind="danger", padx=10).pack(side="left", padx=6)
+        self._vsep(row2)
+        RoundedButton(row2, "诊断", command=self._open_diagnostic, kind="ghost", padx=10).pack(side="left", padx=6)
+        self.btn_console = RoundedButton(row2, "控制台", command=self._open_console, kind="ghost", padx=10)
+        self.btn_console.pack(side="left", padx=6)
         self.btn_sys_proxy = RoundedButton(row2, "全机代理：关", command=self._on_toggle_system_proxy, kind="soft")
         self.btn_sys_proxy.pack(side="right", padx=(6, 0))
 
@@ -654,6 +666,7 @@ class MainWindow:
         self.pool_bar_un = tk.Frame(bar, bg=theme.COLOR_BORDER)
         for piece in (self.pool_bar_ok, self.pool_bar_bad, self.pool_bar_un):
             piece.pack(side="left", fill="y")
+        bar.bind("<Configure>", lambda e: self._paint_pool_bar())
         self.pool_note_lbl = tk.Label(pi, text="", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
                                       font=(FONT_FAMILY, FONT_SIZE - 1))
         self.pool_note_lbl.pack(anchor="w", pady=(8, 0))
@@ -667,27 +680,46 @@ class MainWindow:
         c = store.tally(self.proxies)
         ok, mid, bad = c["usable"], c["http_only"], c["dead"]
         unsafe, unknown = c.get("unsafe", 0), c["unknown"]
-        extra = f" · 证书异常 {unsafe}" if unsafe else ""
+        extra = f" · {STATUS_LABELS['unsafe']} {unsafe}" if unsafe else ""
         self.pool_counts_lbl.configure(
             text=(f"共 {total} 个 · 可用 {ok} · 仅 HTTP {mid}{extra}"
                   f" · 不可用 {bad} · 未检测 {unknown}"))
 
-        def width_of(count):
-            return int(600 * count / total) if total else 0
-
-        for piece, count in ((self.pool_bar_ok, ok + mid),
-                             (self.pool_bar_bad, bad + unsafe),
-                             (self.pool_bar_un, unknown)):
-            piece.configure(width=width_of(count))
+        # 比例条按容器真实像素算。以前写死 600px：窗口比它窄就溢出、比它宽就
+        # 右边空一截，看起来像「条没画满」——这是真正的错位，不是审美问题。
+        self._pool_counts = (ok + mid, bad + unsafe, unknown)
+        self._paint_pool_bar()
         if total == 0:
             note = "节点池为空：用「订阅导入」导入自己的订阅，或在控制台「节点」页抓取公开源"
         elif ok == 0:
-            note = "还没有可用节点：先「验证全部」筛一遍，公开节点失效很快"
+            note = "还没有可用节点：先「全部重测」筛一遍，公开节点失效很快"
         else:
             own = sum(1 for p in self.proxies
                       if str(p.get("tier") or "").lower() == "own")
             note = f"其中自备订阅 {own} 个，选路优先用你导入的节点"
         self.pool_note_lbl.configure(text=note)
+
+    def _paint_pool_bar(self):
+        """按当前宽度重画比例条：可用 / 不可用+证书异常 / 未检测。"""
+        counts = getattr(self, "_pool_counts", None)
+        if not counts or not hasattr(self, "pool_bar_ok"):
+            return
+        total = sum(counts) or 1
+        try:
+            avail = self.pool_bar_ok.master.winfo_width()
+        except Exception:
+            avail = 0
+        if avail <= 1:                     # 还没布局完：等 <Configure> 再来一次
+            return
+        used = 0
+        for i, (piece, count) in enumerate(zip(
+                (self.pool_bar_ok, self.pool_bar_bad, self.pool_bar_un), counts)):
+            if i == len(counts) - 1:       # 最后一段吃掉取整误差，右端永远齐平
+                w = max(0, avail - used)
+            else:
+                w = int(avail * count / total)
+                used += w
+            piece.configure(width=w)
 
     # ============ LIST 视图：节点列表 ============
     def _build_view_list(self, parent):
@@ -729,7 +761,8 @@ class MainWindow:
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         self.status_var = tk.StringVar(value="全部")
         cb_status = Select(row1, textvariable=self.status_var, width=4,
-                           values=["全部", "可用", "证书异常", "不可用", "未检测"])
+                           values=["全部", "可用", STATUS_LABELS["unsafe"],
+                                   "不可用", STATUS_LABELS["untested"]])
         cb_status.pack(side="left", padx=(6, 16))
         cb_status.bind("<<ComboboxSelected>>", lambda e: self._request_refresh())
 
@@ -980,7 +1013,7 @@ class MainWindow:
         items = [
             ("本地代理", "监听地址 / 端口 / 访问 Token · 保存后立即重启监听",
              lambda: self._open_prefs(ListenDialog, restart_listener=True)),
-            ("验证与选路", "延迟上限 / 速度下限 / 出口失效自动切换 · 下次选路即生效",
+            ("验证与选路", "检测范围 / 快筛样本 / 延迟与速度门槛 / 失效自动切换 · 下次检测即生效",
              lambda: self._open_prefs(RoutingDialog)),
             ("订阅源", "订阅地址 / 上次刷新结果 · 刷新后立即合并并生效",
              self._open_subscriptions),
@@ -1114,9 +1147,9 @@ class MainWindow:
                 continue
             if st == "不可用" and (not p.get("last_check") or store.usable(p)):
                 continue
-            if st == "未检测" and p.get("last_check"):
+            if st == STATUS_LABELS["untested"] and p.get("last_check"):
                 continue
-            if st == "证书异常" and not store.cert_bad(p):
+            if st == STATUS_LABELS["unsafe"] and not store.cert_bad(p):
                 continue
             country = self.country_var.get() if hasattr(self, "country_var") else "全部"
             if country != "全部" and _country_text(p) != country:
@@ -1147,6 +1180,10 @@ class MainWindow:
                 ordered = sorting.sort_nodes([x[1] for x in out], shared[sk], reverse)
                 rank = {id(n): i for i, n in enumerate(ordered)}
                 out.sort(key=lambda pair: rank.get(id(pair[1]), 0))
+            elif sk == "cert":
+                # 证书这一列也是二值的：可信在前，异常排在最后，方向不翻转
+                out.sort(key=lambda x: 0 if x[1].get("cert") == "ok"
+                         else (2 if x[1].get("cert") == "bad" else 1))
             elif sk == "https":
                 # 「可用」这一列答案是二值的：可用优先、组内按延迟，不翻转方向
                 ordered = sorting.sort_nodes([x[1] for x in out], "latency", False)
@@ -1222,7 +1259,7 @@ class MainWindow:
                 https_mark = "—"
             self.tree.insert("", "end", iid=str(i), values=(
                 start + n + 1, p["ip"], p["port"],
-                proto_label(p.get("protocol", "http")), https_mark,
+                proto_label(p.get("protocol", "http")), https_mark, _cert_mark(p),
                 _country_text(p),
                 _latency_text(p), _speed_text(p),
                 _source_text(p), (p.get("last_check") or "")[5:19],
@@ -1444,8 +1481,10 @@ class MainWindow:
             # 一启动就立刻自我取消，看起来像什么都没发生。
             self._check_cancel.clear()
         # 抓取 / 一键 / 启动：验证中也禁用（避免重复触发）
-        for b in (self.btn_fetch, self.btn_oneshot, self.btn_toggle):
-            b.set_enabled(not on)
+        for b in (self.btn_fetch, self.btn_oneshot, self.btn_toggle,
+                  getattr(self, "btn_recheck", None)):
+            if b is not None:
+                b.set_enabled(not on)
         # 验证按钮单独处理：
         #   非验证 busy（如抓取中）→ 禁用
         #   验证 busy → 可点（但切换成"取消验证"文本）
@@ -1462,7 +1501,10 @@ class MainWindow:
         else:
             self.btn_check.set_enabled(True)
             self.btn_check.kind = "soft"
-            self.btn_check.rebuild(f"{Icon.CHECK} 验证全部", kind="soft")
+            self.btn_check.rebuild(
+                f"{Icon.CHECK} {DETECTION.button_label(DETECTION.scope_of(self.settings))}",
+                kind="soft")
+            self._sync_check_buttons()
 
     def _on_fetch(self):
         if not self.sources:
@@ -1528,7 +1570,7 @@ class MainWindow:
 
     # ---------------- 验证 ----------------
     def _on_check_btn_click(self):
-        """一个按钮承担两件事：空闲时「验证全部」，忙时「停止」。
+        """一个按钮承担两件事：空闲时按范围验证（待测 / 全部），忙时「停止」。
 
         忙分两种：抓取中 / 检测中。都走同一个取消标志，停止后保留已完成的结果，
         不会把已有节点清空——用户按下停止的诉求是「先给我现在能用的」。
@@ -1542,13 +1584,44 @@ class MainWindow:
         self.btn_check.set_text("正在停止…")
         self.prog_lbl.configure(text="正在停止，已完成的结果会保留…")
 
-    def _on_check_all(self):
-        """默认只测"没测过或已过期"的节点：测过的数据不因为重启就白费。"""
-        pending = runtime_state.pending_for_check(self.proxies)
-        if pending and len(pending) < len(self.proxies):
-            self._check(pending, source_label=f"待测 {len(pending)}")
+    def _sync_check_buttons(self):
+        """按钮文字跟着检测范围走；范围为全部时收起多余的「全部重测」。"""
+        scope = DETECTION.scope_of(self.settings)
+        if not getattr(self, "_busy", False):
+            try:
+                self.btn_check.set_text(f"{Icon.CHECK} {DETECTION.button_label(scope)}")
+            except Exception:  # noqa: BLE001 - 按钮状态同步失败不该挡住主流程
+                pass
+        if not hasattr(self, "btn_recheck"):
             return
-        self._check(self.proxies[:], source_label="全部")
+        if scope == DETECTION.SCOPE_ALL:
+            self.btn_recheck.pack_forget()
+        elif not self.btn_recheck.winfo_manager():
+            self.btn_recheck.pack(side="left", padx=(0, 6))
+
+    def _on_check_all(self):
+        """按设置决定测哪些：只测待测（默认）或全部重测。
+
+        以前这里永远是「有未测就只测未测」，按钮却写「验证全部」。
+        名字承诺与行为不一致，用户自然会觉得「怎么只测了一部分」。
+        现在范围由「配置 · 验证与选路」决定，按钮文字跟着范围走。
+        """
+        targets, label = DETECTION.plan(self.proxies, self.settings)
+        if not targets:
+            todo = DETECTION.counts(self.proxies)
+            self.prog_lbl.configure(text=DETECTION.idle_hint(todo["pending"], todo["total"]))
+            self.stat_lbl.configure(
+                text="想重测点「全部重测」" if todo["total"] else "先「抓取节点」或「订阅导入」")
+            return
+        self._check(targets, source_label=label)
+
+    def _on_recheck_all(self):
+        """全部重测：无视新鲜度，一条不留。用户主动重测永远优先。"""
+        if not self.proxies:
+            ui_notify.info("提示", "节点池是空的：先「抓取节点」或「订阅导入」")
+            return
+        targets, label = DETECTION.plan(self.proxies, self.settings, scope=DETECTION.SCOPE_ALL)
+        self._check(targets, source_label=label)
 
     def _on_check_selected(self):
         if getattr(self, "_check_running", False):
@@ -1568,6 +1641,7 @@ class MainWindow:
             self.prog_lbl.configure(text="正在验证，等这一轮结束或点「取消」")
             return
         self._check_running = True
+        self._check_scope_label = source_label
         self._check_cancel.clear()
         self._check_t0 = time.time()
         self._set_busy(True, for_check=True)
@@ -1614,11 +1688,15 @@ class MainWindow:
             left = (total - done) / rate if rate > 0 else 0
             eta = f"{left / 60:.0f} 分" if left >= 60 else f"{left:.0f} 秒"
             alive_now = sum(1 for p in self.proxies if store.usable(p))
-            tail = " · 已有可用，可先开始使用" if alive_now else ""
+            # 一行太长会被裁：左边只留「进度 · 速率 · 剩余」，范围与可用数放右侧，
+            # 各占一半宽度，1240 宽窗口下也不会互相顶掉（此前右侧统计会整个消失）。
             self.prog_lbl.configure(
-                text=f"验证 {done}/{total} · 可用 {alive_now} · {rate:.1f} 个/秒"
-                     + (f" · 剩余约 {eta}" if done < total else "") + tail)
-        self.stat_lbl.configure(text=f"已发现可用 {alive}")
+                text=f"验证 {done}/{total} · {rate:.1f} 个/秒"
+                     + (f" · 剩余约 {eta}" if done < total else ""))
+            scope = self._check_scope_label or "检测中"
+            self.stat_lbl.configure(
+                text=f"{scope} · 可用 {alive_now}"
+                     + ("" if done < total else " · 完成"))
         if alive and getattr(self, "_busy", False):
             # 有可用节点就把主流程放开：不等全量验证跑完
             for btn in (getattr(self, "btn_quick", None),):
@@ -1638,13 +1716,15 @@ class MainWindow:
             alive = sum(1 for p in self.proxies if store.usable(p))
             self.prog_bar["value"] = 0
             if cancelled:
-                self.prog_lbl.configure(
-                    text=f"已取消 · 已验证 {done}/{total} · 可用 {alive}" + (f" · {source_label}" if source_label else ""))
-                self.stat_lbl.configure(text=f"剩余 {max(0, total - done)} 未验证（标为未检测）")
+                self.prog_lbl.configure(text=f"已取消 · 已验证 {done}/{total}")
+                self.stat_lbl.configure(
+                    text=f"{(source_label + ' · ') if source_label else ''}可用 {alive}"
+                         f" · 剩余 {max(0, total - done)} 未测")
             else:
-                self.prog_lbl.configure(
-                    text=f"完成 · 可用 {alive}" + (f" · {source_label}" if source_label else ""))
-                self.stat_lbl.configure(text=f"本次新增可用 {max(0, alive - alive0)}")
+                self.prog_lbl.configure(text=f"完成 · 已测 {total}")
+                self.stat_lbl.configure(
+                    text=f"{(source_label + ' · ') if source_label else ''}可用 {alive}"
+                         f" · 新增 {max(0, alive - alive0)}")
         except Exception as e:
             ui_notify.error("处理出错", str(e))
         finally:
@@ -1924,18 +2004,25 @@ class MainWindow:
     def _oneshot_after_fetch(self):
         """抓完先快筛：60 秒内定性，没戏就直说，不让用户白等 40 分钟全量验证。"""
         self._oneshot_phase = "quick"
-        self._quick_scan_async(self._oneshot_quick_done, label="快筛中：抽样开 CONNECT 隧道…")
+        self._quick_scan_async(self._oneshot_quick_done)
 
-    def _quick_scan_async(self, on_done=None, label="快筛中…"):
-        """后台跑一次快筛；结果回主线程。on_done 为空时只更新状态栏。"""
+    def _quick_scan_async(self, on_done=None, label=""):
+        """后台跑一次快筛；结果回主线程。on_done 为空时只更新状态栏。
+
+        样本上限来自「配置 · 验证与选路」：160 是默认抽样，0 表示全量快筛。
+        文案据实写「抽样」或「全量」，不拿一个词套两种行为。
+        """
         from core import quickscan
         pool = list(self.proxies)
+        sample = DETECTION.sample_of(self.settings)
+        label = label or ("快筛中：全量试开 CONNECT 隧道…" if sample == 0
+                          else f"快筛中：抽 {sample} 个试开 CONNECT 隧道…")
         self.prog_lbl.configure(text=label)
         self.stat_lbl.configure(text="")
 
         def work():
             try:
-                rep = quickscan.scan(pool)
+                rep = quickscan.scan(pool, limit=sample)
             except Exception as exc:          # 快筛自己出错不该拖垮主流程
                 rep = {"verdict": quickscan.VERDICT_EMPTY, "label": "快筛失败",
                        "sampled": 0, "probed": 0, "alive": 0, "https_ok": 0,
@@ -1971,7 +2058,7 @@ class MainWindow:
             rep.get("advice", "") +
             "\n\n下一步（二选一）：\n"
             "· 首页「订阅导入」粘贴自己的订阅地址，之后快速开始会优先用它\n"
-            "· 换一批加密源（ss/vmess/vless/trojan），再用「验证全部」")
+            "· 换一批加密源（ss/vmess/vless/trojan），再点「全部重测」")
 
     def _check_with_callback(self, cb, targets=None):
         targets = list(targets if targets is not None else self.proxies)
@@ -2228,7 +2315,7 @@ class MainWindow:
                 w("还未选中出口，软件会在第一个请求时自动选")
         else:
             bad("可用节点为 0")
-            w("必须先点「抓取节点」再「验证全部」，拿到可用节点后才能用")
+            w("必须先点「抓取节点」再「全部重测」，拿到可用节点后才能用")
 
         write("")
         write("4/8 本机能直连外网吗？（判断是否需用代理）", "h")
@@ -2406,7 +2493,6 @@ class MainWindow:
     def _start_server(self):
         host = self.settings["local_host"]
         port = self.settings["local_port"]
-        from core import state as runtime_state
         # 先把上次的选路恢复回来（锁定 / 最快），再起服务
         runtime_state.apply(self.rotator, self.proxies,
                             logger=lambda m: self.prog_lbl.configure(text=m))
@@ -2659,6 +2745,9 @@ class MainWindow:
 
         if self.settings.get("theme") and self.settings["theme"] != before_theme:
             theme_service.apply(self.settings["theme"], self.root)
+
+        if hasattr(self, "btn_check"):
+            self._sync_check_buttons()
 
         self.rotator.auto_switch = self.settings.get("auto_switch", True)
         self.rotator.set_quality_gate(

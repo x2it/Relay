@@ -16,14 +16,14 @@ terminal 暗色主题 + 36 个实测有效内置开源数据源（按 parser/pro
   · 过滤栏全标签中文化，裸 Entry 统一成 RelayEntry 聚焦描边
   · 选择标记统一为 [✓]/[ ]，导航保留 [HOME][LIST][CONF] terminal 风格
   · 新增常驻「? 帮助」入口（本地代理用法、模式说明、自检清单）
-  · 验证过程中「验证全部」按钮变「− 取消验证」，分块 submit 快速取消
+  · 验证过程中「验证」按钮变「停止检测」，分块 submit 快速取消
 """
 import os
 import sys
 
 # 应用基础信息
 APP_NAME = "Relay"
-APP_VERSION = "3.10.0"
+APP_VERSION = "3.10.1"
 
 # ---------- 出品方身份（唯一来源：标题栏、顶栏署名、关于卡、Web 页脚都读这里） ----------
 BRAND_NAME = "知行工作室"

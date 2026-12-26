@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from console.api import json_res, node_id
+from core import detection
 
 
 def apply(ctx, config):
@@ -50,7 +51,9 @@ def apply(ctx, config):
         elif scope == "alive":
             targets = [p for p in nodes if p.get("alive")]
         else:
-            targets = [p for p in nodes if not p.get("last_check")]
+            # 「未测」按可用性有效期判（默认 10 分钟），不是「从来没有 last_check」：
+            # 半小时前测过的节点浏览器现在可能早就打不开了。
+            targets = detection.pending(nodes)
         if not targets:
             return json_res({"error": "empty", "detail": "没有需要验证的节点"}, 400)
 

@@ -18,6 +18,7 @@ function loadUI() {
     state.filters.alive = str(f.alive);
     state.filters.proto = str(f.proto);
     state.filters.https = str(f.https);
+    state.filters.cert = str(f.cert);
     state.filters.sort = UI_SORTS.includes(f.sort) ? f.sort : 'score';
   } catch (e) { /* 坏数据当作没存过，启动照旧 */ }
 }
@@ -29,7 +30,7 @@ function saveUI() {
 const state = {
   view: 'overview',
   nodes: { items: [], total: 0, offset: 0, limit: 100, locked: null },
-  filters: { q: '', proto: '', alive: '', https: '', sort: 'score' },
+  filters: { q: '', proto: '', alive: '', https: '', cert: '', sort: 'score' },
   selected: new Set(),
   formats: [],
   target: 'clash',
@@ -1095,7 +1096,7 @@ function bind() {
           toast(qs.label + '：' + qs.advice, qs.verdict === 'ok' ? 'ok' : 'bad');
           if (qs.verdict === 'ok' || qs.verdict === 'http_only') {
             await api('/ui/api/nodes/check', { method: 'POST', body: { scope: 'untested' } });
-            toast('抽样试测通过，开始验证未测节点', 'ok');
+            toast('抽样试测通过，开始验证待测节点', 'ok');
             pollTasks();
           }
         } catch (e) { toast('抽样试测未执行：' + e.message, 'bad'); }
@@ -1108,7 +1109,7 @@ function bind() {
   const bq = $('#btnQuick');
   if (bq) bq.onclick = async () => {
     bq.disabled = true;
-    toast('抽样试测中：抽样开隧道，最多 60 秒', 'ok');
+    toast('抽样试测中：按「快筛样本」抽一批开隧道，最多 60 秒', 'ok');
     try {
       const qs = await api('/ui/api/v1/quickscan', { method: 'POST', body: {} });
       toast(qs.label + '：' + qs.advice, qs.verdict === 'ok' ? 'ok' : 'bad');
@@ -1121,6 +1122,17 @@ function bind() {
       toast('已提交验证', 'ok');
       pollTasks();
     } catch (e) { toast(e.message, 'bad'); }
+  };
+  // 全部重测：不看新鲜度。桌面端同一个动作叫「全部重测」，一端一个词就对不上账。
+  $('#btnRecheck').onclick = async () => {
+    const b = $('#btnRecheck');
+    b.disabled = true;
+    try {
+      await api('/ui/api/nodes/check', { method: 'POST', body: { scope: 'all' } });
+      toast('已提交全部重测', 'ok');
+      pollTasks();
+    } catch (e) { toast(e.message, 'bad'); }
+    finally { b.disabled = false; }
   };
 
   // 节点筛选
@@ -1135,7 +1147,9 @@ function bind() {
     else $$('#filters .chip').forEach(c => c.classList.remove('active'));
     chip.classList.add('active');
     const k = chip.dataset.k, v = chip.dataset.v;
-    if (k === 'alive') state.filters.alive = v;
+    // 状态是一组互斥条件：选了「证书异常」就不该再叠加「可用」
+    if (k === 'cert') { state.filters.cert = v; state.filters.alive = ''; }
+    else if (k === 'alive') { state.filters.alive = v; state.filters.cert = ''; }
     reload();
   });
   $('#sortSelect').onchange = e => { state.filters.sort = e.target.value; reload(); };
@@ -1144,7 +1158,9 @@ function bind() {
   $('#searchInput').value = state.filters.q;
   $('#sortSelect').value = state.filters.sort;
   $$('#filters .chip').forEach(c => {
-    c.classList.toggle('active', c.dataset.k === 'alive' && state.filters.alive === c.dataset.v);
+    c.classList.toggle('active',
+      (c.dataset.k === 'alive' && state.filters.alive === c.dataset.v)
+      || (c.dataset.k === 'cert' && state.filters.cert === c.dataset.v));
   });
   const ps = $('#protoSelect');
   if (ps) {

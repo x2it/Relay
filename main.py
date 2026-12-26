@@ -508,9 +508,9 @@ def main():
         for i, a in enumerate(argv):
             if a == "--json" and i + 1 < len(argv):
                 out_path = argv[i + 1]
-            if a == "--limit" and i + 1 < len(argv):
+            if a in ("--limit", "--sample") and i + 1 < len(argv):
                 try:
-                    limit = max(1, int(argv[i + 1]))
+                    limit = int(argv[i + 1])      # 0 = 不限，全量快筛
                 except Exception:
                     limit = 160
             if a == "--budget" and i + 1 < len(argv):
@@ -518,7 +518,9 @@ def main():
                     budget = max(5.0, float(argv[i + 1]))
                 except Exception:
                     budget = 60.0
-        from core import quickscan, store
+        from core import detection, quickscan, store
+        if limit < 0:
+            limit = detection.SAMPLE_DEFAULT
         rep = quickscan.scan(store.load_proxies(), budget_s=budget, limit=limit)
         if out_path:
             with open(out_path, "w", encoding="utf-8") as f:

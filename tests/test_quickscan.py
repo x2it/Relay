@@ -109,7 +109,14 @@ def test_advice_never_mentions_payment():
 def test_summary_text_shape():
     rep = qs.scan([_n("8.8.8.8", 8080)], probe=lambda n: True)
     line = qs.summary_text(rep)
-    assert "抽样" in line and "可用" in line
+    # 池子里的节点全都测了就说「全量」，还有没测的才说「抽样」——说事实，不说套话
+    assert ("抽样" in line or "全量" in line) and "可用" in line
+    assert rep["sampled_all"] is True
+
+    many = [_n(f"8.8.8.{i}", 8080) for i in range(1, 40)]
+    part = qs.scan(many, limit=5, probe=lambda n: True)
+    assert part["sampled_all"] is False
+    assert "抽样" in qs.summary_text(part)
 
 
 def test_all_ends_use_same_implementation():

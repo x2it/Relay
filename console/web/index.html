@@ -1300,8 +1300,9 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
         <div class="task-chip" id="taskChip" hidden>
           <span class="spinner"></span><span id="taskText">处理中</span>
         </div>
-        <button class="btn ghost" id="btnQuick" title="抽样试测 160 个，60 秒内判断节点池今天能不能用">抽样试测</button>
-        <button class="btn ghost" id="btnCheck">验证未测节点</button>
+        <button class="btn ghost" id="btnQuick" title="按「快筛样本」抽一批试开隧道，60 秒内判断节点池今天能不能用">抽样试测</button>
+        <button class="btn ghost" id="btnCheck">验证待测</button>
+        <button class="btn ghost" id="btnRecheck" title="不看新鲜度，把节点池里每一条都重测一遍">全部重测</button>
         <button class="btn primary" id="btnFlow">
           <svg class="ico sm" aria-hidden="true"><use href="#i-play"></use></svg>
           快速开始
@@ -1368,6 +1369,7 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
               <button class="chip active" data-k="alive" data-v="">全部</button>
               <button class="chip" data-k="alive" data-v="1">可用</button>
               <button class="chip" data-k="alive" data-v="0">不可用</button>
+              <button class="chip" data-k="cert" data-v="bad">证书异常</button>
             </div>
             <!-- 协议不是决策维度，6 个 chip 只占地方：收成一个下拉，能力不减 -->
             <select id="protoSelect" class="select" aria-label="协议">
@@ -1389,7 +1391,7 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
           </div>
           <button class="btn ghost sm" id="btnSnapshot" title="复用最近一次验证可用的节点快照，无需重新抓取" hidden>复用快照</button>
         </div>
-        <div class="hint" style="padding:0 18px 8px;color:var(--text-faint);font-size:12px">可用 = 隧道内已读到目标站 TLS，且证书可信</div>
+        <div class="hint" style="padding:0 18px 8px;color:var(--text-faint);font-size:12px">可用 = 隧道内已读到目标站 TLS，且证书可信；证书被换掉的单列「证书异常」</div>
 
         <div class="table-wrap card">
           <table class="table">

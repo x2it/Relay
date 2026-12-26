@@ -7,7 +7,8 @@ import time
 from console.api import json_res, node_id, node_score
 
 
-def _filter_items(items, q="", proto="", alive="", https="", country=""):
+def _filter_items(items, q="", proto="", alive="", https="", country="",
+                  cert=""):
     out = []
     q = (q or "").lower()
     for p in items:
@@ -18,6 +19,11 @@ def _filter_items(items, q="", proto="", alive="", https="", country=""):
         if alive in ("0", "false") and p.get("alive"):
             continue
         if https in ("1", "true") and not p.get("https_ok"):
+            continue
+        # 证书异常是独立一档：它能建隧道、也能收到字节，但浏览器会拦下来
+        if cert == "bad" and p.get("cert") != "bad":
+            continue
+        if cert == "ok" and p.get("cert") != "ok":
             continue
         if country and (p.get("country") or "") != country:
             continue
@@ -87,7 +93,8 @@ def apply(ctx, config):
         except ValueError:
             offset = 0
         items = _filter_items(pool.all(), q.get("q", ""), q.get("proto", ""),
-                              q.get("alive", ""), q.get("https", ""), q.get("country", ""))
+                              q.get("alive", ""), q.get("https", ""), q.get("country", ""),
+                              q.get("cert", ""))
         sort = q.get("sort") or "score"
         items.sort(key=_SORTS.get(sort, _SORTS["score"]))
         return json_res({

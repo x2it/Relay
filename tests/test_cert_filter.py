@@ -192,9 +192,12 @@ def test_availability_check_verifies_certificate():
 
 def test_all_four_surfaces_show_cert_state():
     desktop = _read("ui", "main_window.py")
-    assert "证书异常" in desktop
-    assert 'if st == "证书异常" and not store.cert_bad(p)' in desktop, \
+    from config import STATUS_LABELS
+    assert STATUS_LABELS["unsafe"] == "证书异常"
+    assert 'STATUS_LABELS["unsafe"]' in desktop   # 措辞只在词表里写一次
+    assert 'STATUS_LABELS["unsafe"] and not store.cert_bad(p)' in desktop, \
         "状态筛选里要能选到这一档"
+    assert 'def _cert_mark' in desktop and "证书" in desktop
     web = _read("console", "web", "app.js")
     assert "证书异常" in web
     android = _read("android", "app", "src", "main", "java", "com", "freeproxy",

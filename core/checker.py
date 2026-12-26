@@ -8,6 +8,7 @@
 4. CONNECT 通 → alive=True, https_ok=True（浏览器可访问 Google/YouTube 等）
 5. 都不通 → alive=False
 """
+import ssl
 import time
 import socket
 import threading
@@ -300,7 +301,16 @@ def _check_encrypted(proxy: Dict, timeout: int = CHECK_TIMEOUT) -> Dict:
     stream = None
     try:
         stream = connect_proxy(proxy, "www.google.com", 443, timeout=timeout)
-        tls = tls_over_stream(stream, "www.google.com", timeout=timeout)
+        # 加密节点同样要校验证书：tls_over_stream 默认关校验，MITM 节点会照样
+        # 「握手成功」，浏览器点开却是一屏红警告。证书不可信就判证书异常。
+        try:
+            tls = tls_over_stream(stream, "www.google.com", timeout=timeout,
+                                  verify_cert=True)
+        except ssl.SSLCertVerificationError as exc:
+            _mark_cert(proxy, CERT_BAD, cert_reason(exc))
+            proxy["https_ok"] = False
+            store.update_proxy_status(proxy, False, 0, 0.0)
+            return proxy
         tls.sendall(b"GET /generate_204 HTTP/1.0\r\n"
                     b"Host: www.google.com\r\nConnection: close\r\n\r\n")
         data = b""
