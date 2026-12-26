@@ -4,7 +4,7 @@
 ![Version](https://img.shields.io/github/v/release/x2it/Relay)
 ![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)
 
-抓取公开节点、分层验证、经本地 HTTP 代理或 VPN 隧道转发。Windows 桌面（Python + tkinter）、Web 控制台、Android（Kotlin + Compose）三端同源，知行工作室出品。
+**能打开才算数 · 智能选路。** 抓取公开节点、分层验证、经本地 HTTP 代理或 VPN 隧道转发。Windows 桌面（Python + tkinter）、Web 控制台、Android（Kotlin + Compose）三端同源，知行工作室出品。
 
 **Relay** is a free proxy toolbox: fetch from open sources, validate in layers, forward through a local HTTP proxy or a VPN tunnel. Windows desktop, Web console and Android, one engine.
 
