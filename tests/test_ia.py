@@ -30,9 +30,10 @@ def test_config_rows_are_domains_with_effect_note():
     block = src[src.index("items = ["):src.index("for i, (title, desc, cmd) in enumerate(items)")]
     titles = re.findall(r'\("([^"]+)",\s*"', block)
     # 一级行的顺序即产品叙事顺序：先监听、再选路、再订阅与来源，外观放最后
-    # 「订阅源」与「对外供应」是一件事的两端（读别人的、让别人读你的），相邻摆放
-    assert titles[:4] == ["本地代理", "验证与选路", "订阅源", "对外供应"], titles
-    assert titles == ["本地代理", "验证与选路", "订阅源", "对外供应",
+    # 「订阅源」与「分发」是一件事的两端（读别人的、让别人读你的），相邻摆放。
+    # 功能名统一用「分发」，「对外供应」只作解释句（Web 导航、CLI、帮助里都写「分发」）。
+    assert titles[:4] == ["本地代理", "验证与选路", "订阅源", "分发"], titles
+    assert titles == ["本地代理", "验证与选路", "订阅源", "分发",
                       "界面外观", "公开源", "分流规则"], titles
     assert "分流规则" in titles and "公开源" in titles
     for desc in re.findall(r'"[^"]*?·\s*[^"]*?"', block):

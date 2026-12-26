@@ -68,6 +68,7 @@ def apply(ctx, config):
              "columns": [{"key": "name", "label": "名称"},
                          {"key": "url", "label": "地址"},
                          {"key": "count", "label": "节点"},
+                         {"key": "usage", "label": "用量"},
                          {"key": "updated_at", "label": "最近刷新"},
                          {"key": "error", "label": "错误"}]}],
     ))

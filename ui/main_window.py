@@ -1017,7 +1017,7 @@ class MainWindow:
              lambda: self._open_prefs(RoutingDialog)),
             ("订阅源", "订阅地址 / 上次刷新结果 · 刷新后立即合并并生效",
              self._open_subscriptions),
-            ("对外供应", "把本机节点池当订阅给同一网络的设备 · 开关与钥匙即改即生效",
+            ("分发", "把本机节点池当订阅给同一网络的设备 · 开关与钥匙即改即生效",
              self._open_share),
             ("界面外观", "暗色 / 浅色 · 切换即时生效并记住",
              lambda: self._open_prefs(AppearanceDialog)),
@@ -2763,7 +2763,7 @@ class MainWindow:
         self._update_status_bar()
 
     def _open_share(self):
-        """对外供应：与 Web 控制台分发页同一份实现（core/subserve.py）。"""
+        """分发：与 Web 控制台「分发」页同一份实现（core/subserve.py）。"""
         dlg = ShareDialog(self.root, self.settings)
         self.root.wait_window(dlg)
 
@@ -3309,27 +3309,45 @@ class MainWindow:
         self.root.after(1000, self._tick)
 
     def on_close(self):
-        """关闭窗口 = 最小化到任务栏，加速继续；顶栏「退出」才是真退出。
+        """关闭窗口 = 收进通知区（托盘）；托盘没建起来就退到任务栏。两条都点得回来。
 
-        为什么不再 `withdraw()`：隐藏掉的 Tk 窗口既不占任务栏、也不一定真能在
-        通知区看到图标，用户唯一的感觉是「点了关闭，程序消失了，还回不来」。
-        `iconify()` 一定留下一个任务栏按钮，这是唯一不会让人找不到的落点。
-        托盘仍然会建（有就在通知区多一个入口），但它不再是关窗的前提条件。
+        为什么分两档：用户点「关闭」的本意是「别占我看得见的地方，但别退」。
+        托盘图标只要**自证可见**（`is_up()` 看的是图标真实可见，不是线程起来了），
+        就 `withdraw()` 收进通知区；托盘不可用时绝不能隐藏——那样既不占任务栏、
+        也没有通知区入口，用户唯一的感觉是「它消失了，还回不来」，所以退到任务栏。
+        两条路都留了唤回方式：双击托盘图标 / 点任务栏 / 全局热键（注册成功才在界面上写）。
         """
         if getattr(self, "_really_quit", False):
             self.quit_app()
             return
         self._flush_session()          # 先记住界面位置，之后被强杀也不丢
-        self._ensure_tray()            # 尽力建托盘；失败也不影响下面的最小化
+        self._ensure_tray()            # 先尽力把托盘建起来，再决定窗口去哪
+        tray_ok = False
         try:
-            self.root.iconify()
+            tray_ok = getattr(self, "_tray", None) is not None and self._tray.is_up()
         except Exception:
-            return
-        self.status.set("keepalive", "已最小化到任务栏，加速继续；顶栏「退出」才真退出")
+            tray_ok = False
+        if tray_ok:
+            try:
+                self.root.withdraw()   # 真收进通知区：任务栏不留按钮，托盘图标是落点
+            except Exception:
+                tray_ok = False
+        if not tray_ok:
+            try:
+                self.root.iconify()    # 没有托盘时唯一还能让人找回来的落点
+            except Exception:
+                return
+        self.status.set(
+            "keepalive",
+            "已收进通知区，加速继续；双击托盘图标或按 Ctrl+Alt+R 唤回" if tray_ok
+            else "已最小化到任务栏，加速继续；点任务栏或按 Ctrl+Alt+R 唤回")
         if not getattr(self, "_told_background", False):
             self._told_background = True
-            if getattr(self, "_tray", None) is not None and self._tray.is_up():
-                self._tray.notify("已最小化到任务栏，加速继续")
+            if tray_ok:
+                try:
+                    self._tray.notify("已收进通知区，加速继续")
+                except Exception:
+                    pass
 
     def _start_hotkey(self):
         """注册全局唤回热键；注册不上就当没有，界面上不写这个键。"""
@@ -3341,7 +3359,7 @@ class MainWindow:
             self._hotkey = hk
 
     def _toggle_from_hotkey(self):
-        """Ctrl+Alt+R：窗口在托盘/最小化时唤回，在前台时收进托盘。"""
+        """Ctrl+Alt+R：窗口在托盘/任务栏时唤回，在前台时收进通知区或任务栏。"""
         try:
             if self.root.state() == "withdrawn" or self.root.state() == "iconic":
                 self.show_from_tray()

@@ -63,6 +63,17 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     private val _appListLoading = MutableStateFlow(false)
     val appListLoading: StateFlow<Boolean> = _appListLoading.asStateFlow()
 
+    /**
+     * 读不到应用列表时的真实原因（空串 = 读到了）。
+     *
+     * 以前只有「列表为空」这一个信号，于是界面只能猜「大概是没权限吧」，
+     * 给的指引是把用户丢进应用详情页——那里根本没有「读取应用列表」这个开关，
+     * Android 11 起它由清单里的 QUERY_ALL_PACKAGES 决定，从来不是运行时权限。
+     * 现在把异常原样带出来，界面照着说人话，并且给「重试」而不是让用户空转。
+     */
+    private val _appListError = MutableStateFlow("")
+    val appListError: StateFlow<String> = _appListError.asStateFlow()
+
     fun consumeToast() { _toast.value = null }
 
     fun setCustomTargetUrl(v: String) = viewModelScope.launch { prefs.setCustomTargetUrl(v) }
@@ -104,25 +115,41 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun loadApps() {
         viewModelScope.launch(Dispatchers.IO) {
             _appListLoading.value = true
+            _appListError.value = ""
             try {
-                _appList.value = listApps()
+                val list = listApps()
+                _appList.value = list
+                if (list.isEmpty()) {
+                    // 读到了「零个应用」在真机上不可能——那是系统把清单查询掐了
+                    _appListError.value = "系统没有返回任何应用：这台机器可能限制了应用列表读取"
+                }
             } catch (t: Throwable) {
                 // 枚举应用可能因系统限制抛异常，不能让它冒泡成闪退
                 com.freeproxy.app.CrashLog.write(appCtx, "加载应用列表", t)
                 _appList.value = emptyList()
+                _appListError.value = t.javaClass.simpleName +
+                    (t.message?.takeIf { it.isNotBlank() }?.let { "：$it" } ?: "")
             } finally {
                 _appListLoading.value = false
             }
         }
     }
 
-    /** 列出手机上已安装的应用 */
+    /**
+     * 列出手机上「能点开」的应用。
+     *
+     * 只要桌面上有入口的应用：`getInstalledApplications(MATCH_ALL)` 会把字体包、
+     * 共享库、厂商服务全倒出来，那几百行谁也挑不明白。系统应用默认收起，
+     * 需要时用勾选展开——勾选展开后仍然只显示可启动的那些。
+     */
     fun listApps(): List<AppEntry> {
         val pm = appCtx.packageManager
         return pm.getInstalledApplications(PackageManager.MATCH_ALL)
             .asSequence()
             .mapNotNull { ai ->
                 runCatching {
+                    val launchable = pm.getLaunchIntentForPackage(ai.packageName) != null
+                    if (!launchable) return@runCatching null
                     AppEntry(
                         pkg = ai.packageName,
                         label = pm.getApplicationLabel(ai).toString(),
@@ -132,6 +159,13 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             }
             .sortedWith(compareBy({ it.isSystem }, { it.label.lowercase() }))
             .toList()
+    }
+
+    /** 建议清单里「本机真的装了」的那几条：文案只报这个数，不报清单长度 */
+    fun installedSuggested(): List<String> {
+        val installed = _appList.value.map { it.pkg }.toSet()
+        if (installed.isEmpty()) return emptyList()
+        return SUGGESTED_EXCLUDED_PACKAGES.filter { it in installed }
     }
 
     fun doImport(uri: Uri) {

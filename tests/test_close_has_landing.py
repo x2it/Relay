@@ -1,9 +1,14 @@
 # -*- coding: utf-8 -*-
-"""关窗必须有一个「回得来」的落点。
+"""关窗必须有一个「回得来」的落点，且落点要说真话。
 
-用户报过：点右上角关闭，窗口没了、托盘也没有、只能杀进程。根因是
-`run_detached()` 立刻返回就当成托盘成功，随后 `withdraw()` 把窗口藏进虚空。
-这里把两条约束钉住：托盘要能自证存在；托盘没起来时窗口只能最小化到任务栏。
+用户报过两轮：
+1. 点右上角关闭，窗口没了、托盘也没有、只能杀进程（`run_detached()` 立刻返回就当成
+   托盘成功，随后 `withdraw()` 把窗口藏进虚空）；
+2. 后面改condition成一律 `iconify()`，但文案还写「收进托盘」——用户点关闭看到的是
+   任务栏按钮，说的和做的不一致。
+
+现在的规矩：托盘**自证可见**才 `withdraw()` 收进通知区；否则退到任务栏。
+任何一条分支都必须留下能点回来的入口，文案必须与当次分支一致。
 """
 import re
 from pathlib import Path
@@ -15,31 +20,39 @@ def _read(*parts) -> str:
     return (ROOT.joinpath(*parts)).read_text(encoding="utf-8")
 
 
+def _close_body() -> str:
+    """只取 on_close 的**代码**：docstring 与注释里会提到这些名字，不算调用。"""
+    src = _read("ui", "main_window.py")
+    body = src.split("def on_close", 1)[1].split("\n    def ", 1)[0]
+    body = re.sub(r'"""[\s\S]*?"""', "", body)
+    return "\n".join(l for l in body.splitlines() if not l.strip().startswith("#"))
+
+
 def test_tray_can_prove_it_exists():
     tray = _read("ui", "tray.py")
     assert "def is_up" in tray
-    # 判据必须是图标真实可见，而不是「线程起来了」
     assert "visible" in tray.split("def is_up", 1)[1].split("def ", 1)[0]
 
 
-def test_close_always_lands_in_taskbar():
-    """关窗必须是「最小化」，不能是「隐藏」。
+def test_withdraw_only_after_tray_proved_visible():
+    body = _close_body()
+    assert "self._ensure_tray()" in body
+    assert body.index("self._ensure_tray()") < body.index("withdraw()"), \
+        "必须先建托盘并自证可见，才允许把窗口收进通知区"
+    assert "is_up()" in body, "落点选择必须读托盘自证结果，不能假设托盘一定在"
 
-    隐藏掉的窗口既不占任务栏、也不保证真能在通知区看到图标，用户唯一的感觉是
-    「点了关闭，程序消失、还回不来」。所以这里钉死：关窗只允许 iconify，
-    不允许 withdraw；托盘只是额外入口，不是前提。
-    """
-    src = _read("ui", "main_window.py")
-    body = src.split("def on_close", 1)[1].split("\n    def ", 1)[0]
-    assert "self.root.iconify()" in body
-    # 注释里会提到 withdraw 为什么被弃用，这里只看真正被调用的语句
-    code = "\n".join(line for line in body.splitlines()
-                     if not line.strip().startswith("#"))
-    code = re.sub(r'"""[\s\S]*?"""', "", code)
-    assert "withdraw()" not in code
-    # 托盘只做「有就多一个入口」，不能反过来决定窗口去哪
-    assert body.index("self._ensure_tray()") < body.index("self.root.iconify()")
-    assert "Ctrl+Q 可彻底退出" not in body
+
+def test_close_always_leaves_a_landing():
+    body = _close_body()
+    assert "self.root.iconify()" in body, "托盘不可用时只能最小化到任务栏"
+    assert "Ctrl+Alt+R" in body, "两条分支都要给出键盘唤回方式"
+
+
+def test_close_copy_matches_the_branch_it_took():
+    body = _close_body()
+    # 收进通知区的分支与退到任务栏的分支各有一句话，不能一句通吃
+    assert "已收进通知区" in body and "已最小化到任务栏" in body
+    assert "if tray_ok" in body
 
 
 def test_quit_has_a_visible_entry():
@@ -50,7 +63,6 @@ def test_quit_has_a_visible_entry():
 def test_global_hotkey_is_honest():
     hk = _read("ui", "hotkey.py")
     assert "RegisterHotKey" in hk
-    # 注册失败必须返回 False，界面据此不写这个键
     assert "return self._ok.is_set()" in hk
     win = _read("ui", "main_window.py")
     assert "if hk.start():" in win

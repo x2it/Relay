@@ -82,6 +82,14 @@ fun SettingsScreen(
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // 对话框所需状态提升到函数顶层（两个 AlertDialog 渲染在 Column 之外）
     val excluded by vm.excludedApps.collectAsState(initial = emptySet())
+    // 「建议直连应用」要报「本机装了几个」，所以进设置页就把列表读一次；
+    // 读不到时保持空表 + 原因，文案随之降级，绝不把清单长度说成已经生效的数量。
+    val allApps by vm.appList.collectAsStateWithLifecycle()
+    val allAppsLoading by vm.appListLoading.collectAsStateWithLifecycle()
+    val appListError by vm.appListError.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { if (allApps.isEmpty() && !allAppsLoading) vm.loadApps() }
+    // 「读完了」= 不在读，且（读到了东西 或 已经拿到失败原因）
+    val allAppsLoaded = !allAppsLoading && (allApps.isNotEmpty() || appListError.isNotEmpty())
     var showAppPicker by remember { mutableStateOf(false) }
     val customTargetUrl by vm.customTargetUrl.collectAsState(initial = "")
     val targetSite by vm.targetSite.collectAsState(initial = "google")
@@ -152,19 +160,33 @@ fun SettingsScreen(
                     )
                 }
             }
-            val routeHint = routeMode.desc
             Text(
-                "$routeHint · 需重启 VPN 生效 · 断开连接即直连",
+                routeMode.desc + " · 改完需重连生效",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
+                color = OnSurfaceMute,
+                modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
+            )
+            // 三层关系一次讲完：分流管「进隧道之后怎么走」，应用直连管「谁不进隧道」，
+            // 断开连接则是「整条隧道都不存在」。用户以前把三者当成同一件事。
+            Text(
+                "分流＝进了隧道之后怎么走；应用直连＝这些应用的流量根本不进隧道；" +
+                    "断开连接＝隧道整个关掉，全部走本机网络",
+                fontSize = 11.sp,
                 color = OnSurfaceMute,
                 modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 6.dp),
             )
 
             val suggestChecked by vm.suggestedExcludedChecked.collectAsState(initial = true)
+            // 清单是内置的包名，本机不一定装了；装了才敢说「这几个直连」。
+            val installedSuggested = remember(allAppsLoaded) { vm.installedSuggested() }
             TSwitch(
                 label = "建议直连应用",
-                sub = "${SUGGESTED_EXCLUDED_PACKAGES.size} 个应用直连",
+                sub = when {
+                    !allAppsLoaded -> "内置建议 ${SUGGESTED_EXCLUDED_PACKAGES.size} 项 · 正在读本机应用"
+                    installedSuggested.isEmpty() -> "内置建议 ${SUGGESTED_EXCLUDED_PACKAGES.size} 项 · 本机一个都没装"
+                    else -> "内置建议 ${SUGGESTED_EXCLUDED_PACKAGES.size} 项 · 本机装了 ${installedSuggested.size} 个"
+                },
                 checked = suggestChecked,
                 color = Good,
                 onChange = vm::toggleSuggestedExcluded,
@@ -172,7 +194,7 @@ fun SettingsScreen(
 
             TNav(
                 "应用直连",
-                if (excluded.isEmpty()) "未设置" else "${excluded.size} 个应用",
+                if (excluded.isEmpty()) "未设置" else "${excluded.size} 个应用不进隧道",
                 onClick = { showAppPicker = true },
             )
 
@@ -340,7 +362,8 @@ fun SettingsScreen(
             )
             TSwitch(
                 label = "本地代理",
-                sub = if (localProxyRunning) "127.0.0.1:${localProxyPort ?: 8080}" else "未开启",
+                sub = if (localProxyRunning) "127.0.0.1:${localProxyPort ?: 8080} · 给其它 App 手动填的代理地址"
+                else "给其它 App 手动填的代理地址，不连 VPN 也能转发",
                 checked = localProxyRunning,
                 color = Good,
                 onChange = { if (it) onStartLocalProxy() else onStopLocalProxy() },
@@ -349,10 +372,10 @@ fun SettingsScreen(
             // ==================== help ====================
             GroupHeader("使用引导")
             val helpLines = listOf(
-                "1. 在「节点」页点「抓取公开节点」获取节点，再点「分批探测」验证",
-                "2. 探测到可用节点后，返回「首页」点「连接」建立 VPN 隧道",
-                "3. 不确定配置是否正确：在「节点」页菜单点「链路自检」",
-                "4. 公开节点存活率较低，可导入自备订阅提高可用性",
+                "1. 「节点」页点「抓取公开节点」拿节点，再点「验证当前列表」（或直接「找可用」按达标标准自动挑）",
+                "2. 有可达标的节点后，回「首页」点「连接」建隧道",
+                "3. 连上却打不开：先看首页「出口自检」，再在「节点」页菜单点「链路自检」",
+                "4. 公开节点存活率低，导入自备订阅后「找可用」会优先用它",
             )
             Column(Modifier.padding(start = 4.dp, top = 2.dp, bottom = 12.dp)) {
                 helpLines.forEach { ln ->
@@ -384,7 +407,7 @@ fun SettingsScreen(
                 modifier = Modifier.padding(start = 4.dp, top = 1.dp),
             )
             Text(
-                "Relay v${com.freeproxy.app.BuildConfig.VERSION_NAME} · 本地代理客户端",
+                "Relay v${com.freeproxy.app.BuildConfig.VERSION_NAME} · 节点加速 · 手机端",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 color = OnSurfaceDim,
@@ -494,6 +517,7 @@ fun SettingsScreen(
         val appListLoading by vm.appListLoading.collectAsStateWithLifecycle()
         var showSystem by remember { mutableStateOf(false) }
         var query by remember { mutableStateOf("") }
+        val appErr = appListError
         val draft = remember(excluded) { mutableSetOf<String>().apply { addAll(excluded) } }
         val filtered = allApps.filter { a ->
             (showSystem || !a.isSystem) &&
@@ -527,34 +551,50 @@ fun SettingsScreen(
                                 .padding(14.dp)
                         ) {
                             Column {
-                                Text("需要应用列表权限",
+                                Text("没读到应用列表",
                                     color = Warn, fontWeight = FontWeight.Bold, fontSize = 12.sp,
                                     fontFamily = FontFamily.Monospace)
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    "Android 11+ 默认不允许读取全部 App。\n点下方按钮跳转系统设置开权限后返回。",
+                                    "这不是运行时权限：Relay 已在清单里声明读取应用，系统/定制 ROM " +
+                                        "仍可能拦下来。代理本身不受影响，只是这里挑不了应用。\n" +
+                                        (if (appErr.isNotBlank()) "原因：$appErr" else ""),
                                     color = OnSurfaceDim, fontSize = 12.sp, lineHeight = 16.sp,
                                 )
                                 Spacer(Modifier.height(10.dp))
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(Warn)
-                                        .clickable {
-                                            runCatching {
-                                                val intent = android.content.Intent(
-                                                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                                    android.net.Uri.fromParts("package", ctx.packageName, null)
-                                                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                ctx.startActivity(intent)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Warn)
+                                            .clickable { vm.loadApps() }
+                                            .padding(vertical = 10.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("重试", color = Color.White, fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+                                    }
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .border(0.8.dp, Outline, RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                runCatching {
+                                                    val intent = android.content.Intent(
+                                                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                        android.net.Uri.fromParts("package", ctx.packageName, null)
+                                                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    ctx.startActivity(intent)
+                                                }
                                             }
-                                        }
-                                        .padding(vertical = 10.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text("去授权", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                                        fontFamily = FontFamily.Monospace)
+                                            .padding(vertical = 10.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("应用信息", color = OnSurface, fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+                                    }
                                 }
                             }
                         }

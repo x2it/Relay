@@ -928,7 +928,7 @@ class ShareDialog(tk.Toplevel):
 
     def __init__(self, master, settings: dict):
         super().__init__(master)
-        self.title("对外供应")
+        self.title("分发")
         self.configure(bg=theme.COLOR_BG)
         self.settings = dict(settings)
         self.resizable(False, False)
@@ -937,8 +937,8 @@ class ShareDialog(tk.Toplevel):
 
         body = tk.Frame(self, bg=theme.COLOR_BG, padx=24, pady=20)
         body.pack(fill="both", expand=True)
-        DialogTitle(body, "对外供应",
-                    "让同一网络里的设备把本机节点池当订阅取用").pack(anchor="w", pady=(0, 12))
+        DialogTitle(body, "分发",
+                    "把本机节点池当订阅，让同一网络里的设备取用").pack(anchor="w", pady=(0, 12))
 
         state_row = tk.Frame(body, bg=theme.COLOR_BG)
         state_row.pack(fill="x", pady=(0, 4))
@@ -971,6 +971,27 @@ class ShareDialog(tk.Toplevel):
 
         tk.Frame(body, height=1, bg=theme.COLOR_BORDER).pack(fill="x", pady=(14, 10))
 
+        # 二维码：手机与电脑同一 Wi-Fi 时，扫一下就把订阅带过去，不用手输一长串地址。
+        # 只在「已开启 + 用局域网地址」时才出图：地址不可达时出一个扫不动的码，
+        # 比没有码更糟——用户会以为是码坏了。
+        qr_row = tk.Frame(body, bg=theme.COLOR_BG)
+        qr_row.pack(fill="x")
+        self.qr_label = tk.Label(qr_row, bg=theme.COLOR_BG, bd=0, fg=theme.COLOR_TEXT_FAINT,
+                                 font=(FONT_FAMILY, FONT_SIZE - 1), justify="center",
+                                 width=14, height=7)
+        self.qr_label.pack(side="left")
+        qr_side = tk.Frame(qr_row, bg=theme.COLOR_BG)
+        qr_side.pack(side="left", fill="both", expand=True, padx=(14, 0))
+        tk.Label(qr_side, text="扫码取用", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT,
+                 font=(FONT_FAMILY, FONT_SIZE), anchor="w").pack(anchor="w")
+        self.lbl_qr = tk.Label(qr_side, text="", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+                               font=(FONT_FAMILY, FONT_SIZE - 1), justify="left",
+                               wraplength=330, anchor="w")
+        self.lbl_qr.pack(anchor="w", pady=(4, 0))
+        self._qr_photo = None
+
+        tk.Frame(body, height=1, bg=theme.COLOR_BORDER).pack(fill="x", pady=(14, 10))
+
         self.lbl_stats = tk.Label(body, text="", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                                   font=(FONT_FAMILY, FONT_SIZE - 1), justify="left",
                                   wraplength=470)
@@ -981,7 +1002,7 @@ class ShareDialog(tk.Toplevel):
         RoundedButton(btns, "换一把钥匙", command=self._rotate, kind="soft").pack(side="left")
         RoundedButton(btns, "关闭", command=self.destroy, kind="ghost").pack(side="right")
 
-        self.geometry("560x420")
+        self.geometry("580x640")
         self.update_idletasks()
         self.geometry(f"+{master.winfo_rootx() + 90}+{master.winfo_rooty() + 80}")
         self._refresh()
@@ -1019,6 +1040,43 @@ class ShareDialog(tk.Toplevel):
         if st.get("last_client"):
             tail += f"（{st['last_client'][:40]}）"
         self.lbl_stats.configure(text=tail + "\n只记时间、客户端与格式，不记 IP。")
+        self._render_qr(on, lan, host)
+
+
+    def _render_qr(self, on: bool, lan: bool, host: str) -> None:
+        """把「分享链接」那张码画出来；做不到就说清原因，不留空白也不画假码。"""
+        link = self.url_vars["links"].get() if hasattr(self, "url_vars") else "—"
+        if not on:
+            self.qr_label.configure(image="", text="未开启")
+            self.lbl_qr.configure(text="开启分发后，这里出现可以直接扫的码。")
+            return
+        if not lan or host in ("127.0.0.1", "localhost"):
+            self.qr_label.configure(image="", text="仅本机")
+            self.lbl_qr.configure(text="现在是 127.0.0.1，手机扫了也连不上；"
+                                       "先在「配置 · 本地代理」把监听改成 0.0.0.0。")
+            return
+        if not link or link == "—":
+            self.qr_label.configure(image="", text="")
+            self.lbl_qr.configure(text="地址还没生成，稍后再看。")
+            return
+        try:
+            import io
+            import segno
+            from PIL import Image, ImageTk
+            buf = io.BytesIO()
+            segno.make(link, error="m").save(buf, kind="png", scale=6, border=3,
+                                             dark="#000000", light="#ffffff")
+            buf.seek(0)
+            img = Image.open(buf).convert("RGB")
+            img = img.resize((176, 176), Image.NEAREST)
+            self._qr_photo = ImageTk.PhotoImage(img)
+            self.qr_label.configure(image=self._qr_photo, text="")
+            self.lbl_qr.configure(text="Clash / v2rayNG / Hiddify 扫码即导入\n"
+                                       f"码里就是左边「分享链接」那条地址：\n{link[:46]}…")
+        except Exception as exc:      # 缺 segno / 图片渲染失败都不该让窗口炸掉
+            self.qr_label.configure(image="", text="—")
+            self.lbl_qr.configure(text=f"这台机器画不出二维码（{exc.__class__.__name__}）："
+                                       "用上面的「复制」把地址发过去。")
 
     def _toggle(self):
         from core import subserve
@@ -1337,9 +1395,10 @@ class HelpDialog(tk.Toplevel):
          "  点它旁边的「全部重测」。默认用哪种、快筛抽多少个，在「配置 · 验证与选路」里改；\n"
          "  快筛样本填 0 = 不抽样，全部试一遍\n"
          "· 每天点一次「快速开始」刷新：免费节点失效率高\n"
-         "· 点窗口右上角关闭只是收进托盘（加速继续），不是退出；\
-要从托盘双击唤回，或用顶栏「退出」真退出\n"
-         "· 托盘图标没出来时窗口会退到任务栏而不是消失，点任务栏就能回来\n"
+         "· 点窗口右上角关闭不是退出（加速继续）：普通情况下窗口收进通知区，\
+双击托盘图标或按 Ctrl+Alt+R 唤回；系统里建不出托盘图标时自动退到任务栏，\
+点任务栏一样回来。顶栏「退出」才是真退出\n"
+         "· 两种落点都由程序自己判断，不会出现「点了关闭、窗口没了、还找不回来」\n"
          "· 关闭应用：全机代理会自动还原，进程崩溃也不会让你断网\n"
          "· 顶栏「退出」是彻底退出：内核与后台线程一起停，不留进程、不占安装目录\n"
          "  升级前要删旧目录却提示「文件夹正在使用」，在旧版目录里跑一次\n"
@@ -1388,7 +1447,7 @@ class HelpDialog(tk.Toplevel):
         btns = tk.Frame(body, bg=theme.COLOR_BG)
         btns.pack(fill="x", pady=(14, 0))
         RoundedButton(btns, "关闭", command=self.destroy).pack(side="right")
-        tip = ("关窗 = 收进托盘继续加速；顶栏「退出」才是真退出"
+        tip = ("关窗 = 收进通知区继续加速；托盘没建出来就退到任务栏；顶栏「退出」才是真退出"
                + (f"；{self._hotkey_label} 随时唤回窗口" if self._hotkey_label else "")
                + "。逐项排查点首页「诊断」")
         tk.Label(btns, text=tip, bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,

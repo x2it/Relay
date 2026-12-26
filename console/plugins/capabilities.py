@@ -223,7 +223,7 @@ def apply(ctx, config):
         tags=("core",)))
 
     _add(caps.Capability(
-        id="relay.selection", title="选路策略", desc="自动 / 最快 / 锁定某节点；含测量新鲜度与持久化位置",
+        id="relay.selection", title="选路策略", desc="自动 / 延迟最低 / 锁定某节点；含测量新鲜度与持久化位置",
         kind="query", handler=cap_selection, surfaces=("http", "cli", "mcp", "ui"),
         annotations={"readOnlyHint": True, "openWorldHint": False},
         ui=[{"type": "stats", "fields": [
@@ -232,7 +232,7 @@ def apply(ctx, config):
                 {"key": "privacy_mode", "label": "隐私模式"},
                 {"key": "pending", "label": "待测节点"}]}]))
     _add(caps.Capability(
-        id="relay.selection.set", title="设置选路", desc="auto 自动 / fastest 最快 / locked 指定节点，重启后沿用",
+        id="relay.selection.set", title="设置选路", desc="auto 自动 / fastest 延迟最低（按延迟锁一座） / locked 指定节点，重启后沿用",
         kind="action", handler=cap_selection_set, surfaces=("http", "cli", "mcp"),
         schema={"type": "object", "required": ["mode"], "properties": {
             "mode": {"type": "string", "enum": list(runtime_state.MODES)},

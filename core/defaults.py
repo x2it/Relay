@@ -16,7 +16,7 @@
 | 项 | 默认 | 理由 |
 |---|---|---|
 | privacy_mode | encrypt-all | 域名交给落地侧解析，路由器只看得到一条加密连接 |
-| selection.mode | auto | 首次使用无需用户理解节点，自动挑最快可用 |
+| selection.mode | auto | 首次使用无需用户理解节点，按评分自动挑一座 |
 | ttls | 600 / 1800 / 86400 | 可用性 10 分钟、延迟 30 分钟、速度 24 小时，够用且不白测 |
 | prefer | score | 排序先看可用与延迟，再看速度，避免"快但掉线" |
 | local_host | 127.0.0.1 | 默认只监听本机，局域网共享需显式开启 |
@@ -46,7 +46,8 @@ EXPLAIN: Dict[str, str] = {
     "prefer": "排序偏好：先可用、再延迟、最后速度",
 }
 
-MODE_LABEL = {"auto": "自动", "fastest": "最快", "locked": "锁定"}
+# 「最快」是个会误导的叫法：这个模式按**延迟**挑一座并锁住，不问吞吐。
+MODE_LABEL = {"auto": "自动", "fastest": "延迟最低", "locked": "锁定"}
 
 
 def profile() -> Dict[str, Any]:
