@@ -61,6 +61,11 @@ data class HomeState(
     // ===== T4.4 本机代理服务 =====
     val localProxyPort: Int? = null,
     val localProxyRunning: Boolean = false,
+    // ===== 锁定出口（固定 IP 语义）=====
+    /** 已锁定的节点；非空表示出口固定，任何入口都不会自动换 */
+    val lockedProxy: ProxyInfo? = null,
+    /** 锁定相关的一句话提示（复测中 / 复测未通过） */
+    val lockNotice: String? = null,
 )
 
 class HomeViewModel(app: Application) : AndroidViewModel(app) {
