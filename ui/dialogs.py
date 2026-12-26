@@ -1094,7 +1094,7 @@ class SubscriptionDialog(tk.Toplevel):
         self.destroy()
 
 
-# ---------- 快捷站点：一键流程里"打开"的那一栏，可增删改排序 ----------
+# ---------- 快捷站点：快速开始里"打开"的那一栏，可增删改排序 ----------
 class ShortcutDialog(tk.Toplevel):
     """快捷站点清单：菜单里出现什么、按什么顺序，都在这里定。
 
@@ -1118,7 +1118,7 @@ class ShortcutDialog(tk.Toplevel):
         body = tk.Frame(self, bg=theme.COLOR_BG, padx=22, pady=18)
         body.pack(fill="both", expand=True)
         DialogTitle(body, "快捷站点",
-                    "一键流程 ▾ 里「打开 …」的那一栏；顺序就是菜单顺序，最多 "
+                    "快速开始 ▾ 里「打开 …」的那一栏；顺序就是菜单顺序，最多 "
                     f"{core_shortcuts.MAX_SITES} 条").pack(anchor="w", pady=(0, 12))
 
         cols = ("idx", "label", "url")
@@ -1184,7 +1184,7 @@ class ShortcutDialog(tk.Toplevel):
             self.tree.insert("", "end", values=(i + 1, site["label"], site["url"]))
         rows = self.tree.get_children()
         if not rows:
-            self.hint.configure(text="清单是空的：一键流程里只剩「编辑快捷站点…」，加回来随时可以。")
+            self.hint.configure(text="清单是空的：快速开始里只剩「编辑快捷站点…」，加回来随时可以。")
             return
         idx = 0 if select is None else max(0, min(select, len(rows) - 1))
         self.tree.selection_set(rows[idx])
@@ -1287,7 +1287,7 @@ class HelpDialog(tk.Toplevel):
          "3. 智能分流：百度/淘宝走你家宽带（直连更快），Google/YouTube 走代理，本地路由器后台永远直连。\n"
          "4. 浏览器代理只设一次：永远 127.0.0.1:8888，换节点不用动浏览器设置。"),
         ("三、三步上手",
-         "第 1 步  拿到节点：点「一键流程」抓取并验证（推荐新手直接按这个）\n"
+         "第 1 步  拿到节点：点「快速开始」抓取并验证（推荐新手直接按这个）\n"
          "第 2 步  启动本地代理：应用启动已自动监听 127.0.0.1:8888（状态栏绿灯即就绪）\n"
          "第 3 步  浏览器设代理，二选一：\n"
          "        省心：点「系统代理：关」（自动接管 Windows 系统代理，Chrome / Edge / Firefox 立即生效）\n"
@@ -1300,7 +1300,7 @@ class HelpDialog(tk.Toplevel):
          "· 某个节点特别快：「节点」页右键，选「锁定此节点（用它上网）」——会先真测隧道，\n"
          "  再把这个节点的链路切过去；打不开网站的节点不会让你锁，避免「锁了却上不去」\n"
          "· 网速变慢：右键解除锁定，让它自动挑延迟最低的\n"
-         "· 每天点一次「一键流程」刷新：免费节点失效率高\n"
+         "· 每天点一次「快速开始」刷新：免费节点失效率高\n"
          "· 关闭应用：系统代理会自动恢复，进程崩溃也不会让你断网\n"
          "· 真的断网了：顶栏右上角「恢复」一键复原"),
         ("六、为什么不通？自检清单（对应界面「诊断」按钮，共 7 节）",

@@ -367,7 +367,7 @@ def import_file(path: str) -> List[Dict]:
 
 
 def save_snapshot(proxies: List[Dict], max_nodes: int = SNAPSHOT_MAX) -> Dict:
-    """把本次验证可用的节点落为快照，供下次一键流程 / Web 直接复用。"""
+    """把本次验证可用的节点落为快照，供下次快速开始 / Web 直接复用。"""
     import time
     good = [p for p in proxies if usable(p)]
     if not good:

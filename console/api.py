@@ -235,7 +235,7 @@ def node_score(p: Dict) -> float:
 
 
 def _save_proxies_with_snapshot(items):
-    """落盘节点池时同步刷新可用节点快照，供下次一键流程 / Web 直接复用。"""
+    """落盘节点池时同步刷新可用节点快照，供下次快速开始 / Web 直接复用。"""
     from core import store
     store.save_proxies(items)
     store.save_snapshot(items)

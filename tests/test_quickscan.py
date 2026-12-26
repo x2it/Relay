@@ -123,7 +123,7 @@ def test_all_ends_use_same_implementation():
 
 
 def test_web_has_quick_scan_entry_and_gate():
-    """网页端必须真有入口（按钮 + 接口），且一键流程先过快筛这一关。"""
+    """网页端必须真有入口（按钮 + 接口），且快速开始先过快筛这一关。"""
     js = io.open(os.path.join(ROOT, "console", "web", "app.js"), encoding="utf-8").read()
     html = io.open(os.path.join(ROOT, "console", "web", "index.html"), encoding="utf-8").read()
     assert "btnQuick" in html and "btnQuick" in js

@@ -248,7 +248,7 @@ def _verify_reuse(items: List[Dict], bar: ReadyBar, workers: int = 16,
         keep_kbps = float(p.get("speed_kbps") or 0.0)
         try:
             # 复用只复测"能不能连上"，不做下载测速：几十个节点各下 5MB 会把
-            # 一键流程拖成几分钟，而吞吐上次已经量过，保留它即可。
+            # 快速开始拖成几分钟，而吞吐上次已经量过，保留它即可。
             _probe_one(p, bar, max(2, min(int(timeout), 8)), False)
         except Exception:
             p["https_ok"] = False

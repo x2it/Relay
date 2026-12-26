@@ -61,7 +61,7 @@ os.makedirs(DATA_DIR, exist_ok=True)
 
 # 代理列表持久化文件
 PROXY_DB = os.path.join(DATA_DIR, "proxies.json")
-# 最近一次验证可用的节点快照（供一键流程 / Web 复用）
+# 最近一次验证可用的节点快照（供快速开始 / Web 复用）
 SNAPSHOT_FILE = os.path.join(DATA_DIR, "snapshot.json")
 SNAPSHOT_MAX = 200
 SNAPSHOT_TTL = 3600  # 1 小时

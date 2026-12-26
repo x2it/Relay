@@ -97,7 +97,7 @@ p{{margin:8px 0;color:#b9bfd0}}</style>
 <p><code>{core_web._attr_escape(url)}</code></p>
 <p>这个页面要"原样渲染"，得让浏览器自己经 Relay 取回全部样式和脚本，
 所以需要：<b>本地代理在运行</b> + <b>已选定出口节点</b>。</p>
-<p>回控制台点一次「一键流程 · 一键连通」，再回来打开；或者先在桌面端把系统代理打开。</p>
+<p>回控制台点一次「快速开始 · 一键复用」，再回来打开；或者先在桌面端把系统代理打开。</p>
 <a class="btn" href="/ui#overview">去控制台接通</a>
 <a class="link" href="{text_url}">先用文本模式看内容 →</a></div>"""
         return Response(html.encode("utf-8"), 200, "text/html; charset=utf-8",

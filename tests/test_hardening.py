@@ -99,7 +99,7 @@ def test_fetcher_verifies_tls_by_default(monkeypatch):
 
 
 def test_ui_never_blocks_main_thread_on_engine_switch():
-    """一键流程里切内核必须丢给后台线程；源码级钉住。"""
+    """快速开始里切内核必须丢给后台线程；源码级钉住。"""
     src = (ROOT / "ui" / "main_window.py").read_text(encoding="utf-8")
     block = src[src.index("def _oneshot_after_check"):src.index("def _oneshot_after_check") + 3000]
     block = block[:block.index("\n    def ")] if "\n    def " in block else block

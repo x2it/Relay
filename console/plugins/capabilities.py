@@ -94,7 +94,7 @@ def apply(ctx, config):
             # 这类节点隧道建不起来，锁定后浏览器必然 ERR_SSL_PROTOCOL_ERROR。
             raise caps.CapabilityError(
                 "node_not_usable",
-                "该节点没通过 HTTPS 隧道验证，锁定后浏览器打不开网站；请先「一键连通」或选一个可用节点",
+                "该节点没通过 HTTPS 隧道验证，锁定后浏览器打不开网站；请先「一键复用」或选一个可用节点",
                 409)
         srv = getattr(app, "proxy_server", None)
         from core import selection

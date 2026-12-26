@@ -3,7 +3,7 @@
 
 为什么单独一层：
     以前「锁定」只改 rotator 里的一个指针，有三条路会让人得到
-    「我锁了那个 IP，可是 Google 打不开；点一键流程反而打开了」：
+    「我锁了那个 IP，可是 Google 打不开；点快速开始反而打开了」：
 
     1. **锁的节点没验过隧道**。TCP 通、延迟好看，CONNECT 却建不起来，
        锁上之后浏览器必然 ERR_SSL_PROTOCOL_ERROR / ERR_SOCKET_NOT_CONNECTED。

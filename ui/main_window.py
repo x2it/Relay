@@ -22,6 +22,7 @@ from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog, ShortcutD
 from core import shortcuts as core_shortcuts
 from core import sorting
 from core import store, fetcher, checker, session, geoip
+from core import state as runtime_state
 from core.local_proxy import LocalProxyServer, ProxyRotator, SystemProxyManager
 from core.protocols import (UI_PROTOCOL_ORDER, PROTOCOL_LABELS, ENCRYPTED_PROTOCOLS,
                             proto_label)
@@ -29,7 +30,7 @@ from config import STATUS_LABELS, STATUS_HINT
 
 
 def oneshot_entries(settings) -> list:
-    """一键流程 ▾ 里「打开 …」那几行：(菜单文案, 网址)。
+    """快速开始 ▾ 里「打开 …」那几行：(菜单文案, 网址)。
 
     单独抽出来是为了让菜单内容可测：顺序严格等于「快捷站点」清单顺序，
     用户改了什么菜单就是什么，不再有第二份写死的名单。
@@ -173,15 +174,15 @@ class MainWindow:
     def __init__(self, root: tk.Tk):
         self.root = root
         apply_style(root)
-        # 内核切换只允许一个在飞：UI 线程（一键流程）与开站线程可能同时要求换出口，
+        # 内核切换只允许一个在飞：UI 线程（快速开始）与开站线程可能同时要求换出口，
         # 两次 ENGINE.start 会各自拉起一份进程，后一个把前一个的端口抢走。
         self._engine_lock = threading.Lock()
         self._engine_key = ""
         # 三层信息各归其位，不互相复读：
-        #   窗口标题 = 产品 + 出品方（操作系统那一栏，用户切窗口/任务管理器都看得见）
+        #   窗口标题 = 出品方（任务栏图标本身已写着产品名，标题里再重复一遍是噪音）
         #   顶栏     = 产品 + 一句它干什么（屏幕里最贵的一行，用来解释自己）
         #   关于卡   = 版权、许可证、源码（找出处的人才去点）
-        root.title(f"Relay · {BRAND_NAME}（{BRAND_SITE}）")
+        root.title(f"{BRAND_NAME}（{BRAND_SITE}）")
         # 会话状态先读：窗口几何要在建控件之前定好，否则首屏会在默认位置闪一下再跳。
         # 坐标可能来自已经拔掉的副屏（x=-1920），safe_geometry 会把它拉回可见范围。
         self._session = session.load()
@@ -492,7 +493,7 @@ class MainWindow:
         # 刷新 4 个核心按钮颜色
         self.btn_fetch.rebuild(f"{Icon.FETCH} 抓取节点", kind="soft")
         self.btn_check.rebuild(f"{Icon.CHECK} 验证全部", kind="soft")
-        self.btn_oneshot.rebuild(f"{Icon.ONESHOT} 一键流程 ▾", kind="primary")
+        self.btn_oneshot.rebuild(f"{Icon.ONESHOT} 快速开始 ▾", kind="primary")
         self.btn_toggle.rebuild(
             (f"{Icon.STOP} 停止本地代理" if self.server and self.server.is_running()
              else f"{Icon.START} 启动本地代理"),
@@ -562,14 +563,14 @@ class MainWindow:
 
         row1 = tk.Frame(tb, bg=theme.COLOR_CARD)
         row1.pack(fill="x")
-        # 主次分明：一键流程是唯一的强调按钮，抓取/验证是它的两个步骤，其余为次要操作
+        # 主次分明：快速开始是唯一的强调按钮，抓取/验证是它的两个步骤，其余为次要操作
         self.btn_fetch = RoundedButton(row1, f"{Icon.FETCH} 抓取节点", command=self._on_fetch,
                                        kind="soft")
         self.btn_fetch.pack(side="left", padx=(0, 6))
         self.btn_check = RoundedButton(row1, f"{Icon.CHECK} 验证全部", command=self._on_check_btn_click, kind="soft")
         self.btn_check.pack(side="left", padx=6)
         self._vsep(row1)
-        self.btn_oneshot = RoundedButton(row1, f"{Icon.ONESHOT} 一键流程 ▾",
+        self.btn_oneshot = RoundedButton(row1, f"{Icon.ONESHOT} 快速开始 ▾",
                                          command=self._show_oneshot_menu)
         self.btn_oneshot.pack(side="left", padx=6)
         self._vsep(row1)
@@ -633,7 +634,7 @@ class MainWindow:
         self.home_upstream_lbl = self._over_rows["当前上游"][1]
         self.home_stats_lbl = self._over_rows["流量统计"][1]
 
-        self.home_tip = tk.Label(oi, text="一键流程：抓取、验证、再启动本地代理；浏览器代理指向左侧地址即可",
+        self.home_tip = tk.Label(oi, text="快速开始：抓取、验证、再启动本地代理；浏览器代理指向左侧地址即可",
                                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
                                  font=(FONT_FAMILY, FONT_SIZE - 1))
         self.home_tip.pack(anchor="w", pady=(14, 0))
@@ -1485,7 +1486,6 @@ class MainWindow:
 
     def _on_check_all(self):
         """默认只测"没测过或已过期"的节点：测过的数据不因为重启就白费。"""
-        from core import state as runtime_state
         pending = runtime_state.pending_for_check(self.proxies)
         if pending and len(pending) < len(self.proxies):
             self._check(pending, source_label=f"待测 {len(pending)}")
@@ -1614,15 +1614,15 @@ class MainWindow:
         self.prog_lbl.configure(text="验证出错")
         ui_notify.error("验证异常", str(e))
 
-    # ---------------- 一键流程 ----------------
+    # ---------------- 快速开始 ----------------
     def _show_oneshot_menu(self):
-        """一键流程下拉：连通、直达已验证站点、配置、恢复。"""
+        """快速开始下拉：连通、直达已验证站点、配置、恢复。"""
         m = tk.Menu(self.root, tearoff=0, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
                     activebackground=theme.COLOR_HOVER, activeforeground=theme.COLOR_TEXT,
                     bd=0, relief="flat", font=("Microsoft YaHei UI", 10))
         info = store.snapshot_info()
-        label = ("一键连通（复用上次可用节点）" if info["fresh"] and info["count"]
-                 else "一键连通（抓取、验证、启动）")
+        label = ("一键复用（复用上次可用节点）" if info["fresh"] and info["count"]
+                 else "一键复用（抓取、验证、启动）")
         m.add_command(label=label, command=self._on_oneshot)
         m.add_command(label="重新抓取并验证", command=lambda: self._on_oneshot(force=True))
         m.add_separator()
@@ -1630,6 +1630,13 @@ class MainWindow:
             m.add_command(label=label, command=lambda u=url: self._open_site(u))
         m.add_command(label="编辑快捷站点…", command=self._edit_shortcuts)
         m.add_separator()
+        m.add_separator()
+        self._open_proxy_var = tk.BooleanVar(value=runtime_state.get_open_system_proxy())
+        m.add_checkbutton(
+            label="打开站点时顺带开系统代理",
+            variable=self._open_proxy_var,
+            command=self._on_toggle_open_system_proxy,
+            underline=0)
         m.add_command(label="一键配置（开系统代理，全机生效）", command=self._on_quick_config)
         m.add_command(label="一键恢复（关系统代理，回到默认）", command=self._on_quick_restore)
         try:
@@ -1640,7 +1647,7 @@ class MainWindow:
             m.grab_release()
 
     def _edit_shortcuts(self):
-        """编辑一键流程里的「打开 …」那一栏：增删改、调顺序，存盘即生效。"""
+        """编辑快速开始里的「打开 …」那一栏：增删改、调顺序，存盘即生效。"""
         dlg = ShortcutDialog(self.root, core_shortcuts.load(self.settings))
         self.root.wait_window(dlg)
         if dlg.result is None:
@@ -1672,7 +1679,7 @@ class MainWindow:
     def _finish_open(self, url: str, retried: bool = False):
         """把出口调到真能打开 url 的状态，再交给默认浏览器。
 
-        自检不通时不再「弹个窗让用户自己去点一键连通」——那等于把问题退回去。
+        自检不通时不再「弹个窗让用户自己去点一键复用」——那等于把问题退回去。
         第一次失败就自动把池子按真隧道重验一轮，验完自动接着打开；只有第二轮仍然
         不通才提示，且提示里给出下一步。
 
@@ -1683,9 +1690,14 @@ class MainWindow:
         if getattr(self, "_opening", False):
             return
         self._opening = True
+        # 只有用户显式要求时才动系统代理；默认不改全机设置，状态栏如实说走哪条路
         try:
-            if not self.sys_proxy_mgr.is_applied:
+            auto = runtime_state.get_open_system_proxy()
+            if auto and not self.sys_proxy_mgr.is_applied:
                 self._on_toggle_system_proxy()
+            elif not auto and not self.sys_proxy_mgr.is_applied:
+                self.status.set("keepalive",
+                                f"正在准备出口 {_host_of(url)} · 系统代理未开，浏览器走直连")
         except Exception:
             pass
         threading.Thread(target=self._finish_open_worker,
@@ -1764,6 +1776,13 @@ class MainWindow:
             self._engine_apply_blocking(nxt)
         return False, last
 
+    def _on_toggle_open_system_proxy(self):
+        """记住「打开站点要不要顺手改全机代理」，只存偏好，不动当前系统设置。"""
+        on = runtime_state.set_open_system_proxy(self._open_proxy_var.get())
+        self.status.set("keepalive",
+                        "打开站点时会一并开启系统代理" if on
+                        else "打开站点时不再改系统代理，浏览器走直连")
+
     def _on_quick_config(self):
         """一键配置：本地代理 + 系统代理（浏览器零配置即可用）。"""
         if not (self.server and self.server.is_running()):
@@ -1780,7 +1799,7 @@ class MainWindow:
         self.status.set("keepalive", "已恢复：系统代理关闭，流量回到直连")
 
     def _owned(self):
-        """自己导入的节点（订阅导入进来的）。一键流程优先只验证这批。
+        """自己导入的节点（订阅导入进来的）。快速开始优先只验证这批。
 
         为什么：抓公开源会把节点池撑到几万个，验证一轮要几十分钟；
         用户手上明明有几十条自己的节点，却排在几万条公共节点后面等着，等于用不了。
@@ -1820,7 +1839,7 @@ class MainWindow:
         self._set_busy(True)
         self.prog_bar["maximum"] = len(self.sources)
         self.prog_bar["value"] = 0
-        self.prog_lbl.configure(text="一键流程 · 抓取中…")
+        self.prog_lbl.configure(text="快速开始 · 抓取中…")
         self._fetch_total = 0
         self._fetch_ok = 0
 
@@ -1909,7 +1928,7 @@ class MainWindow:
             "免费池当前不可用",
             rep.get("advice", "") +
             "\n\n下一步（二选一）：\n"
-            "· 首页「订阅导入」粘贴自己的订阅地址，之后一键流程会优先用它\n"
+            "· 首页「订阅导入」粘贴自己的订阅地址，之后快速开始会优先用它\n"
             "· 换一批加密源（ss/vmess/vless/trojan），再用「验证全部」")
 
     def _check_with_callback(self, cb, targets=None):
@@ -1965,7 +1984,7 @@ class MainWindow:
             from core import selection
             locked = self.server.rotator.locked_proxy()
             if locked is not None and store.usable(locked):
-                # 显式锁定优先：一键流程只把出口真正切过去，不替用户改主意
+                # 显式锁定优先：快速开始只把出口真正切过去，不替用户改主意
                 selection.lock_to(self.server, locked, verify=False)
             else:
                 node = self.server.rotator.lock_best_https()
@@ -1984,7 +2003,7 @@ class MainWindow:
             if alive:
                 self._finish_open(pending)
                 return
-        msg = "一键流程完成\n\n"
+        msg = "快速开始完成\n\n"
         if reused:
             msg += f"复用 {reused[1]} 的可用节点快照 {reused[0]} 个，未重新抓取\n"
         msg += f"可用节点：{alive} 个\n本地代理："
@@ -1992,7 +2011,7 @@ class MainWindow:
             msg += f"{self.settings['local_host']}:{self.settings['local_port']} 运行中\n浏览器代理设为该地址即可使用"
         else:
             msg += "未启动（无可用节点）"
-        ui_notify.info("一键流程", msg)
+        ui_notify.info("快速开始", msg)
 
     # ---------------- 诊断面板 ----------------
     def _open_diagnostic(self):

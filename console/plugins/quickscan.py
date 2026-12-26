@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """quickscan：免费池快筛。60 秒内回答「今天这批免费节点有没有戏」。
 
-与桌面「一键流程 · 快筛」、`Relay --quickscan` 同一份实现（core/quickscan.py）。
+与桌面「快速开始 · 快筛」、`Relay --quickscan` 同一份实现（core/quickscan.py）。
 这里只做一层 HTTP：拿节点池 → 抽样开隧道 → 回结构化结论与一句建议。
 """
 from __future__ import annotations

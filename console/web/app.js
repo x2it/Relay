@@ -40,7 +40,7 @@ const state = {
 };
 
 const VIEW_META = {
-  overview: ['总览', '代理池健康度与一键流程'],
+  overview: ['总览', '代理池健康度与快速开始'],
   nodes: ['节点', '筛选、锁定、批量验证与导出'],
   web: ['Web', '打不开的页面，经节点打开'],
   distribute: ['分发', '一键生成第三方客户端订阅'],
@@ -403,7 +403,7 @@ async function loadState() {
       <span class="bar-label">${esc(k)}</span>
       <span class="bar-track"><span class="bar-fill" style="width:${Math.max(4, (v / max) * 100)}%"></span></span>
       <span class="bar-num">${v}</span>
-    </div>`).join('') : '<div class="empty">还没有数据，点右上角「一键流程」开始</div>';
+    </div>`).join('') : '<div class="empty">还没有数据，点右上角「快速开始」开始</div>';
 
   const top = s.top || [];
   $('#topList').innerHTML = top.length ? top.map((p, i) => `
@@ -1073,7 +1073,7 @@ function bind() {
   const eg = $('#egressRun');
   if (eg) eg.onclick = () => runEgress().catch(() => {});
 
-  // 一键流程
+  // 快速开始
   $('#btnFlow').onclick = async () => {
     try {
       await api('/ui/api/fetch', { method: 'POST', body: {} });

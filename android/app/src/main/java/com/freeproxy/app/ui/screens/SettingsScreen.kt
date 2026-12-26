@@ -235,7 +235,7 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 listOf(
-                    // 顺序与桌面「一键流程 ▾」一致：Google、Facebook、X、GitHub，自定义收尾
+                    // 顺序与桌面「快速开始 ▾」一致：Google、Facebook、X、GitHub，自定义收尾
                     "google" to "Google",
                     "facebook" to "Facebook",
                     "x" to "X",

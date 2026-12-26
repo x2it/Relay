@@ -111,7 +111,7 @@ def test_conf_rows_are_domains_not_actions():
     src = _read("main_window.py")
     conf = src.split("def _build_view_conf", 1)[1].split("def ", 1)[0]
     items = conf.split("items = [", 1)[1].split("]", 1)[0]
-    for action in ("订阅导入", "抓取节点", "验证全部", "一键流程", "启动本地代理", "导入", "导出"):
+    for action in ("订阅导入", "抓取节点", "验证全部", "快速开始", "启动本地代理", "导入", "导出"):
         assert f'"{action}"' not in items, f"配置页一级行不应出现动作「{action}」"
     # 动作的唯一入口留在首页工具栏
     assert '"{Icon.SUBSCRIBE} 订阅导入"' in src
