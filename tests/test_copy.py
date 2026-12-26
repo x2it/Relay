@@ -86,16 +86,18 @@ def test_four_state_vocabulary_present():
     web_js = _read("console/web/app.js")
     web_html = _read("console/web/index.html")
     android = _read("android/app/src/main/java/com/freeproxy/app/ui/screens/ProxyListScreen.kt")
-    for token in ("HTTPS", "仅 HTTP", "不可用", "未检测"):
+    for token in ("HTTPS", "仅 HTTP", "证书异常", "不可用", "未检测"):
         assert token in desktop, f"桌面缺状态词 {token}"
         assert token in web_js, f"Web 缺状态词 {token}"
-    assert "可用 = 隧道内已读到目标站 TLS" in desktop
-    assert "可用 = 隧道内已读到目标站 TLS" in web_html
-    assert "可用 = 隧道内已读到目标站 TLS" in android
+    for token in ("可用 = 隧道内已读到目标站 TLS，且证书可信",):
+        assert token in desktop
+        assert token in web_html
+        assert token in android
     assert config.STATUS_LABELS == {
-        "https": "HTTPS", "http_only": "仅 HTTP", "dead": "不可用", "untested": "未检测",
+        "https": "HTTPS", "http_only": "仅 HTTP", "dead": "不可用",
+        "untested": "未检测", "unsafe": "证书异常",
     }
-    assert config.STATUS_HINT == "可用 = 隧道内已读到目标站 TLS"
+    assert config.STATUS_HINT == "可用 = 隧道内已读到目标站 TLS，且证书可信"
 
 
 def test_android_strings_clean():

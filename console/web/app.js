@@ -534,6 +534,7 @@ function renderNodes() {
           ${state.nodes.locked === p.id
             ? '<span class="badge ok">已锁定</span>'
             : !p.last_check ? '<span class="badge">未检测</span>'
+            : p.cert === 'bad' ? '<span class="badge bad">证书异常</span>'
             : p.https_ok ? '<span class="badge ok">HTTPS</span>'
             : p.alive ? '<span class="badge warn">仅 HTTP</span>'
             : '<span class="badge bad">不可用</span>'}

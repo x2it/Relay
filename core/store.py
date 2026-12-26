@@ -243,20 +243,36 @@ def export_txt(proxies: List[Dict], path: str) -> None:
         f.write("\n".join(lines))
 
 
+def cert_bad(p: Dict) -> bool:
+    """证书被替换过（自签 / 签发者不明 / 域名不符 / 过期）。
+
+    免费池里这类节点很常见：隧道能建、字节也有，但中间人换掉了证书。
+    浏览器打开就是「你的连接不是专用连接」。它不是慢、不是仅 HTTP，
+    而是**不安全**——单独成一类，既不进可用，也不该被当成「仅 HTTP」。
+    """
+    return p.get("cert") == "bad"
+
+
 def usable(p: Dict) -> bool:
-    """浏览器可用 = 能建 HTTPS 隧道。
+    """浏览器可用 = 能建 HTTPS 隧道 **且** 证书可信。
 
     公开源的 HTTP 代理里有一大类「TCP 通、http:// 也通、但 CONNECT 被拒」的节点
     （实测一批 3000 条里 261 条 alive、0 条 https_ok）。它们只能代理明文 http，
     浏览器打开 Google 必然失败。所以「可用」只认 https_ok，alive 只作为内部
     中间态，不能拿来对用户宣称可用（docs/05 §5 判定标准）。
+
+    证书一项单列：以前只测「隧道通不通」，不校验证书，于是把换过证书的节点
+    也标成可用，用户点开只看到一屏告警。现在 `cert == "bad"` 一律不算可用。
     """
-    return bool(p.get("https_ok"))
+    return bool(p.get("https_ok")) and not cert_bad(p)
 
 
 def http_only(p: Dict) -> bool:
-    """能连上、能代理 http，但建不了 HTTPS 隧道 —— 浏览器用不了，单独计数。"""
-    return bool(p.get("alive")) and not p.get("https_ok")
+    """能连上、能代理 http，但建不了 HTTPS 隧道 —— 浏览器用不了，单独计数。
+
+    证书被换掉的节点不算「仅 HTTP」：它连隧道都建起来了，问题在证书。
+    """
+    return bool(p.get("alive")) and not p.get("https_ok") and not cert_bad(p)
 
 
 def tally(proxies: List[Dict]) -> Dict[str, int]:
@@ -267,13 +283,15 @@ def tally(proxies: List[Dict]) -> Dict[str, int]:
     total = len(proxies)
     ok = sum(1 for p in proxies if usable(p))
     mid = sum(1 for p in proxies if http_only(p))
+    unsafe = sum(1 for p in proxies if cert_bad(p))
     dead = sum(1 for p in proxies if p.get("alive") is False and p.get("last_check"))
     return {
         "total": total,
         "usable": ok,
         "http_only": mid,
+        "unsafe": unsafe,
         "dead": dead,
-        "unknown": max(0, total - ok - mid - dead),
+        "unknown": max(0, total - ok - mid - unsafe - dead),
     }
 
 

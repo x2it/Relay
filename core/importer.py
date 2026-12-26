@@ -71,7 +71,7 @@ def _proxy(ip: str, port: Any, protocol: str, config: Optional[Dict] = None,
         "country": country.upper(), "source": source, "anonymity": "",
         "config": config or {},
         "alive": False, "latency_ms": 0, "speed_kbps": 0.0,
-        "https_ok": False, "last_check": "",
+        "https_ok": False, "cert": "", "cert_detail": "", "last_check": "",
     }
 
 
@@ -508,7 +508,8 @@ def parse_relay_json(text: str) -> ImportResult:
                    d.get("config") if isinstance(d.get("config"), dict) else {},
                    country=d.get("country", ""), source="import")
         if p:
-            for k in ("alive", "https_ok", "latency_ms", "speed_kbps", "last_check"):
+            for k in ("alive", "https_ok", "cert", "cert_detail",
+                      "latency_ms", "speed_kbps", "last_check"):
                 if k in d:
                     p[k] = d[k]
             res.add(p)

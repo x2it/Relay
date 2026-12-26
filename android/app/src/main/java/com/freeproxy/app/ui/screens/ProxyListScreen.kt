@@ -816,7 +816,7 @@ private fun FilterPanel(
             )
         }
         Text(
-            "可用 = 隧道内已读到目标站 TLS",
+            "可用 = 隧道内已读到目标站 TLS，且证书可信",
             color = OnSurfaceDim,
             style = MaterialTheme.typography.labelSmall,
         )
@@ -1070,6 +1070,17 @@ private fun ProxyRow(
                         Text(
                             "仅HTTP",
                             color = Warn,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    // 证书异常：节点能通，但它把站点的证书换成了自签的。
+                    // 用浏览器打开只会看到「你的连接不是专用连接」，所以不进可用。
+                    if (p.failReason == "cert") {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "证书异常",
+                            color = Bad,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                         )

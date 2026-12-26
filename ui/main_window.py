@@ -117,10 +117,14 @@ COL_STRETCH = {"source"}
 
 
 def _status_text(p):
-    """状态列四态（窄列短式）：HTTPS / 仅 HTTP / 不可用 / 未检测。
+    """状态列五态（窄列短式）：HTTPS / 仅 HTTP / 证书异常 / 不可用 / 未检测。
 
-    判据：HTTPS＝隧道内已读到目标站 TLS；「能连上」不等于「能打开网站」。
+    判据：HTTPS＝隧道内已读到目标站 TLS **且** 证书可信。证书被替换的节点
+    单列一态：它能建隧道、能收到字节，但浏览器会拦成「连接不是专用连接」，
+    混进「不可用」会让人以为只是节点慢。
     """
+    if store.cert_bad(p):
+        return STATUS_LABELS["unsafe"]
     if not p.get("last_check"):
         return STATUS_LABELS["untested"]
     if store.usable(p):
@@ -662,16 +666,17 @@ class MainWindow:
         total = len(self.proxies)
         c = store.tally(self.proxies)
         ok, mid, bad = c["usable"], c["http_only"], c["dead"]
-        unknown = c["unknown"]
+        unsafe, unknown = c.get("unsafe", 0), c["unknown"]
+        extra = f" · 证书异常 {unsafe}" if unsafe else ""
         self.pool_counts_lbl.configure(
-            text=(f"共 {total} 个 · 可用 {ok} · 仅 HTTP {mid}"
+            text=(f"共 {total} 个 · 可用 {ok} · 仅 HTTP {mid}{extra}"
                   f" · 不可用 {bad} · 未检测 {unknown}"))
 
         def width_of(count):
             return int(600 * count / total) if total else 0
 
         for piece, count in ((self.pool_bar_ok, ok + mid),
-                             (self.pool_bar_bad, bad),
+                             (self.pool_bar_bad, bad + unsafe),
                              (self.pool_bar_un, unknown)):
             piece.configure(width=width_of(count))
         if total == 0:
@@ -724,7 +729,7 @@ class MainWindow:
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         self.status_var = tk.StringVar(value="全部")
         cb_status = Select(row1, textvariable=self.status_var, width=4,
-                           values=["全部", "可用", "不可用", "未检测"])
+                           values=["全部", "可用", "证书异常", "不可用", "未检测"])
         cb_status.pack(side="left", padx=(6, 16))
         cb_status.bind("<<ComboboxSelected>>", lambda e: self._request_refresh())
 
@@ -1103,12 +1108,15 @@ class MainWindow:
                 proto_key = next((k for k, v in PROTOCOL_LABELS.items() if v == proto), proto)
                 if p["protocol"] != proto_key:
                     continue
-            txt = _status_text(p)
-            if st == "可用" and txt != "可用":
+            # 按判据筛，不按列上的字筛：列上写「是/否/—」是给人看的，
+            # 拿它去比「可用/不可用」会让这三档永远筛出空表（以前就是这样）。
+            if st == "可用" and not store.usable(p):
                 continue
-            if st == "不可用" and txt != "不可用":
+            if st == "不可用" and (not p.get("last_check") or store.usable(p)):
                 continue
-            if st == "未检测" and txt != "未检测":
+            if st == "未检测" and p.get("last_check"):
+                continue
+            if st == "证书异常" and not store.cert_bad(p):
                 continue
             country = self.country_var.get() if hasattr(self, "country_var") else "全部"
             if country != "全部" and _country_text(p) != country:

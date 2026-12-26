@@ -636,6 +636,14 @@ class ValidationTester(
         return when {
             root is SocketTimeoutException -> "timeout"
             root is UnknownHostException -> "dns"
+            // 证书被中间人换掉：OkHttp 用系统信任库校验，必然抛 SSLPeerUnverifiedException。
+            // 这跟「链路 TLS 建不起来」不是一回事：节点是通的，只是它把证书换成了自签的，
+            // 浏览器打开就是「你的连接不是专用连接」。单列成 cert，界面标「证书异常」。
+            root is java.security.cert.CertificateException ||
+                root is javax.net.ssl.SSLPeerUnverifiedException ||
+                root.message?.contains("Trust anchor", ignoreCase = true) == true ||
+                root.message?.contains("certification path", ignoreCase = true) == true ||
+                root.message?.contains("Hostname", ignoreCase = true) == true -> "cert"
             root is SSLHandshakeException -> "TLS"
             root is ConnectException -> "reset"
             root is java.net.ProtocolException ||

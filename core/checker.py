@@ -48,192 +48,179 @@ def _proxy_url(p: Dict) -> str:
     return f"{proto}://{p['ip']}:{p['port']}"
 
 
-def _test_connect_tunnel(proxy: Dict, target_host: str = "www.google.com",
-                        target_port: int = 443, timeout: int = 10) -> tuple:
-    """测试 CONNECT 隧道能力 + TLS 握手验证。返回 (ok, latency_ms)。"""
-    proto = proxy.get("protocol", "http")
-    ip = proxy["ip"]
-    port = proxy["port"]
-    t0 = time.time()
+# ---------------------------------------------------------------- 证书校验
+# 「可用」的旧标准是「隧道能建 + 收到 TLS 字节」，但握手时把校验关掉了
+# （CERT_NONE）。免费池里有一类节点会在中间换掉证书——浏览器打开就是
+# 「你的连接不是专用连接 / 攻击者可能试图窃取你的信息」。它们不是慢，
+# 是**不安全**，必须判成不可用并单独标出来，不能让用户点了才发现。
+CERT_OK = "ok"          # 证书链可信、域名对得上
+CERT_BAD = "bad"        # 证书不可信（自签 / 签发者不明 / 域名不符 / 过期）
+CERT_UNKNOWN = ""       # 没测：仅 HTTP 节点、加密协议节点
+
+_CERT_REASONS = {
+    10: "证书已过期",
+    18: "证书是自己签的",
+    19: "签发者不在受信任列表",
+    20: "取不到本地签发者",
+    62: "证书与域名不符",
+}
+
+
+def cert_reason(exc: BaseException) -> str:
+    """把 ssl 的校验错误翻成一句人话（界面、诊断、报告共用同一句）。"""
+    code = getattr(exc, "verify_code", 0) or 0
+    head = _CERT_REASONS.get(code, "证书校验未通过")
+    detail = (getattr(exc, "verify_message", "") or "").strip()
+    return f"{head}（{detail[:48]}）" if detail else head
+
+
+def _recv_exact(sock, n: int) -> bytes:
+    data = b""
+    while len(data) < n:
+        chunk = sock.recv(n - len(data))
+        if not chunk:
+            break
+        data += chunk
+    return data
+
+
+def _tls_verdict(sock, host: str, timeout: int = 10) -> tuple:
+    """在已建好的隧道上做「会校验证书」的 TLS，返回 (收到数据, 证书状态, 说明)。
+
+    这里绝不能再用 CERT_NONE：判据一旦不校验证书，MITM 节点就会被算成「可用」，
+    用户点开就是一屏红色告警——正是「免费池里的不安全节点」这件事本身。
+    """
+    import ssl
+    ctx = ssl.create_default_context()          # 默认就校验链 + 主机名
+    try:
+        tls = ctx.wrap_socket(sock, server_hostname=host)
+    except ssl.SSLCertVerificationError as exc:
+        try:
+            sock.close()
+        except Exception:
+            pass
+        return False, CERT_BAD, cert_reason(exc)
+    except Exception:
+        try:
+            sock.close()
+        except Exception:
+            pass
+        return False, CERT_UNKNOWN, ""
+    data = b""
+    try:
+        tls.settimeout(timeout)
+        tls.sendall(b"GET / HTTP/1.0\r\nHost: " + host.encode("idna")
+                    + b"\r\nConnection: close\r\n\r\n")
+        while len(data) < 4096:
+            chunk = tls.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+    except Exception:
+        pass
+    finally:
+        try:
+            tls.close()
+        except Exception:
+            pass
+    return (len(data) > 0), CERT_OK, ""
+
+
+def _open_tunnel(proxy: Dict, target_host: str, target_port: int, timeout: int):
+    """按协议建一条到目标的隧道；成功返回 socket，失败返回 None。
+
+    HTTP(S) 用 CONNECT、SOCKS5/SOCKS4 用各自的握手。抽出来是为了让「建隧道」
+    与「验证书」互不纠缠：证书校验对四种明文代理是同一段代码。
+    """
+    proto = (proxy.get("protocol") or "http").lower()
     s = None
     try:
-        s = socket.create_connection((ip, port), timeout=timeout)
+        s = socket.create_connection((proxy["ip"], int(proxy["port"])), timeout=timeout)
         s.settimeout(timeout)
         if proto in ("http", "https"):
-            req = f"CONNECT {target_host}:{target_port} HTTP/1.1\r\nHost: {target_host}:{target_port}\r\n\r\n"
-            s.sendall(req.encode("latin-1"))
+            s.sendall((f"CONNECT {target_host}:{target_port} HTTP/1.1\r\n"
+                       f"Host: {target_host}:{target_port}\r\n\r\n").encode("latin-1"))
             resp = b""
             while b"\r\n\r\n" not in resp and len(resp) < 4096:
                 chunk = s.recv(1024)
                 if not chunk:
                     break
                 resp += chunk
-            first_line = resp.split(b"\r\n", 1)[0].strip()
-            connect_ok = False
-            if first_line:
-                parts = first_line.split(b" ", 2)
-                if len(parts) >= 2:
-                    try:
-                        code = int(parts[1])
-                        if code == 200:
-                            connect_ok = True
-                    except ValueError:
-                        pass
-            if not connect_ok and b"200" in resp[:200]:
-                connect_ok = True
-            if not connect_ok:
-                try: s.close()
-                except: pass
-                return False, int((time.time() - t0) * 1000)
-            # TLS
-            try:
-                import ssl
-                ctx = ssl.create_default_context()
-                ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
-                tls_sock = ctx.wrap_socket(s, server_hostname=target_host)
-                tls_sock.sendall(b"GET / HTTP/1.0\r\nHost: www.google.com\r\nConnection: close\r\n\r\n")
-                data = b""
-                tls_sock.settimeout(timeout)
+            first = resp.split(b"\r\n", 1)[0].strip()
+            ok = False
+            parts = first.split(b" ", 2)
+            if len(parts) >= 2:
                 try:
-                    while True:
-                        chunk = tls_sock.recv(4096)
-                        if not chunk:
-                            break
-                        data += chunk
-                        if len(data) >= 4096:
-                            break
-                except Exception:
-                    pass
-                elapsed = int((time.time() - t0) * 1000)
-                try: tls_sock.close()
-                except: pass
-                return (len(data) > 0), elapsed
-            except Exception:
-                elapsed = int((time.time() - t0) * 1000)
-                try: s.close()
-                except: pass
-                return False, elapsed
-        elif proto == "socks5":
+                    ok = int(parts[1]) == 200
+                except ValueError:
+                    ok = False
+            if not ok and b"200" in resp[:200]:
+                ok = True
+            if not ok:
+                raise OSError("CONNECT 被拒")
+            return s
+        if proto == "socks5":
             s.sendall(b"\x05\x01\x00")
-            resp = s.recv(2)
-            if len(resp) < 2 or resp[1] != 0x00:
-                try: s.close()
-                except: pass
-                return False, int((time.time() - t0) * 1000)
+            hello = _recv_exact(s, 2)
+            if len(hello) < 2 or hello[1] != 0x00:
+                raise OSError("SOCKS5 握手失败")
             try:
-                ip_bytes = socket.inet_aton(target_host)
-                req = b"\x05\x01\x00\x01" + ip_bytes + target_port.to_bytes(2, "big")
+                req = (b"\x05\x01\x00\x01" + socket.inet_aton(target_host)
+                       + int(target_port).to_bytes(2, "big"))
             except OSError:
-                hb = target_host.encode()
-                req = b"\x05\x01\x00\x03" + bytes([len(hb)]) + hb + target_port.to_bytes(2, "big")
+                hb = target_host.encode("idna")
+                req = (b"\x05\x01\x00\x03" + bytes([len(hb)]) + hb
+                       + int(target_port).to_bytes(2, "big"))
             s.sendall(req)
-            # 读取完整 SOCKS5 响应（处理变长域名）
-            def _recv_exact(n):
-                data = b""
-                while len(data) < n:
-                    chunk = s.recv(n - len(data))
-                    if not chunk:
-                        break
-                    data += chunk
-                return data
-            rep = _recv_exact(4)
-            if len(rep) < 4:
-                try: s.close()
-                except: pass
-                return False, int((time.time() - t0) * 1000)
+            rep = _recv_exact(s, 4)
+            if len(rep) < 4 or rep[1] != 0x00:
+                raise OSError("SOCKS5 CONNECT 被拒")
             atyp = rep[3]
-            if atyp == 0x01:  # IPv4: 4 bytes addr + 2 bytes port
-                rep += _recv_exact(6)
-            elif atyp == 0x03:  # Domain
-                dlen_data = _recv_exact(1)
-                if dlen_data:
-                    dlen = dlen_data[0]
-                    rep += dlen_data + _recv_exact(dlen + 2)
-            elif atyp == 0x04:  # IPv6: 16 bytes addr + 2 bytes port
-                rep += _recv_exact(18)
-            connect_ok = len(rep) >= 2 and rep[1] == 0x00
-            if not connect_ok:
-                try: s.close()
-                except: pass
-                return False, int((time.time() - t0) * 1000)
-            # TLS handshake
-            try:
-                import ssl
-                ctx = ssl.create_default_context()
-                ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
-                tls_sock = ctx.wrap_socket(s, server_hostname=target_host)
-                tls_sock.sendall(b"GET / HTTP/1.0\r\nHost: www.google.com\r\nConnection: close\r\n\r\n")
-                data = b""
-                tls_sock.settimeout(timeout)
-                try:
-                    while True:
-                        chunk = tls_sock.recv(4096)
-                        if not chunk:
-                            break
-                        data += chunk
-                        if len(data) >= 4096:
-                            break
-                except Exception:
-                    pass
-                elapsed = int((time.time() - t0) * 1000)
-                try: tls_sock.close()
-                except: pass
-                return (len(data) > 0), elapsed
-            except Exception:
-                elapsed = int((time.time() - t0) * 1000)
-                try: s.close()
-                except: pass
-                return False, elapsed
-        elif proto == "socks4":
-            # SOCKS4/SOCKS4a CONNECT 握手（复用 local_proxy 的纯函数，无第三方依赖）
-            from core.local_proxy import (build_socks4_request,
-                                          parse_socks4_reply, _recv_exact_n)
+            if atyp == 0x01:
+                _recv_exact(s, 6)
+            elif atyp == 0x03:
+                d = _recv_exact(s, 1)
+                if d:
+                    _recv_exact(s, d[0] + 2)
+            elif atyp == 0x04:
+                _recv_exact(s, 18)
+            return s
+        if proto == "socks4":
+            from core.local_proxy import (build_socks4_request, parse_socks4_reply,
+                                          _recv_exact_n)
             s.sendall(build_socks4_request(target_host, target_port))
-            reply = _recv_exact_n(s, 8)
-            if not parse_socks4_reply(reply):
-                try: s.close()
-                except: pass
-                return False, int((time.time() - t0) * 1000)
-            # TLS handshake
-            try:
-                import ssl
-                ctx = ssl.create_default_context()
-                ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
-                tls_sock = ctx.wrap_socket(s, server_hostname=target_host)
-                tls_sock.sendall(b"GET / HTTP/1.0\r\nHost: www.google.com\r\nConnection: close\r\n\r\n")
-                data = b""
-                tls_sock.settimeout(timeout)
-                try:
-                    while True:
-                        chunk = tls_sock.recv(4096)
-                        if not chunk:
-                            break
-                        data += chunk
-                        if len(data) >= 4096:
-                            break
-                except Exception:
-                    pass
-                elapsed = int((time.time() - t0) * 1000)
-                try: tls_sock.close()
-                except: pass
-                return (len(data) > 0), elapsed
-            except Exception:
-                elapsed = int((time.time() - t0) * 1000)
-                try: s.close()
-                except: pass
-                return False, elapsed
-        else:
-            try: s.close()
-            except: pass
-            return False, int((time.time() - t0) * 1000)
+            if not parse_socks4_reply(_recv_exact_n(s, 8)):
+                raise OSError("SOCKS4 CONNECT 被拒")
+            return s
+        raise OSError("不支持的协议")
     except Exception:
-        try:
-            if s: s.close()
-        except: pass
-        return False, int((time.time() - t0) * 1000)
+        if s is not None:
+            try:
+                s.close()
+            except Exception:
+                pass
+        return None
+
+
+def _test_connect_tunnel(proxy: Dict, target_host: str = "www.google.com",
+                         target_port: int = 443, timeout: int = 10) -> tuple:
+    """测隧道 + 证书。返回 (可用, 延迟ms, 证书状态, 说明)。
+
+    证书状态是 bad 时可用一律为 False：隧道通了但证书被换掉，浏览器会自己拦下来，
+    报「可用」等于骗用户去点一次才失败。
+    """
+    t0 = time.time()
+    s = _open_tunnel(proxy, target_host, target_port, timeout)
+    if s is None:
+        return False, int((time.time() - t0) * 1000), CERT_UNKNOWN, ""
+    ok, cert, detail = _tls_verdict(s, target_host, timeout)
+    return ok, int((time.time() - t0) * 1000), cert, detail
+
+
+def _mark_cert(proxy: Dict, cert: str, detail: str = "") -> None:
+    """把证书结论写进节点。`cert` 是持久字段，跟着节点走，四端读同一份。"""
+    proxy["cert"] = cert or CERT_UNKNOWN
+    proxy["cert_detail"] = detail or ""
 
 
 ENCRYPTED_PROTOCOLS = ("ss", "vmess", "vless", "trojan")
@@ -388,12 +375,13 @@ def check_one(proxy: Dict, test_url: str = CHECK_TEST_URL,
 
     # SOCKS4 不被 requests/PySocks 支持，跳过 HTTP 连通性步骤，直接以隧道测试为准
     if proto == "socks4":
-        connect_ok, connect_latency = _test_connect_tunnel(
+        connect_ok, connect_latency, cert, cert_detail = _test_connect_tunnel(
             proxy, "www.google.com", 443, timeout=timeout)
         alive = connect_ok
         https_ok = connect_ok
         latency_ms = connect_latency if connect_ok else 0
         proxy["https_ok"] = https_ok
+        _mark_cert(proxy, cert, cert_detail)
         store.update_proxy_status(proxy, alive, latency_ms, 0.0)
         return proxy
 
@@ -431,11 +419,12 @@ def check_one(proxy: Dict, test_url: str = CHECK_TEST_URL,
     else:
         alive = True
         # Step 2: CONNECT 隧道测试（真正决定浏览器能否用）
-        connect_ok, connect_latency = _test_connect_tunnel(
+        connect_ok, connect_latency, cert, cert_detail = _test_connect_tunnel(
             proxy, "www.google.com", 443, timeout=timeout)
         if connect_ok:
             https_ok = True
             latency_ms = connect_latency
+        _mark_cert(proxy, cert, cert_detail)
 
     # Step 3: 测速（下载真实数据；generate_204 的响应体是空的，测不出任何速率）
     # 只对「能建 HTTPS 隧道」的节点测：仅 HTTP 的节点本来就打不开 HTTPS 站点，

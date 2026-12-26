@@ -56,7 +56,8 @@ def _http_proxy():
 def test_check_one_http_ok_via_mock():
     p = _http_proxy()
     with patch.object(checker.requests, "get", return_value=FakeResp()) as g, \
-         patch.object(checker, "_test_connect_tunnel", return_value=(True, 50)):
+         patch.object(checker, "_test_connect_tunnel",
+                      return_value=(True, 50, checker.CERT_OK, "")):
         out = checker.check_one(p, timeout=2)
     assert out["alive"] is True
     assert out["https_ok"] is True
@@ -67,7 +68,7 @@ def test_check_one_http_ok_via_mock():
 def test_check_one_http_tunnel_fail_marks_https_false():
     p = _http_proxy()
     with patch.object(checker.requests, "get", return_value=FakeResp()), \
-         patch.object(checker, "_test_connect_tunnel", return_value=(False, 0)):
+         patch.object(checker, "_test_connect_tunnel", return_value=(False, 0, "", "")):
         out = checker.check_one(p, timeout=2)
     assert out["alive"] is True          # HTTP 通
     assert out["https_ok"] is False     # 隧道不通
@@ -86,7 +87,7 @@ def test_check_one_socks4_skips_requests_and_uses_tunnel():
     p = {"ip": "9.9.9.9", "port": 1080, "protocol": "socks4"}
     with patch.object(checker.requests, "get") as g, \
          patch.object(checker, "_test_connect_tunnel",
-                      return_value=(True, 80)) as tunnel:
+                      return_value=(True, 80, checker.CERT_OK, "")) as tunnel:
         out = checker.check_one(p, timeout=2)
     tunnel.assert_called_once()
     g.assert_not_called()  # socks4 不走 requests
@@ -98,7 +99,7 @@ def test_check_one_socks4_skips_requests_and_uses_tunnel():
 def test_check_one_socks4_tunnel_fail():
     p = {"ip": "9.9.9.9", "port": 1080, "protocol": "socks4"}
     with patch.object(checker, "_test_connect_tunnel",
-                      return_value=(False, 0)):
+                      return_value=(False, 0, "", "")):
         out = checker.check_one(p, timeout=2)
     assert out["alive"] is False
     assert out["https_ok"] is False
@@ -109,10 +110,11 @@ def test_check_one_socks4_handshake_rejected_no_tls():
     sock = FakeSock(b"\x00\x5B" + b"\x00" * 6)  # 代理拒绝
     with patch.object(checker.socket, "create_connection",
                       return_value=sock):
-        ok, latency = checker._test_connect_tunnel(p, "www.google.com", 443,
-                                                   timeout=2)
+        ok, latency, cert, _detail = checker._test_connect_tunnel(
+            p, "www.google.com", 443, timeout=2)
     assert ok is False
     assert isinstance(latency, int)
+    assert cert in ("", checker.CERT_BAD)
 
 
 def test_check_one_encrypted_delegates():

@@ -547,6 +547,10 @@ class ProxyRotator:
         """单个代理是否满足品质门槛（alive + 延迟≤上限 + 速度≥下限）。未测速的节点按 alive 放行。"""
         if not p.get("alive"):
             return False
+        # 证书被替换的节点一律不当出口：它的流量在中间是可读可改的。
+        # 这不是"慢"，把用户送上去只会看到浏览器的红色告警。
+        if p.get("cert") == "bad":
+            return False
         # 延迟门槛只对「真测出延迟」的节点生效。未测速（None / 0）不能按 99999 处理：
         # 那样刚导入订阅、还没跑验证时全部节点都被判超限，一启动就是 502 No Available Upstream。
         lat = p.get("latency_ms")

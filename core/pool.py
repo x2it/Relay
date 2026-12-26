@@ -24,6 +24,8 @@ def score(p: Dict) -> float:
         s += 1000.0
     if p.get("https_ok"):
         s += 200.0
+    if p.get("cert") == "bad":
+        s -= 900.0          # 证书被替换：不进可用，也不该排在活节点前面
     lat = int(p.get("latency_ms") or 0)
     if lat > 0:
         s += max(0.0, 300.0 - min(lat, 3000) / 10.0)
