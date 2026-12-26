@@ -83,6 +83,8 @@ data class ProxyListState(
     val sortHint: String? = null,
     /** 库中真实总条数（UI 仅加载前 1500 条轻量投影，避免 CursorWindow 溢出） */
     val dbCount: Int = 0,
+    /** 已锁定的节点 id（0 = 未锁定）：锁定期间出口只认它，列表里带锁标记 */
+    val lockedId: Long = 0L,
 )
 
 @OptIn(kotlinx.coroutines.FlowPreview::class)
@@ -114,6 +116,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
     private val scanHasMore = MutableStateFlow(false)
     private val scanNotice = MutableStateFlow<String?>(null)
     private val pageSize = MutableStateFlow(PAGE_STEP)
+    private val lockedId = MutableStateFlow(0L)
 
     // combine: 保持原 args 0..8 解包风格不变，追加状态字段 (9..17)
     @Suppress("UNCHECKED_CAST")
@@ -125,7 +128,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
             repo.observeAll().debounce(120),
             sortKey, activeChips, countries,
             scanStage, scanAlive, scanCanCancel, scanHasMore, scanNotice,
-            pageSize, repo.observeCount(),
+            pageSize, repo.observeCount(), lockedId,
         ) { args ->
             val bs = args[0] as Boolean
             val pt = args[1] as String?
@@ -146,6 +149,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
             val note = args[16] as String?
             val page = args[17] as Int
             val dbc = args[18] as Int
+            val locked = args[19] as Long
 
             // 过滤 + 排序可能涉及数万条，放到 Default 调度器，避免阻塞主线程造成卡顿/假死；
             // 单次重排异常只记录日志并回退空列表，绝不冒泡到 StateFlow 收集端导致闪退。
@@ -202,11 +206,18 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 sortHint = hint,
                 shown = visible.size, hasMoreItems = filtered.size > visible.size,
                 dbCount = dbc,
+                lockedId = locked,
             )
         }.catch { t ->
             com.freeproxy.app.CrashLog.write(appCtx, "列表数据流", t)
             emit(ProxyListState(busy = busy.value, progressText = "列表刷新失败：${t.javaClass.simpleName}"))
         }.stateIn(viewModelScope, SharingStarted.Eagerly, ProxyListState())
+
+    init {
+        viewModelScope.launch {
+            prefs.lockedProxyId.collect { lockedId.value = it }
+        }
+    }
 
     // ------------------ Chips 过滤 ------------------
     /**
@@ -359,7 +370,24 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun selectProxy(p: ProxyInfo) = guarded("选中节点") { repo.setSelected(p.id) }
+    /**
+     * 选中节点。若当前锁在别的节点上，用户的这次显式选择视为「换出口」意图：
+     * 解除锁定再选中——否则会出现「点了别的节点、连上还是原来那个」的假操作。
+     */
+    fun selectProxy(p: ProxyInfo) = guarded("选中节点") {
+        val locked = lockedId.value
+        if (locked != 0L && locked != p.id) prefs.setLockedProxyId(0L)
+        repo.setSelected(p.id)
+    }
+
+    /** 锁定出口：选中它 + 关掉「连接前自动挑最快」（两者语义互斥） */
+    fun lockProxy(p: ProxyInfo) = guarded("锁定出口") {
+        repo.setSelected(p.id)
+        prefs.setAutoPickBeforeConnect(false)
+        prefs.setLockedProxyId(p.id)
+    }
+
+    fun unlockProxy() = guarded("解除锁定") { prefs.setLockedProxyId(0L) }
     fun clearSelected() = guarded("取消选中") { repo.clearSelected() }
     fun delete(p: ProxyInfo) = guarded("删除节点") { repo.delete(p) }
     fun addBack(p: ProxyInfo) = guarded("恢复节点") { repo.addOrUpdate(p) }

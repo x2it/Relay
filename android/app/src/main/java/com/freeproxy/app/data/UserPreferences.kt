@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -31,6 +32,7 @@ class UserPreferences(private val ctx: Context) {
         private val KEY_AUTO_PICK_BEFORE_CONNECT = booleanPreferencesKey("auto_pick_before_connect")
         private val KEY_AUTO_TEST_LEVELS = stringSetPreferencesKey("auto_test_levels")
         private val KEY_AUTO_PICK_TOP_N = intPreferencesKey("auto_pick_top_n")
+        private val KEY_LOCKED_PROXY_ID = longPreferencesKey("locked_proxy_id")
         private val KEY_RETEST_INTERVAL_MIN = intPreferencesKey("retest_interval_min")
         private val KEY_VALIDATION_CONCURRENCY = intPreferencesKey("validation_concurrency")
         private val KEY_TARGET_SITE = stringPreferencesKey("target_site")
@@ -74,6 +76,20 @@ class UserPreferences(private val ctx: Context) {
     val autoPickBeforeConnect: Flow<Boolean> = ctx.dataStore.data.map {
         it[KEY_AUTO_PICK_BEFORE_CONNECT] ?: false
     }
+
+    /**
+     * 锁定的节点 id：0 = 未锁定。
+     *
+     * 为什么要有它：桌面端一直有「用此节点上网」= 锁出口；移动端只有「选中」，
+     * 而连接前自动挑、结论陈旧复核都会把选中项改掉，用户以为固定了、其实换了出口，
+     * 需要稳定网络环境的平台（登录、支付、后台作业）就会触发风控。
+     * 锁定后：连接、断线重连、复测都只认这一个节点，失效就如实报错，绝不换。
+     */
+    val lockedProxyId: Flow<Long> = ctx.dataStore.data.map {
+        it[KEY_LOCKED_PROXY_ID] ?: 0L
+    }
+    suspend fun setLockedProxyId(id: Long) =
+        ctx.dataStore.edit { it[KEY_LOCKED_PROXY_ID] = id.coerceAtLeast(0L) }
 
     /** 自定义目标网址（仅当目标站点选「自定义」时生效），默认留空 */
     val customTargetUrl: Flow<String> = ctx.dataStore.data.map {

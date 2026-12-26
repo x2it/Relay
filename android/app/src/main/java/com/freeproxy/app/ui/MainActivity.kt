@@ -350,6 +350,8 @@ class MainActivity : ComponentActivity() {
                                 onDeleteDupes = { listVm.deleteDupes() },
                                 onAddProxy = { info -> listVm.addProxyAndTestL1(info) },
                                 onAddBack = { p -> listVm.addBack(p) },
+                                onLock = { p -> listVm.lockProxy(p) },
+                                onUnlock = { listVm.unlockProxy() },
                             )
                         }
                         composable("settings") {

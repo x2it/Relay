@@ -154,6 +154,8 @@ fun ProxyListScreen(
     onDeleteDupes: () -> Unit,
     onAddProxy: (ProxyInfo) -> Unit,
     onAddBack: (ProxyInfo) -> Unit,
+    onLock: (ProxyInfo) -> Unit = {},
+    onUnlock: () -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -402,6 +404,7 @@ fun ProxyListScreen(
                         ProxyRow(
                             p = p,
                             testing = state.testing.contains(p.id),
+                            locked = state.lockedId != 0L && state.lockedId == p.id,
                             onTest = { onTestOne(p) },
                             onSelect = { onSelect(p) },
                             onLongPress = { actionTarget = p },
@@ -470,6 +473,27 @@ fun ProxyListScreen(
                     TextButton(onClick = {
                         onTestOne(target); actionTarget = null
                     }) { Text("测速", color = Seed) }
+                    if (state.lockedId == target.id) {
+                        TextButton(onClick = {
+                            onUnlock(); actionTarget = null
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    message = "已解除锁定，连接前会重新挑最快的",
+                                    withDismissAction = true,
+                                )
+                            }
+                        }) { Text("解除锁定", color = Seed) }
+                    } else {
+                        TextButton(onClick = {
+                            onLock(target); actionTarget = null
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    message = "已锁定 ${target.display()}，出口不再自动切换",
+                                    withDismissAction = true,
+                                )
+                            }
+                        }) { Text("锁定出口", color = Seed) }
+                    }
                     TextButton(onClick = {
                         onSelect(target)
                         actionTarget = null
@@ -914,6 +938,7 @@ private fun CountryPickerDialog(
 private fun ProxyRow(
     p: ProxyInfo,
     testing: Boolean,
+    locked: Boolean = false,
     onTest: () -> Unit,
     onSelect: () -> Unit,
     onLongPress: () -> Unit,
@@ -970,6 +995,15 @@ private fun ProxyRow(
                         maxLines = 1,
                         modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (locked) {
+                        Spacer(Modifier.width(6.dp))
+                        Icon(
+                            painterResource(R.drawable.ic_lock),
+                            contentDescription = "已锁定出口",
+                            tint = Seed,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
                     Spacer(Modifier.width(6.dp))
                     Text(
                         p.type.value,

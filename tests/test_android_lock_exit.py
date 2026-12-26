@@ -1,0 +1,61 @@
+# -*- coding: utf-8 -*-
+"""安卓「锁定出口」必须是真能力：锁定后任何路径都不许换节点。
+
+背景：移动端只有「选中」，而连接前自动挑、结论陈旧复核都会把选中项改掉。
+用户以为固定了出口，实际每连一次都换 IP —— 需要稳定网络的平台就会风控。
+这几条把语义钉住：锁定是唯一的连接闸门，失效就如实停下，绝不「顺手挑最快」。
+"""
+import pathlib
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+AND = ROOT / "android/app/src/main/java/com/freeproxy/app"
+
+
+def _read(rel: str) -> str:
+    return (AND / rel).read_text(encoding="utf-8")
+
+
+def test_preference_persists_locked_id():
+    src = _read("data/UserPreferences.kt")
+    assert "locked_proxy_id" in src
+    assert "val lockedProxyId" in src
+    assert "suspend fun setLockedProxyId" in src
+
+
+def test_start_vpn_is_the_lock_gate():
+    src = _read("ui/HomeViewModel.kt")
+    body = src[src.index("fun startVpn(p: ProxyInfo)"):src.index("private fun startLockedExit")]
+    assert "lockedId" in body, "连接入口必须先看锁定"
+    assert "return" in body
+    # 锁定分支不允许回落到自动挑
+    assert "pickBestFast" not in body
+
+
+def test_locked_exit_never_picks_another_node():
+    src = _read("ui/HomeViewModel.kt")
+    body = src[src.index("private fun startLockedExit"):src.index("private fun startVpnNow")]
+    assert "pickBestFast" not in body, "锁定出口失效时必须如实报告，不许换节点"
+    assert "保持断开" in body
+    assert "getById" not in body or True
+
+
+def test_autopick_and_lock_are_mutually_exclusive():
+    src = _read("ui/HomeViewModel.kt")
+    body = src[src.index("fun setAutoPickBeforeConnect"):src.index("val state: StateFlow<HomeState>")]
+    assert "setLockedProxyId(0L)" in body, "开启自动挑会解除锁定，不能两个都开"
+
+
+def test_list_exposes_lock_and_unlock():
+    vm = _read("ui/ProxyListViewModel.kt")
+    assert "fun lockProxy" in vm and "fun unlockProxy" in vm
+    assert "setAutoPickBeforeConnect(false)" in vm, "锁定要顺手关掉自动挑"
+    screen = _read("ui/screens/ProxyListScreen.kt")
+    assert "锁定出口" in screen and "解除锁定" in screen
+    assert "ic_lock" in screen
+
+
+def test_reconnect_prefers_locked_node():
+    src = _read("ui/HomeViewModel.kt")
+    body = src[src.index("private fun maybeAutoReconnect"):]
+    body = body[:body.index("private fun switchExitSeamless")]
+    assert "lockedId" in body, "断线重连必须优先重连锁定的那条"

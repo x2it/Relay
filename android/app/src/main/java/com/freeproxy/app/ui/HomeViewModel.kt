@@ -78,6 +78,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     // ===== 自动挑开关（读写都走 UserPreferences）=====
     private val autoPickFlow = MutableStateFlow(false)
 
+    // ===== 锁定出口 =====
+    private val lockedIdFlow = MutableStateFlow(0L)
+    private val lockNoticeFlow = MutableStateFlow<String?>(null)
+
     // ===== 本机代理服务 =====
     private val localProxyPortFlow = MutableStateFlow<Int?>(null)
     private val localProxyRunningFlow = MutableStateFlow(false)
@@ -142,10 +146,20 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 autoPickFlow.value = v
             }
         }
+        // 锁定出口：连接、重连、复测都只认它
+        viewModelScope.launch {
+            appCtx.userPrefs.lockedProxyId.collect { v -> lockedIdFlow.value = v }
+        }
     }
 
     fun setAutoPickBeforeConnect(on: Boolean) {
         viewModelScope.launch {
+            // 「自动挑最快」与「锁定出口」互斥：要自动挑就意味着出口可以变，
+            // 两者同时开着只会让用户以为固定了、其实每连一次都换 IP。
+            if (on && lockedIdFlow.value != 0L) {
+                appCtx.userPrefs.setLockedProxyId(0L)
+                log("已开启自动挑最快，锁定出口随之解除", LogLine.Level.WARN)
+            }
             appCtx.userPrefs.setAutoPickBeforeConnect(on)
             // DataStore flow 会自动回写到 autoPickFlow
         }
@@ -160,6 +174,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         autoPickProgressFlow,
         localProxyPortFlow,
         localProxyRunningFlow,
+        lockedIdFlow,
+        lockNoticeFlow,
     ) { args: Array<Any?> ->
         @Suppress("UNCHECKED_CAST")
         val vs = args[0] as VpnStateManager.State
@@ -172,6 +188,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val apProg = args[5] as Int
         val lpPort = args[6] as Int?
         val lpRun = args[7] as Boolean
+        val lockedId = args[8] as Long
+        val lockNote = args[9] as String?
         HomeState(
             vpnStatus = vs.status,
             selectedProxy = vs.activeProxy ?: proxies.firstOrNull { it.selected },
@@ -188,6 +206,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             autoPickProgress = apProg,
             localProxyPort = lpPort,
             localProxyRunning = lpRun,
+            lockedProxy = proxies.firstOrNull { it.id == lockedId && lockedId != 0L },
+            lockNotice = lockNote,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, HomeState())
 
@@ -229,6 +249,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 ToggleOutcome.Switched
             }
             else -> {
+                // 锁定优先：不看自动挑、不看历史选中，只连锁定的那一条
+                val lockedNode = state.value.lockedProxy
+                if (lockedNode != null) {
+                    startVpn(lockedNode)
+                    return if (lockNoticeFlow.value == null) ToggleOutcome.Switched
+                    else ToggleOutcome.AutoPicking
+                }
                 // 如果开启了自动挑，或者 selected 为空 → 先后台 pickBestFast()，完成后再真正连接
                 val shouldAuto = autoPickFlow.value || selected == null
                 if (shouldAuto) {
@@ -423,7 +450,55 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** 自动重连已尝试次数（指数退避，最多 3 次） */
     @Volatile private var reconnectAttempts = 0
 
+    /**
+     * 连接唯一入口（首页按钮、列表切换、断线重连、授权回调都走这里）。
+     *
+     * 锁定语义在此收口：锁定后不允许任何路径换成别的节点；锁定的节点也必须
+     * 复测通过才连，打不开就如实停下——绝不「顺手挑个最快的」，
+     * 那正是会让需要稳定出口的平台触发风控的行为。
+     */
     fun startVpn(p: ProxyInfo) {
+        val lockedId = lockedIdFlow.value
+        if (lockedId != 0L && p.id != lockedId) {
+            log("已锁定出口，忽略对 ${p.display()} 的连接；如需切换请先解除锁定", LogLine.Level.WARN)
+            return
+        }
+        if (lockedId != 0L) {
+            startLockedExit(p)
+            return
+        }
+        startVpnNow(p)
+    }
+
+    /** 锁定出口的连接：新鲜结论直接用，过期就只复测这一条 */
+    private fun startLockedExit(p: ProxyInfo) {
+        if (!isStale(p) && p.isUsable()) {
+            startVpnNow(p)
+            return
+        }
+        log("复测锁定的出口 ${p.display()} …", LogLine.Level.INFO)
+        lockNoticeFlow.value = "正在复测锁定的出口 ${p.display()}…"
+        viewModelScope.launch(Dispatchers.IO) {
+            val timeout = runCatching { appCtx.userPrefs.testTimeoutMs.first() }.getOrDefault(8000)
+            val r = runCatching {
+                validationTester.validate(
+                    p, levels = setOf(ValLevel.L3_HTTPS_GOOGLE),
+                    timeoutMs = timeout, retries = 1,
+                )
+            }.getOrNull()
+            if (r != null && p.id > 0) runCatching { repo.updateValidation(p.id, r) }
+            if (r?.okL3 == true) {
+                lockNoticeFlow.value = null
+                withContext(Dispatchers.Main) { startVpnNow(p) }
+            } else {
+                lockNoticeFlow.value =
+                    "锁定的出口现在打不开，已保持断开：不会自动换节点。要联网可到「节点」页解除锁定"
+                log("锁定出口 ${p.display()} 复测未通过，保持断开（未换节点）", LogLine.Level.ERR)
+            }
+        }
+    }
+
+    private fun startVpnNow(p: ProxyInfo) {
         if (!p.isUsable()) {
             log("代理不可用 ${p.display()}", LogLine.Level.ERR)
             return
@@ -494,7 +569,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 reconnectAttempts = 0
                 return@launch
             }
-            val p = state.value.selectedProxy ?: runCatching { repo.getSelected() }.getOrNull()
+            val lockedId = lockedIdFlow.value
+            val p = if (lockedId != 0L) {
+                runCatching { repo.getById(lockedId) }.getOrNull()
+            } else {
+                state.value.selectedProxy ?: runCatching { repo.getSelected() }.getOrNull()
+            }
             if (p == null) {
                 log("自动重连中止：没有选中的节点", LogLine.Level.WARN)
                 return@launch

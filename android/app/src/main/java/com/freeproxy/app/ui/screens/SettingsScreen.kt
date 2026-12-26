@@ -328,7 +328,7 @@ fun SettingsScreen(
             GroupHeader("高级")
             TSwitch(
                 label = "连接前自动挑最快",
-                sub = "连接前并发探测候选节点，选延迟最低的可用节点",
+                sub = "连接前并发探测候选节点，选延迟最低的可用节点；出口会随结果变化。开启会解除「锁定出口」",
                 checked = autoPick,
                 color = Seed,
                 onChange = onAutoPickToggle,

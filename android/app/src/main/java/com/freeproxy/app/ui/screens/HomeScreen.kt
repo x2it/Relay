@@ -110,9 +110,23 @@ fun HomeScreen(
 
         // —— 当前选中代理（极简单行）——
         if (active != null) {
-            SelectedProxyRow(p = active, status = status, onClick = onPickProxy)
+            SelectedProxyRow(
+                p = active, status = status, onClick = onPickProxy,
+                locked = state.lockedProxy != null,
+            )
         } else {
             EmptyProxyRow(onClick = onPickProxy)
+        }
+
+        // 锁定提示：复测中 / 复测未过都只说事实，不弹窗、不夺焦点
+        state.lockNotice?.takeIf { it.isNotBlank() }?.let { note ->
+            Spacer(Modifier.height(10.dp))
+            Text(
+                note,
+                color = Warn,
+                fontSize = 12.sp,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
 
         Spacer(Modifier.height(20.dp))
@@ -328,7 +342,12 @@ private fun AutoPickProgress(message: String, progress: Int) {
 // ========================================================================
 
 @Composable
-private fun SelectedProxyRow(p: ProxyInfo, status: VpnStatus, onClick: () -> Unit) {
+private fun SelectedProxyRow(
+    p: ProxyInfo,
+    status: VpnStatus,
+    onClick: () -> Unit,
+    locked: Boolean = false,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -362,9 +381,9 @@ private fun SelectedProxyRow(p: ProxyInfo, status: VpnStatus, onClick: () -> Uni
             )
             Spacer(Modifier.height(3.dp))
             Text(
-                "${p.type.value} · 点按切换节点",
+                if (locked) "${p.type.value} · 已锁定 · 出口固定" else "${p.type.value} · 点按切换节点",
                 style = MaterialTheme.typography.bodySmall,
-                color = OnSurfaceDim,
+                color = if (locked) Seed else OnSurfaceDim,
             )
         }
         // 延迟
