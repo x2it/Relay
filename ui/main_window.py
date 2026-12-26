@@ -13,7 +13,7 @@ from config import (APP_VERSION, BRAND_NAME, BRAND_REPO, BRAND_SITE, BRAND_TAGLI
                     MODE_LABELS,
                     theme)
 from ui.style import (LinkLabel, apply_style, apply_tree_tags, apply_text_tags, RoundedButton, StatusBar, Card, Icon, NavItem,
-                      TermLine, RelayEntry, BrandMark, SectionTitle)
+                      TermLine, RelayEntry, BrandMark, SectionTitle, Select)
 from ui import theme_service
 from ui import notify as ui_notify
 from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog, ShortcutDialog,
@@ -195,7 +195,7 @@ class MainWindow:
                 root.state("zoomed")
             except tk.TclError:
                 pass
-        root.minsize(960, 560)
+        root.minsize(1040, 640)
         root.configure(bg=theme.COLOR_BG)
 
         # 数据
@@ -286,7 +286,11 @@ class MainWindow:
         # 顶栏只留「产品 + 它干什么」：出品方已经在窗口标题与关于卡里，这里再写一遍
         # 就是同一行字连着出现两次（截图上那处重复），既不优雅也挤占导航位置。
         tk.Label(brand_row, text=BRAND_TAGLINE, bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT_FAINT,
-                 font=(FONT_FAMILY, FONT_SIZE - 1)).pack(side="left", padx=(11, 0))
+                 font=(FONT_FAMILY, FONT_SIZE - 1)).pack(side="left", padx=(11, 6))
+        # 版本号写在顶栏：判断「我现在跑的是不是刚装的那版」只用眼睛，不用去翻关于。
+        tk.Label(brand_row, text=f"v{APP_VERSION}", bg=theme.COLOR_BAR,
+                 fg=theme.COLOR_TEXT_FAINT, font=(FONT_FAMILY, FONT_SIZE - 2)
+                 ).pack(side="left")
 
         # 导航：中文标签，与视图名共用同一行标题语义
         nav = tk.Frame(top, bg=theme.COLOR_BAR)
@@ -308,9 +312,9 @@ class MainWindow:
         # 模式切换：先排控件再排标签，右对齐后读起来是「模式 [智能]」
         self.mode_var = tk.StringVar(
             value=MODE_LABELS.get(self.settings.get("mode", "smart"), "智能"))
-        cb_mode = ttk.Combobox(top, textvariable=self.mode_var, width=6,
-                               state="readonly", values=list(MODE_LABELS.values()))
-        cb_mode.pack(side="right", padx=(0, 12), pady=9)
+        cb_mode = Select(top, textvariable=self.mode_var, width=4,
+                         values=list(MODE_LABELS.values()), bg=theme.COLOR_BAR)
+        cb_mode.pack(side="right", padx=(0, 12), pady=9, ipady=2)
         cb_mode.bind("<<ComboboxSelected>>", lambda e: self._on_mode_change())
         tk.Label(top, text="模式", bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="right", padx=(0, 6))
@@ -711,16 +715,16 @@ class MainWindow:
         tk.Label(row1, text="搜索", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         se = RelayEntry(row1, textvariable=self.search_var, width=18)
-        se.pack(side="left", padx=(8, 14))
+        se.pack(side="left", padx=(8, 16))
         se.bind("<Return>", lambda e: self._refresh_table())
 
         tk.Label(row1, text="协议", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         self.proto_var = tk.StringVar(value="全部")
         proto_choices = ["全部"] + [PROTOCOL_LABELS.get(k, k) for k in UI_PROTOCOL_ORDER]
-        cb_proto = ttk.Combobox(row1, textvariable=self.proto_var, width=12, state="readonly",
-                                values=proto_choices)
-        cb_proto.pack(side="left", padx=(4, 12))
+        cb_proto = Select(row1, textvariable=self.proto_var, width=9,
+                          values=proto_choices)
+        cb_proto.pack(side="left", padx=(6, 16))
         cb_proto.bind("<<ComboboxSelected>>", lambda e: self._request_refresh())
 
         # "能力"维度已并入状态与协议：加密协议天然支持 HTTPS，再单列一个筛选项
@@ -729,9 +733,9 @@ class MainWindow:
         tk.Label(row1, text="可用", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         self.status_var = tk.StringVar(value="全部")
-        cb_status = ttk.Combobox(row1, textvariable=self.status_var, width=7, state="readonly",
-                                 values=["全部", "可用", "不可用", "未检测"])
-        cb_status.pack(side="left", padx=(4, 12))
+        cb_status = Select(row1, textvariable=self.status_var, width=4,
+                           values=["全部", "可用", "不可用", "未检测"])
+        cb_status.pack(side="left", padx=(6, 16))
         cb_status.bind("<<ComboboxSelected>>", lambda e: self._request_refresh())
 
         # 国家 / 来源：两个维度都能筛。选项从池子实时枚举，不写死清单
@@ -739,34 +743,34 @@ class MainWindow:
         tk.Label(row1, text="国家", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         self.country_var = tk.StringVar(value="全部")
-        self.cb_country = ttk.Combobox(row1, textvariable=self.country_var, width=9,
-                                       state="readonly", values=["全部"])
-        self.cb_country.pack(side="left", padx=(4, 12))
+        self.cb_country = Select(row1, textvariable=self.country_var, width=5,
+                                 values=["全部"])
+        self.cb_country.pack(side="left", padx=(6, 16))
         self.cb_country.bind("<<ComboboxSelected>>", lambda e: self._request_refresh())
 
         tk.Label(row1, text="来源", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         self.source_var = tk.StringVar(value="全部")
-        self.cb_source = ttk.Combobox(row1, textvariable=self.source_var, width=12,
-                                      state="readonly", values=["全部"])
-        self.cb_source.pack(side="left", padx=(4, 4))
+        self.cb_source = Select(row1, textvariable=self.source_var, width=8,
+                                values=["全部"])
+        self.cb_source.pack(side="left", padx=(6, 6))
         self.cb_source.bind("<<ComboboxSelected>>", lambda e: self._request_refresh())
 
-        tk.Label(row2, text="延迟不超过", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+        tk.Label(row2, text="延迟上限", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         self.max_lat_var = tk.StringVar()
         self.max_lat_var.trace_add("write", lambda *_: self._request_refresh())
         e_lat = RelayEntry(row2, textvariable=self.max_lat_var, width=6)
-        e_lat.pack(side="left", padx=(4, 2))
+        e_lat.pack(side="left", padx=(6, 4))
         tk.Label(row2, text="ms", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left", padx=(0, 14))
 
-        tk.Label(row2, text="速度不低于", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
+        tk.Label(row2, text="速度下限", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         self.min_spd_var = tk.StringVar()
         self.min_spd_var.trace_add("write", lambda *_: self._request_refresh())
         e_spd = RelayEntry(row2, textvariable=self.min_spd_var, width=6)
-        e_spd.pack(side="left", padx=(4, 2))
+        e_spd.pack(side="left", padx=(6, 4))
         tk.Label(row2, text="KB/s", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left", padx=(0, 14))
 
@@ -1662,8 +1666,9 @@ class MainWindow:
             m.add_command(label=label, command=lambda u=url: self._open_site(u))
         m.add_command(label="编辑快捷站点…", command=self._edit_shortcuts)
         m.add_separator()
+        # 「接管全机代理」留在这里（它同时会起本机端口），「还原直连」与顶栏「恢复」
+        # 是同一个动作，只保留顶栏那一个入口，避免同一件事两处按钮。
         m.add_command(label="全机代理：接管", command=self._on_quick_config)
-        m.add_command(label="全机代理：还原直连", command=self._on_quick_restore)
         try:
             x = self.btn_oneshot.winfo_rootx()
             y = self.btn_oneshot.winfo_rooty() + self.btn_oneshot.winfo_height() + 4

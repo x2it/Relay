@@ -404,10 +404,16 @@ def apply_style(root: tk.Tk):
           bordercolor=[("focus", theme.COLOR_PRIMARY)])
 
     # Combobox
+    # 下拉框：Windows 原生主题会画出一圈亮边和独立的小箭头按钮，放在暗色工具栏上
+    # 像贴了四个白框。这里把描边压到「一条细线」，箭头缩小、颜色降到 muted，
+    # 内部留白改成与输入框一致，整排控件读起来才是一条水平线。
     s.configure("TCombobox",
                 fieldbackground=theme.COLOR_CARD, foreground=theme.COLOR_TEXT,
-                background=theme.COLOR_CARD, borderwidth=0,
-                arrowcolor=theme.COLOR_TEXT_MUTED, padding=6)
+                background=theme.COLOR_CARD, borderwidth=0, relief="flat",
+                bordercolor=theme.COLOR_BORDER, lightcolor=theme.COLOR_CARD,
+                darkcolor=theme.COLOR_CARD,
+                arrowcolor=theme.COLOR_TEXT_MUTED, arrowsize=11,
+                padding=(8, 5))
     s.map("TCombobox",
           fieldbackground=[("readonly", theme.COLOR_CARD)],
           selectbackground=[("readonly", theme.COLOR_PRIMARY_SOFT)],
@@ -762,3 +768,101 @@ class Card(tk.Frame):
 
     def apply_theme(self):
         self.configure(bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER)
+
+
+class Select(tk.Frame):
+    """统一下拉选择器：扁平底 + 单线描边 + 右侧小箭头，点开弹出菜单。
+
+    为什么不用 ttk.Combobox：Windows 的 ttk 用原生主题绘制，会画出立体描边和
+    一个独立的箭头按钮，配色还跟着系统走——放在暗色工具条上就是四个白框，
+    和旁边的 RelayEntry 完全不是一个语言。tk 原生控件才能做到「和输入框同高、
+    同描边、同留白」，这里就按 RelayEntry 的规格把它画出来，全应用只有这一种下拉。
+    """
+
+    def __init__(self, master, textvariable=None, values=None, width=10,
+                 command=None, bg=None, **kw):
+        self._bg = bg or theme.COLOR_BG
+        super().__init__(master, bg=self._bg, highlightthickness=1,
+                         highlightbackground=theme.COLOR_BORDER,
+                         highlightcolor=theme.COLOR_BORDER, bd=0, **kw)
+        self.var = textvariable or tk.StringVar()
+        self._values = list(values or [])
+        self._command = command
+        self._width = width                       # 以字符为单位的宽度，与输入框对齐
+        text = self.var.get() or (self._values[0] if self._values else "")
+        self._value = tk.Label(self, text=text, bg=theme.COLOR_ENTRY_BG, fg=theme.COLOR_TEXT,
+                               font=(FONT_FAMILY, FONT_SIZE), anchor="w",
+                               padx=9, width=width)
+        self._value.pack(side="left", fill="both", expand=True)
+        self._chev = tk.Label(self, text="▾", bg=theme.COLOR_ENTRY_BG,
+                              fg=theme.COLOR_TEXT_MUTED, font=(FONT_FAMILY, FONT_SIZE - 2),
+                              padx=7)
+        self._chev.pack(side="right", fill="y")
+        for w in (self, self._value, self._chev):
+            w.bind("<Button-1>", self._popup)
+            w.bind("<Enter>", lambda _e: self._hover(True))
+            w.bind("<Leave>", lambda _e: self._hover(False))
+        self._menu = None
+
+    # ---- 与 ttk.Combobox 保持同名的三个方法，调用方不用改写法 ----
+    def get(self):
+        return self.var.get()
+
+    def set(self, value):
+        self.var.set(value)
+        self._value.configure(text=value)
+
+    def cget(self, key):
+        if key == "values":
+            return tuple(self._values)
+        return super().cget(key)
+
+    def configure(self, **kw):                    # noqa: D401 - 兼容 configure(values=...)
+        if "values" in kw:
+            self._values = list(kw.pop("values"))
+        if "textvariable" in kw:
+            self.var = kw.pop("textvariable")
+        if kw:
+            super().configure(**kw)
+
+    config = configure
+
+    def _hover(self, on):
+        color = theme.COLOR_PRIMARY if on else theme.COLOR_BORDER
+        self.configure(highlightbackground=color, highlightcolor=color)
+
+    def _popup(self, _event=None):
+        if self._menu is not None:
+            try:
+                self._menu.unpost()
+            except Exception:
+                pass
+        if not self._values:
+            return
+        m = tk.Menu(self, tearoff=0, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
+                    activebackground=theme.COLOR_PRIMARY_SOFT,
+                    activeforeground=theme.COLOR_PRIMARY, bd=0,
+                    font=(FONT_FAMILY, FONT_SIZE))
+        for v in self._values:
+            m.add_command(label=v, command=lambda val=v: self._choose(val))
+        self._menu = m
+        try:
+            m.tk_popup(self.winfo_rootx(), self.winfo_rooty() + self.winfo_height())
+        finally:
+            m.grab_release()
+
+    def _choose(self, value):
+        self.set(value)
+        if self._command is not None:
+            self._command(value)
+        try:
+            self.event_generate("<<ComboboxSelected>>")
+        except Exception:
+            pass
+
+    def apply_theme(self):
+        self.configure(bg=self._bg, highlightbackground=theme.COLOR_BORDER)
+        for w in (self._value, self._chev):
+            w.configure(bg=theme.COLOR_ENTRY_BG)
+        self._value.configure(fg=theme.COLOR_TEXT, font=(FONT_FAMILY, FONT_SIZE))
+        self._chev.configure(fg=theme.COLOR_TEXT_MUTED)

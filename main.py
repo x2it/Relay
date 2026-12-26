@@ -6,13 +6,14 @@ import time
 import ctypes
 import subprocess
 import threading
+import json as _json
 
 # 让打包后能正确找到模块
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import tkinter as tk
 from ui.main_window import MainWindow
-from config import APP_NAME
+from config import APP_NAME, APP_VERSION, BRAND_NAME
 
 
 # ---------- 单实例：Windows 命名互斥量 ----------
@@ -125,6 +126,60 @@ def _retire_stale_instance() -> bool:
     return False
 
 
+def _instance_file() -> str:
+    from config import DATA_DIR
+    return os.path.join(DATA_DIR, "instance.json")
+
+
+def _write_instance(stamp: dict) -> None:
+    """把自己的 pid / 版本 / exe 写下来，供下一次启动判断「该叫醒还是该替换」。"""
+    try:
+        os.makedirs(os.path.dirname(_instance_file()), exist_ok=True)
+        with open(_instance_file(), "w", encoding="utf-8") as f:
+            _json.dump(stamp, f, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def _read_instance() -> dict:
+    try:
+        with open(_instance_file(), encoding="utf-8") as f:
+            d = _json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _kill(pid: int) -> bool:
+    if pid <= 0 or pid == os.getpid():
+        return False
+    try:
+        subprocess.run(["taskkill", "/F", "/PID", str(pid)],
+                       capture_output=True, timeout=10,
+                       creationflags=0x08000000)  # CREATE_NO_WINDOW
+        return True
+    except Exception:
+        return False
+
+
+def _take_over_from_older_build() -> bool:
+    """占着锁的实例如果是别的版本，就结束它并由当前版本接管。
+
+    覆盖安装最常见的现场：旧版还在托盘里跑，新版双击只把旧窗口提到前台，
+    界面还是旧版本、旧文案——用户以为「装了没生效」。这里用实例文件里的
+    版本号判断，比「exe 路径是否相同」可靠（同路径覆盖升级时路径必然相同）。
+    """
+    stamp = _read_instance()
+    pid = int(stamp.get("pid") or 0)
+    ver = str(stamp.get("version") or "")
+    if ver and ver != APP_VERSION and _kill(pid):
+        for _ in range(24):
+            time.sleep(0.25)
+            if _claim_single_instance():
+                return True
+    return False
+
+
 def _notify_already_running():
     """已有实例时提示用户（无 tk 依赖）。"""
     ctypes.windll.user32.MessageBoxW(
@@ -140,7 +195,8 @@ def _find_app_window() -> int:
         if n > 0:
             buf = ctypes.create_unicode_buffer(n + 1)
             user32.GetWindowTextW(hwnd, buf, n + 1)
-            if buf.value.startswith("Relay") or "节点加速控制台" in buf.value:
+            if (buf.value.startswith("Relay") or BRAND_NAME in buf.value
+                    or "节点加速控制台" in buf.value):
                 hits.append(hwnd)
         return True
 
@@ -364,10 +420,14 @@ def main():
     # 是旧程序就结束它、由当前版本接管（覆盖安装后必须看到新版本）；
     # 是同一份程序才唤醒它，避免开两个实例抢同一个端口。
     if not _claim_single_instance():
-        if not _retire_stale_instance():
+        if not _take_over_from_older_build() and not _retire_stale_instance():
             if not _activate_existing_instance():
                 _notify_already_running()
             return
+
+    _write_instance({"pid": os.getpid(), "version": APP_VERSION,
+                     "exe": os.path.abspath(sys.executable),
+                     "started": time.strftime("%Y-%m-%d %H:%M:%S")})
 
     # 数据迁移先于界面：老版本数据升级到当前结构，失败也不阻塞启动
     try:

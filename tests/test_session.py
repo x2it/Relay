@@ -84,10 +84,13 @@ def test_geometry_validation():
 def test_safe_geometry_falls_back_when_display_gone():
     # 上次在 1920 宽的副屏，这次只剩一块 1920 的主屏
     assert session.safe_geometry("1180x720+-1920+80", 1920, 1080) == "1180x720"
+    # 默认尺寸按屏幕封顶：1366x768 的笔记本不能开出一个比屏幕还高的窗口
+    assert session.safe_geometry("", 1366, 768) == "1240x706"
+    assert session.safe_geometry("", 1920, 1080) == session.DEFAULT_GEOMETRY
     # 位置正常就原样保留
     assert session.safe_geometry("1180x720+120+80", 1920, 1080) == "1180x720+120+80"
     # 越界尺寸不认
-    assert session.safe_geometry("40000x300+0+0") == "1180x720"
+    assert session.safe_geometry("40000x300+0+0", 1920, 1080) == session.DEFAULT_GEOMETRY
 
 
 def test_geometry_written_alongside_view(sess):

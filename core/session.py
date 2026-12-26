@@ -143,13 +143,31 @@ def _num(token: str) -> int:
     return int(token[1:]) if token.startswith("+") else int(token)
 
 
+DEFAULT_GEOMETRY = "1240x820"
+
+
+def _fit_default(screen_w: int, screen_h: int) -> str:
+    """默认尺寸只保证「在常见屏幕上放得下」，不做死值。
+
+    1240x820 在 1080p 上很从容，但 1366x768 的笔记本装不下——窗口一开
+    下半截就跑出屏幕，配置页的「关于」永远看不到。所以按屏幕取 92% 并封顶。
+    """
+    dw, dh = (int(x) for x in DEFAULT_GEOMETRY.split("x"))
+    if screen_w > 0:
+        dw = min(dw, int(screen_w * 0.92))
+    if screen_h > 0:
+        dh = min(dh, int(screen_h * 0.92))
+    return f"{dw}x{dh}"
+
+
 def safe_geometry(text: str, screen_w: int = 0, screen_h: int = 0,
-                  default: str = "1180x720") -> str:
+                  default: str = "") -> str:
     """把上次的窗口位置修正到"能看见"的范围。
 
     典型翻车场景：上次在副屏最大化，这次副屏拔了 → 窗口坐标 -1920，打开后
     什么都看不到。这里只要标题栏落在屏幕内就保留，否则回退默认尺寸居中。
     """
+    default = default or _fit_default(screen_w, screen_h)
     text = (text or "").strip()
     if not is_geometry(text):
         return default
@@ -161,7 +179,8 @@ def safe_geometry(text: str, screen_w: int = 0, screen_h: int = 0,
     if screen_w > 0 and screen_h > 0:
         # 至少 120×40 的标题栏可见，才认为这个位置可用
         if x > screen_w - 120 or y > screen_h - 40 or x + w < 120 or y + h < 40:
-            return default
+            # 只是位置跑出去了：尺寸是用户自己拉的，保留；坐标丢掉让窗口管理器居中。
+            return f"{w}x{h}"
     return text
 
 

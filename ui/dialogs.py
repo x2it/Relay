@@ -7,7 +7,7 @@ from tkinter import ttk, messagebox
 
 from config import (FONT_FAMILY, FONT_SIZE, PROTOCOL_LABELS,
                     theme, APP_NAME)
-from ui.style import RoundedButton, RelayEntry, DialogTitle
+from ui.style import RoundedButton, RelayEntry, DialogTitle, Select
 from ui import theme_service
 
 NL = chr(10)
@@ -275,11 +275,11 @@ class SourcesDialog(tk.Toplevel):
         row1.pack(fill="x")
         self.e_name = _entry(row1, width=14)
         self.e_url = _entry(row1, width=52)
-        self.cb_parser = ttk.Combobox(row1, width=13, state="readonly",
-                                      values=["plain", "auto", "html_table", "geonode_json", "subscription"])
+        self.cb_parser = Select(row1, width=11, values=["plain", "auto", "html_table",
+                                                       "geonode_json", "subscription"])
         self.cb_parser.set("plain")
-        self.cb_proto = ttk.Combobox(row1, width=9, state="readonly",
-                                     values=["http", "https", "socks4", "socks5", "auto"])
+        self.cb_proto = Select(row1, width=7,
+                               values=["http", "https", "socks4", "socks5", "auto"])
         self.cb_proto.set("http")
         self.e_name.set_placeholder("名称")
         self.e_url.set_placeholder("https://...")
@@ -457,14 +457,14 @@ class EditSourceDialog(tk.Toplevel):
         self.e_url.grid(row=1, column=1, sticky="w", pady=6)
 
         row("解析器", 2)
-        self.cb_parser = ttk.Combobox(body, width=14, state="readonly",
-                                      values=["plain", "auto", "html_table", "geonode_json", "subscription"])
+        self.cb_parser = Select(body, width=11, values=["plain", "auto", "html_table",
+                                                       "geonode_json", "subscription"])
         self.cb_parser.set(source.get("parser", "plain"))
         self.cb_parser.grid(row=2, column=1, sticky="w", pady=6)
 
         row("协议", 3)
-        self.cb_proto = ttk.Combobox(body, width=10, state="readonly",
-                                     values=["http", "https", "socks4", "socks5", "auto"])
+        self.cb_proto = Select(body, width=7,
+                               values=["http", "https", "socks4", "socks5", "auto"])
         self.cb_proto.set(source.get("protocol", "http"))
         self.cb_proto.grid(row=3, column=1, sticky="w", pady=6)
 
