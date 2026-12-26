@@ -53,7 +53,7 @@ class ThemeServiceTest(unittest.TestCase):
         label = self.tk.Label(self.root, text="x", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT)
         card = Card(self.root)
         bar = StatusBar(self.root)
-        btn = RoundedButton(self.root, "启动本地代理")
+        btn = RoundedButton(self.root, "启动本机代理")
         for w in (frame, label, card, bar, btn):
             w.pack()
 

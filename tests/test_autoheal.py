@@ -159,7 +159,7 @@ def test_status_helpers_elide_host_and_url():
 def test_failed_auto_start_is_surfaced_not_silent():
     src = _src("ui", "main_window.py")
     assert "本地代理没能自动启动" in src
-    assert "点「启动本地代理」重试" in src
+    assert "点「启动本机代理」重试" in src
 
 
 def test_direct_mode_consequence_is_stated():

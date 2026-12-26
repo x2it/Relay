@@ -78,41 +78,58 @@ def lock_to(server, node: Dict[str, Any], *, verify: bool = True,
             timeout: float = PROBE_TIMEOUT) -> Tuple[bool, str]:
     """锁定并真正生效。返回 (成功, 给人看的一句话)。
 
-    verify=True 时先直连该节点做一次 TLS 握手（不经过本地代理），
-    过了才锁；不过就原样返回原因，**不动当前出口**——浏览不中断。
+    判据只有一条：**从本地代理端口能不能打开网站**（等价于浏览器的路）。
+    直连隧道探测（`probe_node`）只用来解释失败原因，不再当作准入门槛——
+    以前先直连探测、失败就不锁，会把一些"经内核转发能用、直连探测却过不去"的
+    节点挡在门外，用户看到的就是「一键流程能开 Google，手动选这个节点却启用不了」。
+
+    顺序：锁 → 切内核 → 浏览器视角自检；任一步不过就回滚到进来之前的样子，
+    不留「锁着但打不开」的半截状态。
     """
     if not node:
         return False, "没有选中节点"
     addr = f"{node.get('ip')}:{node.get('port')}"
-    if verify:
-        ok, detail = tunnel_check.probe_node(node, timeout=timeout)
-        if not ok:
-            return False, (f"{addr} 建不起 HTTPS 隧道（{detail}）\n"
-                           "锁定它以后浏览器会打不开网站，所以没有锁定。"
-                           "先用「单独验证」复测，或选一个可上网的节点。")
     prev = server.rotator.locked_proxy() if server is not None else None
-    if server is not None:
-        server.rotator.lock(node)
-    _persist(node)
+    proxy_up = bool(server is not None and server.is_running())
 
-    engine_on, engine_note = (False, "本地代理未运行")
-    if server is not None and server.is_running():
-        engine_on, engine_note = _engine_apply(server, node)
-        ok2, detail2 = _confirm(server, timeout=timeout)
-        if ok2:
-            return True, f"已锁定 {addr} · 浏览器路径自检通过（{engine_note}）"
-        # 自检没过：回滚到进来之前的样子，绝不留一个"锁着但打不开"的状态
-        if prev is not None:
-            server.rotator.lock(prev)
-            _persist(prev)
-            _engine_apply(server, prev)
-        else:
-            server.rotator.unlock()
-            _persist(None)
-            server.set_engine(None)
-        return False, (f"{addr} 锁上了但自检没通过（{detail2}），已恢复到上一个出口。\n"
-                       f"{engine_note}")
-    return True, f"已锁定 {addr}（本地代理未运行，启动后即走该节点）"
+    if not proxy_up:
+        # 本地代理没起，就没有浏览器视角可验：直连探测只当预览，不拦锁
+        note = ""
+        if verify:
+            ok, detail = tunnel_check.probe_node(node, timeout=timeout)
+            note = (" · 直连隧道通过" if ok
+                    else f" · 直连探测没过（{detail}），启动代理后会自动复验")
+        if server is not None:
+            server.rotator.lock(node)
+        _persist(node)
+        return True, f"已锁定 {addr}（本地代理未运行，启动后即走该节点）{note}"
+
+    server.rotator.lock(node)
+    _persist(node)
+    _, engine_note = _engine_apply(server, node)
+    ok2, detail2 = _confirm(server, timeout=timeout)
+    if ok2:
+        return True, f"已锁定 {addr} · 浏览器路径自检通过（{engine_note}）"
+
+    # 没过：回滚，再说清楚是「这个节点本身不行」还是「本地链路暂时不行」
+    if prev is not None:
+        server.rotator.lock(prev)
+        _persist(prev)
+        _engine_apply(server, prev)
+    else:
+        server.rotator.unlock()
+        _persist(None)
+        server.set_engine(None)
+    probe_ok, probe_detail = (False, "未探测")
+    if verify:
+        probe_ok, probe_detail = tunnel_check.probe_node(node, timeout=timeout)
+    if not probe_ok:
+        why = (f"{addr} 自己就建不起 HTTPS 隧道（{probe_detail}），"
+               "换一个节点；用「单独验证」可以复测")
+    else:
+        why = (f"{addr} 直连是通的，但从本地代理端口没能打开（{detail2}），"
+               "已恢复到上一个出口；再点一次或换个节点")
+    return False, why + f"\n（{engine_note}）"
 
 
 def unlock(server) -> Tuple[bool, str]:

@@ -254,13 +254,13 @@ class MainWindow:
         if self.proxies:
             n = store.tally(self.proxies)
             self.prog_lbl.configure(text=f"已加载 {n['total']} 个节点 · {n['usable']} 个可用")
-        # 启动即拉起本地代理监听，省去手动点「启动本地代理」
+        # 启动即拉起本地代理监听，省去手动点「启动本机代理」
         self._auto_start_proxy()
 
     def _auto_start_proxy(self):
         """启动时自动拉起本地代理监听。
 
-        用户期望"启动应用即可用"，而非先手动点「启动本地代理」。
+        用户期望"启动应用即可用"，而非先手动点「启动本机代理」。
         端口被占用时弹窗提示（_start_server 内部处理），失败不阻塞主界面。
         """
         try:
@@ -268,7 +268,7 @@ class MainWindow:
         except Exception as exc:
             # 静默失败 = 用户以为在加速、其实浏览器直连，正是"打不开 Google"的来源之一
             self.prog_lbl.configure(text=f"本地代理没能自动启动：{exc}")
-            self.status.set("local", "本地代理未运行 · 点「启动本地代理」重试")
+            self.status.set("local", "本地代理未运行 · 点「启动本机代理」重试")
 
     # ---------------- UI ----------------
     def _build_ui(self):
@@ -495,8 +495,8 @@ class MainWindow:
         self.btn_check.rebuild(f"{Icon.CHECK} 验证全部", kind="soft")
         self.btn_oneshot.rebuild(f"{Icon.ONESHOT} 快速开始 ▾", kind="primary")
         self.btn_toggle.rebuild(
-            (f"{Icon.STOP} 停止本地代理" if self.server and self.server.is_running()
-             else f"{Icon.START} 启动本地代理"),
+            (f"{Icon.STOP} 停止本机代理" if self.server and self.server.is_running()
+             else f"{Icon.START} 启动本机代理"),
             kind=("danger" if self.server and self.server.is_running() else "primary"))
 
     # ---------- 视图切换 ----------
@@ -574,7 +574,7 @@ class MainWindow:
                                          command=self._show_oneshot_menu)
         self.btn_oneshot.pack(side="left", padx=6)
         self._vsep(row1)
-        self.btn_toggle = RoundedButton(row1, f"{Icon.START} 启动本地代理", command=self._on_toggle_server)
+        self.btn_toggle = RoundedButton(row1, f"{Icon.START} 启动本机代理", command=self._on_toggle_server)
         self.btn_toggle.pack(side="left", padx=6)
         RoundedButton(row1, "诊断", command=self._open_diagnostic, kind="ghost").pack(side="left", padx=6)
         self.btn_console = RoundedButton(row1, "控制台", command=self._open_console, kind="ghost")
@@ -589,7 +589,7 @@ class MainWindow:
         self._vsep(row2)
         RoundedButton(row2, f"{Icon.CLEAR} 清理失效", command=self._on_clear_dead, kind="ghost").pack(side="left", padx=6)
         RoundedButton(row2, f"{Icon.DELETE} 删除选中", command=self._on_delete, kind="danger").pack(side="left", padx=6)
-        self.btn_sys_proxy = RoundedButton(row2, "系统代理：关", command=self._on_toggle_system_proxy, kind="soft")
+        self.btn_sys_proxy = RoundedButton(row2, "系统代理：关（全机）", command=self._on_toggle_system_proxy, kind="soft")
         self.btn_sys_proxy.pack(side="right", padx=(6, 0))
 
         # 进程可视化行
@@ -634,7 +634,8 @@ class MainWindow:
         self.home_upstream_lbl = self._over_rows["当前上游"][1]
         self.home_stats_lbl = self._over_rows["流量统计"][1]
 
-        self.home_tip = tk.Label(oi, text="快速开始：抓取、验证、再启动本地代理；浏览器代理指向左侧地址即可",
+        self.home_tip = tk.Label(oi, text=("快速开始：抓取、验证、再连上。本机代理只管 127.0.0.1 这个端口，"
+                  "只有手动指向它的程序走；点右侧「系统代理」才让全机程序都走它"),
                                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
                                  font=(FONT_FAMILY, FONT_SIZE - 1))
         self.home_tip.pack(anchor="w", pady=(14, 0))
@@ -851,6 +852,8 @@ class MainWindow:
 
         self.tree.bind("<Double-1>", self._on_double_click)
         self.tree.bind("<Button-3>", self._on_right_click)
+        # 双击一行 = 用它上网（与右键「锁定此节点」同一个动作，不另立一条路径）
+        self.tree.bind("<Double-1>", lambda e: self._lock_selected())
         self.tree.bind("<Motion>", self._on_motion)
         self.tree.bind("<Leave>", lambda e: self._clear_hover())
 
@@ -1685,7 +1688,7 @@ class MainWindow:
         self._opening = True
         # 系统代理是这条链路的必经一步：浏览器不经过 127.0.0.1，这里做什么都没意义。
         # 所以它不该做成「可关掉的开关」（关掉只等于点了打不开），而是「做了就说清楚、
-        # 随时能还原」：状态栏给出还原出口，停止本地代理 / 退出 / 崩溃都会自动还原。
+        # 随时能还原」：状态栏给出还原出口，停止本机代理 / 退出 / 崩溃都会自动还原。
         try:
             if not self.sys_proxy_mgr.is_applied:
                 self._on_toggle_system_proxy()
@@ -1795,7 +1798,7 @@ class MainWindow:
         return [p for p in self.proxies if str(p.get("source") or "").startswith("sub:")]
 
     def _on_oneshot(self, force=False):
-        """优先复用 1 小时内的可用节点快照；无快照时才抓取、验证、启动本地代理。"""
+        """优先复用 1 小时内的可用节点快照；无快照时才抓取、验证、启动本机代理。"""
         if self._busy:
             return
         owned = self._owned()
@@ -2126,7 +2129,7 @@ class MainWindow:
         write("1/7 出口自检（经本软件真实访问网站）", "h")
         if not (self.server and getattr(self.server, "_running", False)):
             w("本地代理未运行，跳过出口自检")
-            w("先点「启动本地代理」，再点「重新诊断」")
+            w("先点「启动本机代理」，再点「重新诊断」")
         else:
             from core import egress as egress_mod
             rep = egress_mod.verify_live(self.server, timeout=20)
@@ -2155,7 +2158,7 @@ class MainWindow:
                 ok(f"端口 {host}:{port} 有程序在监听（但非本软件实例）")
                 w("本软件代理未在本界面启动，其他程序占了该端口，需关抢占程序或换端口")
             except Exception:
-                bad(f"端口 {host}:{port} 未被占用，需先点「启动本地代理」")
+                bad(f"端口 {host}:{port} 未被占用，需先点「启动本机代理」")
 
         write("")
         write("3/7 可用节点检查", "h")
@@ -2387,7 +2390,7 @@ class MainWindow:
         except Exception as e:  # 控制台坏掉不影响代理主功能
             self.console_app = None
             print(f"[console] attach failed: {e}")
-        self.btn_toggle.rebuild("停止本地代理", kind="danger")
+        self.btn_toggle.rebuild("停止本机代理", kind="danger")
         self.btn_toggle.kind = "danger"
         self.btn_toggle._fill = theme.COLOR_DANGER_STRONG
         self.btn_toggle._fill_hover = theme.COLOR_DANGER_STRONG_HOVER
@@ -2400,7 +2403,7 @@ class MainWindow:
         """在浏览器打开本地控制台（与代理共用端口，无需另开服务）。"""
         import webbrowser
         if not self.server:
-            ui_notify.info("控制台", "先启动本地代理，控制台挂在同一端口上。")
+            ui_notify.info("控制台", "先启动本机代理，控制台挂在同一端口上。")
             return
         host = self.settings["local_host"] if self.settings["local_host"] != "0.0.0.0" else "127.0.0.1"
         url = f"http://{host}:{self.server.port}/"
@@ -2487,7 +2490,7 @@ class MainWindow:
         if self.server:
             self.server.stop()
             self.server = None
-        self.btn_toggle.rebuild("启动本地代理", kind="primary")
+        self.btn_toggle.rebuild("启动本机代理", kind="primary")
         self.status.set_dot(theme.COLOR_TEXT_FAINT)
         self.status.set("local", f"本地代理 {self.settings['local_host']}:{self.settings['local_port']} 未运行")
 
@@ -2501,7 +2504,7 @@ class MainWindow:
         else:
             # 开启：必须先有本地代理 + 可用上游
             if not self.server or not self.server._running:
-                ui_notify.warn("无法开启", "请先启动本地代理（点「启动本地代理」）")
+                ui_notify.warn("无法开启", "请先启动本机代理（点「启动本机代理」）")
                 return
             alive = sum(1 for p in self.proxies if store.usable(p))
             if alive == 0:
@@ -2529,9 +2532,9 @@ class MainWindow:
     def _update_sys_proxy_btn(self):
         """系统代理按钮：配色全部来自 token，只按状态换 kind。"""
         if self.sys_proxy_mgr.is_applied:
-            self.btn_sys_proxy.rebuild("系统代理：开", kind="danger")
+            self.btn_sys_proxy.rebuild("系统代理：开（全机）", kind="danger")
         else:
-            self.btn_sys_proxy.rebuild("系统代理：关", kind="soft")
+            self.btn_sys_proxy.rebuild("系统代理：关（全机）", kind="soft")
 
     def _open_prefs(self, dialog_cls, restart_listener: bool = False):
         """打开一个配置域对话框并应用结果。
