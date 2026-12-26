@@ -707,6 +707,7 @@ async function loadFeeds() {
       bad: !!f.error,
       name: f.name || '未命名订阅',
       meta: [f.url || '', f.count ? `${f.count} 个节点` : '未刷新',
+             f.usage || '',                       /* 服务端没给用量就是空串，不占位 */
              f.error || f.updated_at || ''].filter(Boolean).join(' · '),
       actions: `<button class="btn ghost sm" data-feed-toggle="${esc(f.id)}">${f.enabled === false ? '启用' : '停用'}</button>
                 <button class="btn ghost sm" data-feed-edit="${esc(f.id)}">编辑</button>

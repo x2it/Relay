@@ -147,24 +147,89 @@ def fetch_any(url: str, timeout: int = TIMEOUT) -> tuple:
 
 
 def parse_userinfo(text: str) -> Dict[str, Any]:
-    """解析 subscription-userinfo: upload=..; download=..; total=..; expire=.."""
+    """解析订阅服务端回的 `subscription-userinfo` 头。
+
+    常见形态：`upload=123; download=456; total=102400; expire=1735660800`
+    - `total=0` 表示不限量（多数面板的约定），不是"0 字节可用"；
+    - `expire=0` 表示不过期；
+    - 没有这个头的订阅（直接用公开链接的）就什么都不填，界面不显示这一行，
+      绝不拿"已用 0 / 共 0"这种编出来的数字充数。
+    """
     out: Dict[str, Any] = {}
     for part in (text or "").split(";"):
         k, _, v = part.strip().partition("=")
         if not k or not v:
             continue
         try:
-            out[k.strip()] = int(float(v))
+            out[k.strip().lower()] = int(float(v))
         except ValueError:
             continue
-    if "expire" in out and out["expire"] > 0:
-        out["expire_at"] = datetime.datetime.fromtimestamp(
-            out["expire"]).strftime("%Y-%m-%d")
-    used = int(out.get("upload", 0)) + int(out.get("download", 0))
-    if out.get("total"):
-        out["used"] = used
-        out["percent"] = round(used * 100.0 / out["total"], 1)
+    if not out:
+        return out
+    upload = int(out.get("upload", 0) or 0)
+    download = int(out.get("download", 0) or 0)
+    total = int(out.get("total", 0) or 0)
+    expire = int(out.get("expire", 0) or 0)
+    out["used"] = upload + download
+    out["total"] = total
+    out["expire"] = expire
+    if total > 0:
+        out["percent"] = round(out["used"] * 100.0 / total, 1)
+        out["remaining"] = max(total - out["used"], 0)
+    if expire > 0:
+        out["expire_at"] = datetime.datetime.fromtimestamp(expire).strftime("%Y-%m-%d")
+        out["remaining_days"] = (datetime.date.fromtimestamp(expire)
+                                 - datetime.date.today()).days
+    out["parsed_at"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     return out
+
+
+def fmt_bytes(n: float) -> str:
+    """字节转人读：按 1024 进位，单位写清是 GiB 而不是 GB（差 7%，不糊弄）。"""
+    n = float(n or 0)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if n < 1024 or unit == "TiB":
+            if unit == "B":
+                return f"{int(n)} B"
+            return f"{n:.1f} {unit}"
+        n /= 1024.0
+    return f"{n:.1f} TiB"
+
+
+def userinfo_lines(u: Optional[Dict[str, Any]]) -> List[str]:
+    """把 userinfo 变成给人看的短句（可能为空列表：没有数据就什么都不说）。
+
+    顺序固定：先流量、后到期。流量有总量就说"已用 / 总量"，不限量就说"已用 · 不限量"，
+    到期按剩余天数说"剩 N 天 / 今天到期 / 已过期 N 天"。
+    """
+    if not u:
+        return []
+    out: List[str] = []
+    total = int(u.get("total") or 0)
+    used = int(u.get("used") or 0)
+    if total > 0:
+        pct = u.get("percent")
+        tail = f"{pct:g}%" if isinstance(pct, (int, float)) else ""
+        out.append(f"{fmt_bytes(used)} / {fmt_bytes(total)}" + (f"（{tail}）" if tail else ""))
+    elif used > 0:
+        out.append(f"已用 {fmt_bytes(used)} · 不限量")
+    days = u.get("remaining_days")
+    if isinstance(days, int):
+        if days > 1:
+            out.append(f"剩 {days} 天到期")
+        elif days == 1:
+            out.append("明天到期")
+        elif days == 0:
+            out.append("今天到期")
+        else:
+            out.append(f"已过期 {-days} 天")
+    elif u.get("expire") == 0 and u.get("parsed_at"):
+        out.append("不过期")
+    return out
+
+
+def userinfo_line(u: Optional[Dict[str, Any]]) -> str:
+    return " · ".join(userinfo_lines(u))
 
 
 # ------------------------------------------------------------------ 增删改
@@ -400,11 +465,16 @@ _MASK_KEYS = ("url", "url_used", "resolved")     # 任何出现过订阅地址�
 
 
 def _public(feed: Dict[str, Any]) -> Dict[str, Any]:
-    """对外输出：所有可能含订阅地址的字段一律脱敏（token 不出进程）。"""
+    """对外输出：所有可能含订阅地址的字段一律脱敏（token 不出进程）。
+
+    另带一个 `usage` 短语：桌面 / Web / CLI / Android 四端说同一句话，
+    免得各自格式化出「12.4GB」和「12.4 GiB」两种数字。
+    """
     out = {k: v for k, v in feed.items() if k not in _MASK_KEYS}
     for k in _MASK_KEYS:
         if feed.get(k):
             out[k] = mask_url(str(feed.get(k)))
+    out["usage"] = userinfo_line(feed.get("userinfo"))
     return out
 
 

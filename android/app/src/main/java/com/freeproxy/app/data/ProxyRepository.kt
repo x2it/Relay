@@ -304,12 +304,20 @@ class ProxyRepository(ctx: Context) {
      * 导入成功即回写状态：地址被登记，且「上次刷新」就是这一次导入，
      * 用户进订阅源页看到的数字与刚才的导入结果一致，不需要再点一次刷新才对上。
      */
-    suspend fun markSubscriptionImported(url: String, count: Int, format: String) {
+    suspend fun markSubscriptionImported(
+        url: String,
+        count: Int,
+        format: String,
+        userInfo: String = "",
+    ) {
         val id = registerSubscription(url)
         if (id <= 0) return
+        val u = SubscriptionUsage.parse(userInfo)
         subDao.setRefreshResultByUrl(
             url = url, count = count, format = format,
             at = System.currentTimeMillis(), status = "OK", error = "",
+            usedBytes = u.usedBytes, totalBytes = u.totalBytes,
+            expireAt = u.expireAt, usageAt = System.currentTimeMillis(),
         )
     }
 
@@ -364,7 +372,9 @@ class ProxyRepository(ctx: Context) {
      * 全程不抛异常给界面，失败写 lastStatus=ERR 与 lastError，让用户看到真实原因。
      */
     suspend fun refreshSubscription(sub: SubscriptionEntity): FeedRefresh {
-        val body = SubscriptionFetcher.fetch(appContext, sub.url)
+        val fetched = SubscriptionFetcher.fetch(appContext, sub.url)
+        val body = fetched?.body
+        val usage = SubscriptionUsage.parse(fetched?.userInfo ?: "")
         if (body == null) {
             subDao.setRefreshResult(
                 id = sub.id, count = 0, format = "", at = System.currentTimeMillis(),
@@ -389,6 +399,8 @@ class ProxyRepository(ctx: Context) {
         subDao.setRefreshResult(
             id = sub.id, count = result.count, format = result.format,
             at = System.currentTimeMillis(), status = "OK", error = "",
+            usedBytes = usage.usedBytes, totalBytes = usage.totalBytes,
+            expireAt = usage.expireAt, usageAt = System.currentTimeMillis(),
         )
         return FeedRefresh(sub.id, sub.name, added, result.count, result.format, "")
     }

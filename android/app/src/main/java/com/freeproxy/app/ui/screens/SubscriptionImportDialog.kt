@@ -77,7 +77,8 @@ fun SubscriptionImportDialog(
             val result = withContext(Dispatchers.IO) {
                 // 形如 URL 就先拉取内容；否则按内容直接解析
                 val isUrl = SubscriptionFetcher.looksLikeUrl(text)
-                val body = if (isUrl) SubscriptionFetcher.fetch(ctx, text) else text
+                val fetched = if (isUrl) SubscriptionFetcher.fetch(ctx, text) else null
+                val body = if (isUrl) fetched?.body else text
                 if (body == null) {
                     SubscriptionParser.Result("fetch-failed", emptyList())
                 } else {
@@ -101,7 +102,12 @@ fun SubscriptionImportDialog(
                     val added = withContext(Dispatchers.IO) {
                         val n = repo.addAllIfAbsent(result.proxies)
                         // 地址型导入：地址登记为订阅源，导入结果即首次刷新结果（对齐桌面端 ingest→add）
-                        if (isUrl) repo.markSubscriptionImported(input.trim(), result.count, result.format)
+                        if (isUrl) {
+                            repo.markSubscriptionImported(
+                                input.trim(), result.count, result.format,
+                                userInfo = fetched?.userInfo ?: "",
+                            )
+                        }
                         n
                     }
                     val skip = if (result.skipped.isNotEmpty()) {

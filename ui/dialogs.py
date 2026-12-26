@@ -688,7 +688,7 @@ class SubscriptionsDialog(tk.Toplevel):
     订阅地址里带 token，属凭据：列表只显示脱敏地址，真实地址只在刷新时用。
     """
 
-    COLS = ("enabled", "name", "url", "count", "format", "updated", "status")
+    COLS = ("enabled", "name", "url", "count", "usage", "format", "updated", "status")
 
     def __init__(self, master, pull=None, on_applied=None):
         """pull(ids) 在线程里抓取并返回 (结果列表, 合并后的节点池)；
@@ -720,6 +720,9 @@ class SubscriptionsDialog(tk.Toplevel):
             ("name", "名称", 150, "w"),
             ("url", "订阅地址", 280, "w"),
             ("count", "节点", 60, "e"),
+            # 订阅服务端只在响应头里给用量（subscription-userinfo），拿不到就空着，
+            # 不填 0/0 这种编出来的数字
+            ("usage", "流量 / 到期", 210, "w"),
             ("format", "格式", 110, "w"),
             ("updated", "上次刷新", 140, "w"),
             ("status", "状态", 200, "w"),
@@ -752,7 +755,7 @@ class SubscriptionsDialog(tk.Toplevel):
         self._render()
         # 尺寸契约：窗口不小于表格的固有宽度，避免状态列被裁掉
         self.update_idletasks()
-        w = max(1020, self.winfo_reqwidth())
+        w = max(1180, self.winfo_reqwidth())
         # 高度取控件自身固有高度（表格内部自带滚动条，行多不撑窗口）
         h = max(470, self.winfo_reqheight())
         self.minsize(w, h)
@@ -777,6 +780,7 @@ class SubscriptionsDialog(tk.Toplevel):
                 f.get("name") or "",
                 core_feeds.mask_url(str(f.get("url") or "")),
                 int(f.get("count") or 0),
+                core_feeds.userinfo_line(f.get("userinfo")) or "-",
                 f.get("format") or "-",
                 f.get("updated_at") or "-",
                 status,

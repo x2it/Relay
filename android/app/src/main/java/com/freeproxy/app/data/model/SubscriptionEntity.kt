@@ -30,9 +30,63 @@ data class SubscriptionEntity(
     val lastStatus: String = "N",
     /** 失败原因（成功时为空串），只用于如实回显，不做猜补 */
     val lastError: String = "",
+    /**
+     * 服务端在响应头 `subscription-userinfo` 里报的用量（字节）。
+     * 0 表示服务端没说 / 不限量，两种情况都不猜：totalBytes=0 且 usedBytes>0 时按「不限量」展示，
+     * 两者都 0 时这一行不显示（对齐桌面 core/feeds.py 的 userinfo_line）。
+     */
+    val usedBytes: Long = 0,
+    val totalBytes: Long = 0,
+    /** 到期时间（epoch 秒），0 = 不过期或服务端没说 */
+    val expireAt: Long = 0,
+    /** 用量数据的采集时间（毫秒），0 = 从未拿到过 */
+    val usageAt: Long = 0,
     val createdAt: Long = System.currentTimeMillis(),
 ) {
     companion object {
+        /**
+         * 用量 / 到期的一句话，与桌面端 `feeds.userinfo_line` 同一套规则、同一顺序：
+         * 先流量（已用 / 总量 或「已用 · 不限量」），再到期（剩 N 天 / 今天到期 / 已过期 N 天）。
+         * 没有数据就返回空串，界面不显示这一行——绝不填 0 / 0 充数。
+         */
+        fun usageLine(
+            usedBytes: Long,
+            totalBytes: Long,
+            expireAt: Long,
+            nowSec: Long = System.currentTimeMillis() / 1000,
+        ): String {
+            if (usedBytes <= 0 && totalBytes <= 0 && expireAt <= 0) return ""
+            val parts = mutableListOf<String>()
+            if (totalBytes > 0) {
+                val pct = usedBytes * 100.0 / totalBytes
+                parts += "${fmtBytes(usedBytes)} / ${fmtBytes(totalBytes)}（${pct.toInt()}%）"
+            } else if (usedBytes > 0) {
+                parts += "已用 ${fmtBytes(usedBytes)} · 不限量"
+            }
+            if (expireAt > 0) {
+                val days = ((expireAt - nowSec) / 86400L).toInt()
+                parts += when {
+                    days > 1 -> "剩 $days 天到期"
+                    days == 1 -> "明天到期"
+                    days == 0 -> "今天到期"
+                    else -> "已过期 ${-days} 天"
+                }
+            }
+            return parts.joinToString(" · ")
+        }
+
+        /** 字节转人读：1024 进位，单位写 GiB 而不是 GB（差 7%，不糊弄）。 */
+        fun fmtBytes(n: Long): String {
+            var v = n.toDouble()
+            for (unit in listOf("B", "KiB", "MiB", "GiB", "TiB")) {
+                if (v < 1024 || unit == "TiB") {
+                    return if (unit == "B") "${n} B" else String.format("%.1f %s", v, unit)
+                }
+                v /= 1024.0
+            }
+            return String.format("%.1f TiB", v)
+        }
+
         /**
          * 地址脱敏：保留 scheme + host 首段 + 末段文件名，中间 token 一律打码。
          * 订阅地址里的 token 等同于密码，界面上不能明文铺开（docs/04 隐私要求）。

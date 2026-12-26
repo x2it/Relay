@@ -174,7 +174,8 @@ def cmd_feeds(args):
         for f in d["feeds"]:
             state = "停用" if not f.get("enabled", True) else (
                 f.get("error") or f"{f.get('count')} 个节点")
-            print(f"  {f.get('name'):<18} {f.get('url'):<44} {state}")
+            usage = f"  {f['usage']}" if f.get("usage") else ""
+            print(f"  {f.get('name'):<18} {f.get('url'):<44} {state}{usage}")
         return 0
     if action == "add":
         if not args.url:

@@ -28,7 +28,7 @@ class Converters {
 
 @Database(
     entities = [ProxyInfo::class, ProxySourceEntity::class, SubscriptionEntity::class],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -38,6 +38,27 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun subscriptionDao(): SubscriptionDao
 
     companion object {
+        /**
+         * v6 -> v7：订阅行加「用量 / 到期」四个字段（服务端 subscription-userinfo 头的落点）。
+         * 全部带默认值 0，旧数据升级后这一行就是不显示，不会出现编出来的 0 / 0。
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                runCatching {
+                    db.execSQL("ALTER TABLE subscriptions ADD COLUMN usedBytes INTEGER NOT NULL DEFAULT 0")
+                }
+                runCatching {
+                    db.execSQL("ALTER TABLE subscriptions ADD COLUMN totalBytes INTEGER NOT NULL DEFAULT 0")
+                }
+                runCatching {
+                    db.execSQL("ALTER TABLE subscriptions ADD COLUMN expireAt INTEGER NOT NULL DEFAULT 0")
+                }
+                runCatching {
+                    db.execSQL("ALTER TABLE subscriptions ADD COLUMN usageAt INTEGER NOT NULL DEFAULT 0")
+                }
+            }
+        }
+
         /** v5 -> v6：新增 subscriptions 表（配置 · 订阅源：登记后的刷新/停用/移除） */
         val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -150,7 +171,8 @@ abstract class AppDatabase : RoomDatabase() {
                 "freeproxy.db"
             )
                 .addMigrations(
-                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
+                    MIGRATION_6_7
                 )
                 .fallbackToDestructiveMigration() // 兜底：版本不匹配时清库重建，绝不 crash
                 .build().also { INSTANCE = it }

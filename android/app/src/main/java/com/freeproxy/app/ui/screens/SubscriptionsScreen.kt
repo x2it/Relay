@@ -371,6 +371,12 @@ private fun SubscriptionRow(
             statusColor = OnSurfaceMute
         }
     }
+    // 服务端没报用量时是空串 —— 这一行整行不渲染，不占位也不写 0 / 0
+    val usageText = SubscriptionEntity.usageLine(
+        usedBytes = sub.usedBytes,
+        totalBytes = sub.totalBytes,
+        expireAt = sub.expireAt,
+    )
     val whenText = if (sub.lastRefreshAt > 0) {
         java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
             .format(java.util.Date(sub.lastRefreshAt))
@@ -413,6 +419,21 @@ private fun SubscriptionRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (usageText.isNotBlank()) {
+                    Text(
+                        usageText,
+                        color = if (sub.expireAt > 0 && sub.expireAt * 1000L < System.currentTimeMillis()) {
+                            Bad
+                        } else {
+                            OnSurfaceDim
+                        },
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
                 Row(
                     Modifier.padding(top = 3.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
