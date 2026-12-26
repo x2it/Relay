@@ -86,7 +86,8 @@ class ReadyCriteriaTest {
         )
         assertFalse(tooSlow.meetsBar(bar))
         val justInTime = tooSlow.copy(latencyMs = 3000)
-        assertTrue(justInTime.meetsBar(bar), "正好等于上限要放行，边界不能两头卡")
+        // 正好等于上限要放行，边界不能两头卡
+        assertTrue(justInTime.meetsBar(bar))
     }
 
     @Test
