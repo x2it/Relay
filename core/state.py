@@ -104,21 +104,6 @@ def set_privacy(mode: str) -> str:
     return m
 
 
-def get_open_system_proxy() -> bool:
-    """点「快速开始 → 打开某站」时是否顺手把系统代理打开。
-
-    默认**关**：改全机网络设置是用户的事，不该由一次「打开网站」偷偷做掉。
-    打开就在状态栏说清楚「浏览器走直连」，需要全机生效时由用户自己点
-    「一键配置（开系统代理，全机生效）」——显式动作、显式结果。
-    """
-    return bool(load().get("open_system_proxy", False))
-
-
-def set_open_system_proxy(on: bool) -> bool:
-    update(open_system_proxy=bool(on))
-    return bool(on)
-
-
 def get_ttls() -> Dict[str, int]:
     ttls = dict(DEFAULT_TTLS)
     ttls.update({k: int(v) for k, v in (load().get("ttls") or {}).items()

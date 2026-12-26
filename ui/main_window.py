@@ -1630,13 +1630,6 @@ class MainWindow:
             m.add_command(label=label, command=lambda u=url: self._open_site(u))
         m.add_command(label="编辑快捷站点…", command=self._edit_shortcuts)
         m.add_separator()
-        m.add_separator()
-        self._open_proxy_var = tk.BooleanVar(value=runtime_state.get_open_system_proxy())
-        m.add_checkbutton(
-            label="打开站点时顺带开系统代理",
-            variable=self._open_proxy_var,
-            command=self._on_toggle_open_system_proxy,
-            underline=0)
         m.add_command(label="一键配置（开系统代理，全机生效）", command=self._on_quick_config)
         m.add_command(label="一键恢复（关系统代理，回到默认）", command=self._on_quick_restore)
         try:
@@ -1690,14 +1683,16 @@ class MainWindow:
         if getattr(self, "_opening", False):
             return
         self._opening = True
-        # 只有用户显式要求时才动系统代理；默认不改全机设置，状态栏如实说走哪条路
+        # 系统代理是这条链路的必经一步：浏览器不经过 127.0.0.1，这里做什么都没意义。
+        # 所以它不该做成「可关掉的开关」（关掉只等于点了打不开），而是「做了就说清楚、
+        # 随时能还原」：状态栏给出还原出口，停止本地代理 / 退出 / 崩溃都会自动还原。
         try:
-            auto = runtime_state.get_open_system_proxy()
-            if auto and not self.sys_proxy_mgr.is_applied:
+            if not self.sys_proxy_mgr.is_applied:
                 self._on_toggle_system_proxy()
-            elif not auto and not self.sys_proxy_mgr.is_applied:
+            if self.sys_proxy_mgr.is_applied:
+                host, port = self.settings["local_host"], self.settings["local_port"]
                 self.status.set("keepalive",
-                                f"正在准备出口 {_host_of(url)} · 系统代理未开，浏览器走直连")
+                                f"已把系统代理指向本机 {host}:{port}（用完点「一键恢复」还原）")
         except Exception:
             pass
         threading.Thread(target=self._finish_open_worker,
@@ -1775,13 +1770,6 @@ class MainWindow:
             # 换了出口必须等内核也换过去，否则还在用旧节点的 socket，自检必然接着失败
             self._engine_apply_blocking(nxt)
         return False, last
-
-    def _on_toggle_open_system_proxy(self):
-        """记住「打开站点要不要顺手改全机代理」，只存偏好，不动当前系统设置。"""
-        on = runtime_state.set_open_system_proxy(self._open_proxy_var.get())
-        self.status.set("keepalive",
-                        "打开站点时会一并开启系统代理" if on
-                        else "打开站点时不再改系统代理，浏览器走直连")
 
     def _on_quick_config(self):
         """一键配置：本地代理 + 系统代理（浏览器零配置即可用）。"""
@@ -3137,6 +3125,10 @@ class MainWindow:
             self._tray.stop()
             self._tray = None
         self._stop_watchdog()
+        # 退出前必须把系统代理还回去：否则本机端口没了，全机流量还指着死端口 → 断网。
+        # 以前这行只在 docstring 里写着，代码里没有，属于「文档说有、实现没有」。
+        if self.sys_proxy_mgr.is_applied:
+            self.sys_proxy_mgr.emergency_restore()
         if self.server:
             self.server.stop()
         if self._auto_save_id:
