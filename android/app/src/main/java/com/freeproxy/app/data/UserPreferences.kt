@@ -11,6 +11,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.freeproxy.app.data.model.ProxyType
 import com.freeproxy.app.vpn.RouteMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "user_prefs")
@@ -28,7 +29,6 @@ class UserPreferences(private val ctx: Context) {
         private val KEY_MAX_FAIL = intPreferencesKey("max_fail")
         private val KEY_ROUTE_MODE = intPreferencesKey("route_mode")
         private val KEY_EXCLUDED_APPS = stringSetPreferencesKey("excluded_apps")
-        private val KEY_SUGGESTED_EXCLUDED_CHECKED = booleanPreferencesKey("suggested_excluded_checked")
         private val KEY_AUTO_PICK_BEFORE_CONNECT = booleanPreferencesKey("auto_pick_before_connect")
         private val KEY_AUTO_TEST_LEVELS = stringSetPreferencesKey("auto_test_levels")
         private val KEY_AUTO_PICK_TOP_N = intPreferencesKey("auto_pick_top_n")
@@ -56,7 +56,7 @@ class UserPreferences(private val ctx: Context) {
     }
 
     val maxFail: Flow<Int> = ctx.dataStore.data.map {
-        it[KEY_MAX_FAIL] ?: 5
+        it[KEY_MAX_FAIL] ?: com.freeproxy.app.data.model.ProxyInfo.DEFAULT_FAIL_LIMIT
     }
 
     val routeMode: Flow<RouteMode> = ctx.dataStore.data.map {
@@ -67,9 +67,15 @@ class UserPreferences(private val ctx: Context) {
         it[KEY_EXCLUDED_APPS] ?: emptySet()
     }
 
-    /** 首次默认 true：「应用建议排除」开关 */
-    val suggestedExcludedChecked: Flow<Boolean> = ctx.dataStore.data.map {
-        it[KEY_SUGGESTED_EXCLUDED_CHECKED] ?: true
+    /**
+     * 「应用建议排除」开关的状态 = 建议清单是否已包含在 excludedApps 里。
+     *
+     * 以前这个开关单独存一个布尔值，于是两份状态会各自走散：
+     * 用户到「应用直连」里手动删掉几个建议包，开关仍然显示「已开」；
+     * 反过来手动加满，开关还是「关」。派生状态只能有一份来源。
+     */
+    val suggestedExcludedChecked: Flow<Boolean> = excludedApps.map { apps ->
+        apps.containsAll(com.freeproxy.app.vpn.SUGGESTED_EXCLUDED_PACKAGES)
     }
 
     /** 连接前自动挑最快节点（默认 false） */
@@ -103,10 +109,6 @@ class UserPreferences(private val ctx: Context) {
     suspend fun setMaxFail(v: Int) = ctx.dataStore.edit { it[KEY_MAX_FAIL] = v }
     suspend fun setRouteMode(m: RouteMode) = ctx.dataStore.edit { it[KEY_ROUTE_MODE] = m.code }
     suspend fun setExcludedApps(apps: Set<String>) = ctx.dataStore.edit { it[KEY_EXCLUDED_APPS] = apps }
-    suspend fun setSuggestedExcludedChecked(v: Boolean) =
-        ctx.dataStore.edit { it[KEY_SUGGESTED_EXCLUDED_CHECKED] = v }
-    suspend fun setAutoPickBeforeConnect(v: Boolean) =
-        ctx.dataStore.edit { it[KEY_AUTO_PICK_BEFORE_CONNECT] = v }
 
 
     /** 重测间隔（分钟）：上次验证未超此间隔的代理跳过，默认 30 分钟，范围 5..1440 */
@@ -150,7 +152,7 @@ class UserPreferences(private val ctx: Context) {
 
     /** 达标延迟上限（ms），默认 1500 */
     val readyMaxLatencyMs: Flow<Int> = ctx.dataStore.data.map {
-        (it[KEY_READY_MAX_LATENCY] ?: 1500).coerceIn(100, 30_000)
+        (it[KEY_READY_MAX_LATENCY] ?: 3000).coerceIn(100, 30_000)
     }
     suspend fun setReadyMaxLatencyMs(v: Int) =
         ctx.dataStore.edit { it[KEY_READY_MAX_LATENCY] = v.coerceIn(100, 30_000) }
@@ -216,4 +218,30 @@ class UserPreferences(private val ctx: Context) {
             )
         }.getOrNull()
     }
+
+    /**
+     * 「够用标准」的单一真源：目标站点 + 延迟上限 + 速度下限 + 需要几个 + 失败次数上限。
+     *
+     * 以前这些参数散在各处各自读一遍，界面上又分成两组显示，用户选完不知道自己
+     * 改的到底是哪一件事。这里合成一个对象，列表「达标」计数、找可用探测、
+     * 验证当前列表的目标站点全部从它取值，语义只有一份。
+     */
+    val readyBar: Flow<com.freeproxy.app.net.ReadyBar> =
+        combine(targetSite, customTargetUrl, readyMaxLatencyMs) { site, custom, lat ->
+            Triple(site, custom, lat)
+        }.combine(
+            combine(readyMinKbps, readyNeedCount, maxFail) { kbps, need, fail ->
+                Triple(kbps, need, fail)
+            }
+        ) { a, b ->
+            val site = com.freeproxy.app.net.TargetSite.from(a.first)
+            com.freeproxy.app.net.ReadyBar(
+                site = site,
+                url = if (site == com.freeproxy.app.net.TargetSite.CUSTOM) a.second else site.defaultUrl,
+                maxLatencyMs = a.third.toLong(),
+                minKbps = b.first.toLong(),
+                needCount = b.second,
+                maxFail = b.third,
+            ).normalized()
+        }
 }

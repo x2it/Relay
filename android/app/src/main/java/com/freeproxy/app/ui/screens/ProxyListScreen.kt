@@ -218,10 +218,10 @@ fun ProxyListScreen(
                         )
                         Text(
                             buildString {
-                                append(
-                                    "${state.dbCount} 条 · 可用 ${state.usable}" +
-                                        if (state.httpOnly > 0) " · 仅HTTP ${state.httpOnly}" else ""
-                                )
+                                append("${state.dbCount} 条 · 可用 ${state.usable}")
+                                // 达标 ≠ 可用：可用只要求隧道通且证书可信；达标还要过延迟/速度/失败次数门槛
+                                if (state.qualified > 0) append(" · 达标 ${state.qualified}")
+                                if (state.httpOnly > 0) append(" · 仅HTTP ${state.httpOnly}")
                                 if (state.dbCount > com.freeproxy.app.data.ProxyRepository.UI_LIST_LIMIT) {
                                     append(" · 显示前 ${com.freeproxy.app.data.ProxyRepository.UI_LIST_LIMIT} 条")
                                 }
@@ -972,7 +972,7 @@ private fun ProxyRow(
 
     val latColor = when {
         p.latencyMs == null -> OnSurfaceMute
-        !p.isUsable() -> OnSurfaceMute   // 历史延迟不代表现在能通，别用绿色骗人
+        !p.isUsable(state.failLimit) -> OnSurfaceMute   // 历史延迟不代表现在能通，别用绿色骗人
         p.latencyMs < 200 -> Good
         p.latencyMs < 800 -> Warn
         else -> Bad

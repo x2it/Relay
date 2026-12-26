@@ -1025,3 +1025,68 @@ input[type="checkbox"]:checked::after {
   .migrate { grid-template-columns: minmax(0, 1fr); }
   .mig-item { padding: 12px 13px; }
 }
+
+/* ---------------- 移动端顶栏动作条：一行横滑，主操作在前 ----------------
+   以前三个检测按钮 + 主按钮会在 390 宽上折成三行，占掉首屏近 180px，
+   节点列表被推到折叠线以下。改成单行横滑并让「快速开始」排第一：
+   主操作永远在拇指够得到的位置，次要动作右滑可见，不挤压内容。 */
+@media (max-width: 720px) {
+  .top-actions {
+    display: flex; flex-wrap: nowrap; align-items: center;
+    gap: 8px; padding-bottom: 2px;
+    overflow-x: auto; overflow-y: hidden;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  }
+  .top-actions::-webkit-scrollbar { display: none; }
+  .top-actions .btn {
+    flex: 0 0 auto; width: auto;
+    padding: 0 14px; height: var(--size-control-touch);
+    white-space: nowrap;
+  }
+  .top-actions .btn.primary { order: -1; }
+  .top-actions .demo-chip,
+  .top-actions .task-chip { flex: 0 0 auto; order: -2; justify-self: auto; }
+  .top-actions .demo-chip { margin-right: 2px; }
+}
+
+/* ---------------- 移动端节点卡：两列成对排列 ----------------
+   一张卡以前一行一个字段（协议/国家/延迟/速度/评分/状态/操作），
+   每条节点要占近 600px，一屏只能看一条半。这里按语义成对摆放：
+   协议·国家 / 延迟·速度 / 评分·状态，卡片高度砍掉一半，
+   字段与值的对应关系不变（每格仍带自己的小标签）。 */
+@media (max-width: 720px) {
+  #nodeBody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 12px; row-gap: 3px;
+    align-items: center;
+  }
+  #nodeBody td {
+    display: flex; align-items: center; gap: 6px;
+    padding: 0 !important; border: 0;
+    min-width: 0;
+  }
+  #nodeBody td::before {
+    flex: 0 0 auto; width: auto; min-width: 30px;
+    font-size: 11px; color: var(--text-faint);
+  }
+  #nodeBody td[data-label="节点"] {
+    grid-column: 1 / -1; grid-row: 1;
+    display: block; padding-right: 34px !important;
+  }
+  #nodeBody td[data-label="节点"]::before { display: none; }
+  #nodeBody td.cb {
+    grid-column: 2; grid-row: 1; justify-self: end; align-self: start;
+    margin-top: 2px;
+  }
+  #nodeBody td[data-label="协议"] { grid-column: 1; grid-row: 2; }
+  #nodeBody td[data-label="国家"] { grid-column: 2; grid-row: 2; }
+  #nodeBody td[data-label="延迟"] { grid-column: 1; grid-row: 3; }
+  #nodeBody td[data-label="速度"] { grid-column: 2; grid-row: 3; }
+  #nodeBody td[data-label="评分"] { grid-column: 1; grid-row: 4; }
+  #nodeBody td[data-label="状态"] { grid-column: 2; grid-row: 4; }
+  #nodeBody td[data-label="操作"] { grid-column: 1 / -1; grid-row: 5; }
+  #nodeBody td[data-label="操作"]::before { display: none; }
+  #nodeBody td[data-label="评分"] .score-bar { flex: 1 1 auto; }
+  #nodeBody td[data-label="评分"] .score-track { width: 100%; }
+}

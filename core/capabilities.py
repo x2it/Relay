@@ -130,6 +130,20 @@ def validate(schema: Dict[str, Any], args: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+
+def _panel_args(cap) -> Dict[str, Any]:
+    """面板自动渲染时要带的默认参数。
+
+    没有它，需要必需参数的能力（如 relay.fetch 要 url）会被面板以空参调用，
+    直接 400，界面留一张空白卡片——那是最难发现的假功能。
+    """
+    props = (getattr(cap, "schema", None) or {}).get("properties") or {}
+    out: Dict[str, Any] = {}
+    for key, spec in props.items():
+        if isinstance(spec, dict) and "default" in spec:
+            out[key] = spec["default"]
+    return out
+
 class Registry:
     def __init__(self) -> None:
         self._items: Dict[str, Capability] = {}
@@ -177,7 +191,7 @@ class Registry:
             "schema": "relay.ui.v1",
             "generated_at": int(time.time()),
             "panels": [{"capability": c.id, "title": c.title, "desc": c.desc,
-                        "blocks": c.ui or []} for c in caps if c.ui],
+                        "blocks": c.ui or [], "args": _panel_args(c)} for c in caps if c.ui],
             "items": [c.to_dict() for c in caps],
         }
 

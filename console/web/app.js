@@ -258,6 +258,21 @@ function requestCredential() {
   return gatePromise;
 }
 
+// 错误信封有两种：/ui/api/* 走 {error:"code", detail:"人话"}，
+// /ui/api/v1/* 走 {error:{code,message,detail}}。后者以前只读 data.detail，
+// 于是 409 的用户提示变成干巴巴的「HTTP 409」——机器码当成人话丢给用户。
+function errorText(data, status) {
+  if (data && data.error && typeof data.error === 'object') {
+    const e = data.error;
+    return [e.message, e.detail].filter(Boolean).join(' · ') || e.code || `HTTP ${status}`;
+  }
+  if (data && typeof data.detail === 'string' && data.detail.trim()) return data.detail;
+  if (data && typeof data.message === 'string' && data.message.trim()) return data.message;
+  if (data && typeof data.error === 'string') return data.detail || data.error;
+  if (typeof data === 'string' && data.trim()) return data.trim().slice(0, 200);
+  return `HTTP ${status}`;
+}
+
 async function api(path, opts = {}, retried = false) {
   const init = { method: opts.method || 'GET', headers: {} };
   if (opts.body !== undefined) {
@@ -276,8 +291,7 @@ async function api(path, opts = {}, retried = false) {
     if (t) return api(path, opts, true);
   }
   if (!res.ok) {
-    const detail = data && data.detail ? data.detail : (typeof data === 'string' ? data : `HTTP ${res.status}`);
-    const err = new Error(detail);
+    const err = new Error(errorText(data, res.status));
     err.status = res.status;
     err.data = data;
     throw err;
@@ -388,16 +402,19 @@ async function loadState() {
   const c = state.counts;
   $('#sTotal').textContent = c.total ?? '—';
   $('#sTotalFoot').textContent = c.total ? `${(c.by_proto && Object.keys(c.by_proto).length) || 0} 种协议` : '还没有节点';
+  // 「可连通」与「能开 HTTPS」必须分开叫：两张卡以前都叫「可用」，
+  // 同屏出现 36 与 29 两个数，用户没法知道差在哪。
   $('#sAlive').innerHTML = `${c.alive ?? '—'}<small>/ ${c.total ?? 0}</small>`;
-  $('#sAliveFoot').textContent = c.alive_rate != null ? `可用率 ${c.alive_rate}%` : '';
+  $('#sAliveFoot').textContent = c.alive_rate != null
+    ? `连通率 ${c.alive_rate}%${c.http_only ? ` · 仅 HTTP ${c.http_only}` : ''}` : '';
   $('#sLat').innerHTML = c.avg_latency ? `${c.avg_latency}<small>ms</small>` : '—';
-  $('#sLatFoot').textContent = c.alive ? '可用节点平均延迟' : '先验证一批节点';
+  $('#sLatFoot').textContent = c.alive ? '可连通节点平均延迟' : '先验证一批节点';
   $('#sHttps').innerHTML = `${c.https ?? '—'}<small>个</small>`;
   // 「可用」是内部口径：能对 www.google.com:443 建 CONNECT 隧道。
   // 用户两次追问过它是不是「能打开任意指定网页」，所以脚下的解释常驻，不再只在有数时才出现。
   $('#sHttpsFoot').textContent = c.https
-    ? '能建 HTTPS 隧道（以 Google 为例）'
-    : c.total && c.untested < c.total ? '没有节点能开 HTTPS 站点' : '能建 HTTPS 隧道才算可用';
+    ? '隧道通且证书可信（以 Google 为例）' + (c.unsafe ? ` · 证书异常 ${c.unsafe}` : '')
+    : c.total && c.untested < c.total ? '没有节点能开 HTTPS 站点' : '隧道通且证书可信才算可用';
   const snapBtn = $('#btnSnapshot');
   if (snapBtn) {
     snapBtn.hidden = !(c.snapshot_count > 0);
@@ -1103,7 +1120,7 @@ function bind() {
         loadState();
       }, 1200);
     } catch (e) {
-      toast(e.status === 409 ? '独立调试模式不支持抓取，请在 Relay 主程序里打开控制台' : '启动失败：' + e.message, 'bad');
+      toast('启动失败：' + e.message, 'bad');
     }
   };
   const bq = $('#btnQuick');
@@ -1514,8 +1531,13 @@ async function loadExtensions() {
         <span class="cap-surfaces">${(c.surfaces || []).map(x => `<i>${esc(x)}</i>`).join('')}</span>
       </div>`).join('');
     const panels = manifest.panels || [];
-    const results = await Promise.all(panels.map(p =>
-      api(`/ui/api/v1/call/${encodeURIComponent(p.capability)}`).catch(() => null)));
+    // 面板自带默认参数（manifest 的 args）：不带参调用会让「需要 url」这类能力
+    // 直接 400，界面上只剩一张空白卡片。
+    const results = await Promise.all(panels.map(p => {
+      const qs = new URLSearchParams(p.args || {}).toString();
+      return api(`/ui/api/v1/call/${encodeURIComponent(p.capability)}${qs ? '?' + qs : ''}`)
+        .catch(() => null);
+    }));
     $('#capPanels').innerHTML = panels.map((p, i) => `
       <div class="card">
         <div class="card-head"><h3>${esc(p.title)}</h3><span class="hint">${esc(p.desc || '')}</span>

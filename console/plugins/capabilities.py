@@ -252,7 +252,9 @@ def apply(ctx, config):
         id="relay.fetch", title="经节点取网页", desc="经当前出口取回网页正文，用于受限站点与无浏览器场景",
         kind="query", handler=cap_fetch,
         schema={"type": "object", "required": ["url"],
-                "properties": {"url": {"type": "string"},
+                # default 是给「扩展」页面板用的：面板会按默认参数自动渲染一次，
+                # 没有默认值就会 400，用户看到的是一张空白卡（等于假面板）。
+                "properties": {"url": {"type": "string", "default": "https://example.com/"},
                                "format": {"type": "string", "enum": ["json", "text"]}}},
         surfaces=("http", "cli", "mcp", "ui"),
         annotations={"readOnlyHint": True, "destructiveHint": False,

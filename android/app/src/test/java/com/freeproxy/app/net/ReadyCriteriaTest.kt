@@ -86,4 +86,26 @@ class ReadyCriteriaTest {
         )
         assertFalse(tooSlow.meetsBar(bar))
     }
+
+    @Test
+    fun failStreakDisqualifiesEvenIfFast() {
+        // 失败次数到门槛的节点不再入选：200ms 但反复连不上，只会让「已连接」变成反复掉线
+        val bar = ReadyBar(maxFail = 5)
+        val flaky = ProxyInfo(
+            host = "1.2.3.4", port = 443, type = ProxyType.VLESS,
+            latencyMs = 200, downloadKbps = 900,
+            validGoogle = true, failCount = 5,
+        )
+        assertTrue(flaky.reaches(bar))
+        assertFalse(flaky.meetsBar(bar))
+        assertTrue(flaky.copy(failCount = 4).meetsBar(bar))
+    }
+
+    @Test
+    fun describeMentionsEveryGate() {
+        val text = ReadyBar(site = TargetSite.GOOGLE, maxFail = 7).describe()
+        assertTrue(text.contains("延迟"))
+        assertTrue(text.contains("速度"))
+        assertTrue(text.contains("失败 ≥ 7"))
+    }
 }

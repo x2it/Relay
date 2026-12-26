@@ -167,7 +167,7 @@ class RoutingDialog(_PrefsDialog):
         self.max_lat_var = tk.StringVar(value=str(s.get("max_latency_ms", 3000)))
         self.min_spd_var = tk.StringVar(value=str(s.get("min_speed_kbps", 0)))
         self.auto_var = tk.IntVar(value=1 if s.get("auto_switch", True) else 0)
-        self._field("最大延迟 (ms)", self.max_lat_var)
+        self._field("延迟上限 (ms)", self.max_lat_var)
         self._field("速度下限 (KB/s)", self.min_spd_var)
         tk.Checkbutton(g, text="出口失效时自动切换", variable=self.auto_var,
                        bg=theme.COLOR_BG, fg=theme.COLOR_TEXT, font=(FONT_FAMILY, FONT_SIZE),

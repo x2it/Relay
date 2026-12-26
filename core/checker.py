@@ -85,14 +85,21 @@ def _recv_exact(sock, n: int) -> bytes:
     return data
 
 
-def _tls_verdict(sock, host: str, timeout: int = 10) -> tuple:
-    """在已建好的隧道上做「会校验证书」的 TLS，返回 (收到数据, 证书状态, 说明)。
+def _tls_verdict(sock, host: str, timeout: int = 10,
+                 meta: Optional[Dict] = None) -> tuple:
+    """在已建好的隧道上做「会校验证书」的 TLS，返回 (握手成功, 证书状态, 说明)。
 
     这里绝不能再用 CERT_NONE：判据一旦不校验证书，MITM 节点就会被算成「可用」，
     用户点开就是一屏红色告警——正是「免费池里的不安全节点」这件事本身。
+
+    「慢」不等于「不通」：握手一旦成功、证书一旦可信，这条链路就已经能满足
+    「浏览器能打开目标站」的定义。以前把「随后读到 body 字节」也算进判据，
+    慢节点（握手 3s、首字节 8s）就被判成不可用，而它其实能用；现在 body 只当
+    连通性的旁证，读超时不再翻转结论。握手耗时单独放进 meta，供延迟口径使用。
     """
     import ssl
     ctx = ssl.create_default_context()          # 默认就校验链 + 主机名
+    t0 = time.time()
     try:
         tls = ctx.wrap_socket(sock, server_hostname=host)
     except ssl.SSLCertVerificationError as exc:
@@ -107,6 +114,8 @@ def _tls_verdict(sock, host: str, timeout: int = 10) -> tuple:
         except Exception:
             pass
         return False, CERT_UNKNOWN, ""
+    if meta is not None:
+        meta["handshake_ms"] = int((time.time() - t0) * 1000)
     data = b""
     try:
         tls.settimeout(timeout)
@@ -124,7 +133,7 @@ def _tls_verdict(sock, host: str, timeout: int = 10) -> tuple:
             tls.close()
         except Exception:
             pass
-    return (len(data) > 0), CERT_OK, ""
+    return True, CERT_OK, ""
 
 
 def _open_tunnel(proxy: Dict, target_host: str, target_port: int, timeout: int):
@@ -214,8 +223,13 @@ def _test_connect_tunnel(proxy: Dict, target_host: str = "www.google.com",
     s = _open_tunnel(proxy, target_host, target_port, timeout)
     if s is None:
         return False, int((time.time() - t0) * 1000), CERT_UNKNOWN, ""
-    ok, cert, detail = _tls_verdict(s, target_host, timeout)
-    return ok, int((time.time() - t0) * 1000), cert, detail
+    connect_ms = int((time.time() - t0) * 1000)
+    meta: Dict = {}
+    ok, cert, detail = _tls_verdict(s, target_host, timeout, meta=meta)
+    # 延迟只算「建隧道 + 握手」，不把随后读 body 的时间算进去：
+    # 否则首字节慢的节点会被自己的读超时抬成高延迟，再被延迟上限淘汰一遍。
+    latency = connect_ms + int(meta.get("handshake_ms") or 0)
+    return ok, latency, cert, detail
 
 
 def _mark_cert(proxy: Dict, cert: str, detail: str = "") -> None:

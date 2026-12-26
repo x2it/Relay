@@ -135,10 +135,18 @@ data class ProxyInfo(
     /**
      * 是否可尝试连接。
      * 奥卡姆剃刀：用户已选中的代理视为可用——选择即意图，不再用历史失败次数拦截；
-     * 未选中的代理保持 failCount<5 的弱过滤，仅用于列表筛选展示。
+     * 未选中的代理按失败次数做弱过滤，阈值就是设置里的「最大失败次数」。
+     *
+     * 以前这里写死 5：用户把「最大失败次数」改成 8，选路按 8 走、这一层仍按 5 拦，
+     * 同一个设置在两处各有一套阈值，界面上的数字就成了摆设。
      */
-    fun isUsable(): Boolean =
-        host.isNotBlank() && port in 1..65535 && (failCount < 5 || selected)
+    fun isUsable(failLimit: Int = DEFAULT_FAIL_LIMIT): Boolean =
+        host.isNotBlank() && port in 1..65535 && (failCount < failLimit || selected)
+
+    companion object {
+        /** 「最大失败次数」的出厂值，与 ReadyBar.DEFAULT_MAX_FAIL 保持一致 */
+        const val DEFAULT_FAIL_LIMIT = 5
+    }
 
     /**
      * 浏览器可用 = 能建 HTTPS 隧道（与桌面 `core.store.usable`、Web「HTTPS 可用」同义）。

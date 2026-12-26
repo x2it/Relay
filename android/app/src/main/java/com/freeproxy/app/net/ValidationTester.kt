@@ -22,6 +22,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLHandshakeException
 
 /**
@@ -86,6 +87,9 @@ class ValidationTester(
         private const val FACEBOOK_COM = "https://www.facebook.com/"
         /** 测速采样字节数：够算出稳定速率，又不会为测速本身消耗过多流量。 */
         private const val SPEED_SAMPLE_BYTES = 256 * 1024
+
+        /** 判定「真的把目标站内容搬回来了」的最小字节数（约一个首屏的头部+首段）。 */
+        private const val MIN_REACH_BYTES = 2048
 
         /**
          * 单节点探测硬超时：只覆盖真实探测阶段（拿到内核锁之后），
@@ -455,7 +459,18 @@ class ValidationTester(
         probePort: Int? = null,
     ): ValResult = withContext(Dispatchers.IO) {
         val raw = runCatching {
-            val client = OkHttpFactory.clientWithProxy(baseClient, p, timeoutMs, probePort = probePort)
+            // callTimeout 必须摘掉，只留 connect/read 超时（每个读写动作 timeoutMs）。
+            //
+            // 以前 callTimeout 也是 timeoutMs：这个请求要读满 256KB 才能算出速度，
+            // 于是「读完一屏」也被塞进同一个 8 秒预算——低于约 32KB/s 的节点会在
+            // 读 body 阶段耗尽 callTimeout，被记成「超时/不可用」，可它的页面其实
+            // 打得开。慢和不通是两件事：慢要落到速度上，由「速度下限」淘汰；
+            // 只有真的读不到首屏字节才算不通。
+            val client = OkHttpFactory
+                .clientWithProxy(baseClient, p, timeoutMs, probePort = probePort)
+                .newBuilder()
+                .callTimeout(0, TimeUnit.MILLISECONDS)
+                .build()
             val req = Request.Builder().url(url)
                 .header("User-Agent", UA)
                 .header("Cache-Control", "no-cache")
@@ -475,23 +490,34 @@ class ValidationTester(
                 var total = 0
                 var firstByteAt = 0L
                 val tRead = System.currentTimeMillis()
-                resp.body?.byteStream()?.use { ins ->
-                    var n: Int
-                    while (total < buf.size) {
-                        n = ins.read(buf, total, buf.size - total)
-                        if (n <= 0) break
-                        if (firstByteAt == 0L) firstByteAt = System.currentTimeMillis()
-                        total += n
+                // 读到一半失败（慢节点读超时、对端提前断开）不算不通：
+                // 首屏字节已经到了，就足以证明这条隧道真的把目标站的内容搬回来了。
+                var readError: Throwable? = null
+                runCatching {
+                    resp.body?.byteStream()?.use { ins ->
+                        var n: Int
+                        while (total < buf.size) {
+                            n = ins.read(buf, total, buf.size - total)
+                            if (n <= 0) break
+                            if (firstByteAt == 0L) firstByteAt = System.currentTimeMillis()
+                            total += n
+                        }
                     }
-                }
+                }.onFailure { readError = it }
                 val readSec = ((System.currentTimeMillis() - (if (firstByteAt > 0L) firstByteAt else tRead))
                     .coerceAtLeast(1L)) / 1000.0
                 val kbps = if (total > 0 && readSec > 0) ((total / 1024.0) / readSec).toLong() else 0L
-                val ok = codeOk && total >= 2048
+                val ok = codeOk && total >= MIN_REACH_BYTES
                 ValResult(
                     ok = ok, okL3 = ok, okTarget = ok, targetKey = if (ok) targetKey else null,
                     latencyMs = latency, downloadKbps = kbps,
-                    failReason = if (ok) null else if (!codeOk) "code:${resp.code}" else "unknown",
+                    // 通了但读数被截断：把原因留在说明里，别伪装成完好无损
+                    failReason = when {
+                        ok -> null
+                        !codeOk -> "code:${resp.code}"
+                        readError != null -> normalize(readError!!)
+                        else -> "unknown"
+                    },
                     httpsTunnel = ok,
                 )
             }

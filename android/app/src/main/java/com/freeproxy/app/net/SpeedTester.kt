@@ -90,7 +90,14 @@ class SpeedTester(
         probePort: Int?,
     ): TestResult = withContext(Dispatchers.IO) {
         runCatching {
-            val client = OkHttpFactory.clientWithProxy(baseClient, p, timeoutMs, probePort = probePort)
+            // 测速同样摘掉 callTimeout：这里的目的就是量「读完 N 字节要多久」，
+            // 把整段下载也套进 timeoutMs 会让慢节点直接报超时、测不出真实速率。
+            // 单次读超时仍是 timeoutMs（卡死照样断），外层另有硬超时兜底。
+            val client = OkHttpFactory
+                .clientWithProxy(baseClient, p, timeoutMs, probePort = probePort)
+                .newBuilder()
+                .callTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .build()
             val req = Request.Builder().url(targetUrl)
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36 Relay/1.0")
                 .header("Cache-Control", "no-cache")
@@ -107,15 +114,20 @@ class SpeedTester(
                 if (body != null) {
                     val contentLength = body.contentLength()
                     val t1 = System.currentTimeMillis()
-                    val read = body.byteStream().use { input ->
-                        val buf = ByteArray(8192)
-                        var total = 0L
-                        var n: Int
-                        while (run { n = input.read(buf); n != -1 } && total < downloadMaxBytes) {
-                            total += n
+                    // 读到一半断流/读超时：已读字节仍然算数，按已读量算速率，
+                    // 而不是把整条测速判失败——慢节点最需要的正是这个数字。
+                    var partial = 0L
+                    runCatching {
+                        body.byteStream().use { input ->
+                            val buf = ByteArray(8192)
+                            var n = input.read(buf)
+                            while (n != -1 && partial < downloadMaxBytes) {
+                                partial += n
+                                n = input.read(buf)
+                            }
                         }
-                        total
                     }
+                    val read = partial
                     val elapsed = (System.currentTimeMillis() - t1).coerceAtLeast(1L)
                     val sizeToUse = if (contentLength in 1..downloadMaxBytes) contentLength else read
                     // (size KB) / (elapsed s)

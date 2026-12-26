@@ -17,6 +17,7 @@ import com.freeproxy.app.net.ValResult
 import com.freeproxy.app.net.ValidationTester
 import com.freeproxy.app.net.ReadyBar
 import com.freeproxy.app.net.ReadyFinder
+import com.freeproxy.app.net.meetsBar
 import com.freeproxy.app.net.TargetSite
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,9 @@ import kotlin.math.max
 // 新增筛选/排序枚举
 // ========================================================================
 enum class SortKey { COMPOSITE, LATENCY, SPEED, NEWEST, NAME }
+
+/** 列表重排的四项产物：过滤结果 + 三个计数（可用 / 仅 HTTP / 达标）。 */
+private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
 enum class QuickChip { ALL, USABLE_L2, HTTP_ONLY, UNTESTED, GOOGLE, GITHUB, FACEBOOK }
 
@@ -75,6 +79,10 @@ data class ProxyListState(
     val usable: Int = 0,
     /** 仅 HTTP：能连、能代理明文，但建不了 HTTPS 隧道 */
     val httpOnly: Int = 0,
+    /** 达标：满足「够用标准」（目标站点可达 + 延迟/速度/失败次数门槛），可直接选路 */
+    val qualified: Int = 0,
+    /** 当前生效的「最大失败次数」：行样式与可选中状态都要跟它一致 */
+    val failLimit: Int = com.freeproxy.app.data.model.ProxyInfo.DEFAULT_FAIL_LIMIT,
     /** 当前已渲染条数（分页），避免数万条一次性进 LazyColumn */
     val shown: Int = 0,
     /** 列表是否还有更多可加载 */
@@ -118,6 +126,9 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
     private val pageSize = MutableStateFlow(PAGE_STEP)
     private val lockedId = MutableStateFlow(0L)
 
+    /** 「够用标准」的实时投影：让列表能显示「达标」条数与筛选同源，不必每次去读盘 */
+    private val readyBar = MutableStateFlow(ReadyBar())
+
     // combine: 保持原 args 0..8 解包风格不变，追加状态字段 (9..17)
     @Suppress("UNCHECKED_CAST")
     val state: StateFlow<ProxyListState> =
@@ -128,7 +139,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
             repo.observeAll().debounce(120),
             sortKey, activeChips, countries,
             scanStage, scanAlive, scanCanCancel, scanHasMore, scanNotice,
-            pageSize, repo.observeCount(), lockedId,
+            pageSize, repo.observeCount(), lockedId, readyBar,
         ) { args ->
             val bs = args[0] as Boolean
             val pt = args[1] as String?
@@ -150,10 +161,11 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
             val page = args[17] as Int
             val dbc = args[18] as Int
             val locked = args[19] as Long
+            val barNow = args[20] as ReadyBar
 
             // 过滤 + 排序可能涉及数万条，放到 Default 调度器，避免阻塞主线程造成卡顿/假死；
             // 单次重排异常只记录日志并回退空列表，绝不冒泡到 StateFlow 收集端导致闪退。
-            val (filtered, usable, httpOnly) = runCatching {
+            val (filtered, usable, httpOnly, qualified) = runCatching {
                 withContext(Dispatchers.Default) {
                     val cntrsUpper = cntrs.map { it.uppercase() }.toSet()
                     val full = all.asSequence()
@@ -175,11 +187,13 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                         .toList()
                     val usableNow = full.count { it.tunnelReady() }
                     val httpOnlyNow = full.count { it.httpOnly() }
-                    Triple(full, usableNow, httpOnlyNow)
+                    val normalizedBar = barNow.normalized()
+                    val qualifiedNow = full.count { it.meetsBar(normalizedBar) }
+                    Quad(full, usableNow, httpOnlyNow, qualifiedNow)
                 }
             }.getOrElse { t ->
                 com.freeproxy.app.CrashLog.write(appCtx, "列表重排", t)
-                Triple(emptyList<ProxyInfo>(), 0, 0)
+                Quad(emptyList<ProxyInfo>(), 0, 0, 0)
             }
             val measured = when (sk) {
                 SortKey.LATENCY -> filtered.count { it.latencyMs != null }
@@ -203,6 +217,8 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 stage = stg, alive = alv, canCancel = cancelable,
                 hasMore = more, notice = note,
                 total = filtered.size, usable = usable, httpOnly = httpOnly,
+                qualified = qualified,
+                failLimit = barNow.maxFail,
                 sortHint = hint,
                 shown = visible.size, hasMoreItems = filtered.size > visible.size,
                 dbCount = dbc,
@@ -214,6 +230,9 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         }.stateIn(viewModelScope, SharingStarted.Eagerly, ProxyListState())
 
     init {
+        viewModelScope.launch {
+            prefs.readyBar.collect { readyBar.value = it }
+        }
         viewModelScope.launch {
             prefs.lockedProxyId.collect { lockedId.value = it }
         }
@@ -494,7 +513,8 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
             maxLatencyMs = readOnce(prefs.readyMaxLatencyMs, 1500).toLong(),
             minKbps = readOnce(prefs.readyMinKbps, 200).toLong(),
             needCount = readOnce(prefs.readyNeedCount, 2),
-        )
+            maxFail = readOnce(prefs.maxFail, 5),
+        ).normalized()
     }
 
     fun findReady() = launchTask("一键找可用") {
@@ -667,10 +687,14 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         val timeout = readOnce(prefs.testTimeoutMs, DEFAULT_TIMEOUT_MS)
         val levels = setOf(ValLevel.L1_TCP, ValLevel.L2_HTTP, ValLevel.L3_HTTPS_GOOGLE)
         val concurrency = readOnce(prefs.validationConcurrency, DEFAULT_CONCURRENCY).coerceIn(1, 32)
+        // 目标站点必须跟「够用标准」同源：以前这里固定打 google.com，
+        // 用户明明选了 Facebook / X / 自定义，验证结果写的还是「google 可达」，
+        // 于是「按我选的标准测」这件事在界面上是假的。
+        val bar = currentBar()
 
         scanStage.value = "探测"
         progressPct.value = 0
-        progressText.value = "正在验证当前列表 0/${list.size}"
+        progressText.value = "正在验证当前列表 0/${list.size} · ${bar.site.label}"
 
         var completed = 0
         val progressStep = (list.size * 0.05).toInt().coerceAtLeast(4)
@@ -682,7 +706,19 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                         testing.update { it + p.id }
                         try {
                             // validate 内置探测硬超时并保证返回 ValResult，结果必写回
-                            val r = validationTester.validate(p, levels, timeout)
+                            var r = validationTester.validate(
+                                p, levels, timeout,
+                                targetUrl = bar.targetUrl, targetKey = bar.targetKey,
+                            )
+                            // 与分批探测同口径：隧道通的节点顺手补跑 L4，
+                            // 让 GitHub / Facebook 的能力位也随这次验证更新，
+                            // 而不是只有 Google 一列有数据、站点筛选形同虚设。
+                            if (r.ok && r.okL3 && ValLevel.L4_SITES !in levels) {
+                                val l4 = validationTester.validate(
+                                    p, setOf(ValLevel.L4_SITES), timeout,
+                                )
+                                r = r.copy(okGithub = l4.okGithub, okFb = l4.okFb)
+                            }
                             repo.updateValidation(p.id, r)
                         } finally {
                             testing.update { it - p.id }
@@ -697,7 +733,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 completed++
                 if (completed % progressStep == 0 || completed == list.size) {
                     progressPct.value = (completed * 100 / list.size.coerceAtLeast(1)).coerceAtMost(100)
-                    progressText.value = "正在验证当前列表 $completed/${list.size}"
+                    progressText.value = "正在验证当前列表 $completed/${list.size} · ${bar.site.label}"
                 }
             }
         }

@@ -52,7 +52,29 @@ class LocalHttpProxyServer(
     private val bindHost: String = "127.0.0.1",
     private val startPort: Int = 8080,
     private val endPort: Int = 8099,
+    /** 上游连接超时（毫秒）来自设置里的「连接超时」，由调用方每次传入当前值 */
+    private val connectTimeoutMs: () -> Int = { 10_000 },
 ) : Closeable {
+
+    /**
+     * 上游连接/读超时：设置项「连接超时」的消费点。
+     *
+     * 代理请求是高频路径，不能每来一个请求就去读一次 DataStore，
+     * 所以值缓存 30 秒——用户改完设置最多半分钟后生效，开销可忽略。
+     */
+    @Volatile private var cachedTimeout: Int = 0
+    @Volatile private var cachedAt: Long = 0L
+
+    private val upstreamTimeout: Int
+        get() {
+            val now = System.currentTimeMillis()
+            val hit = cachedTimeout
+            if (hit != 0 && now - cachedAt < 30_000L) return hit
+            val v = runCatching { connectTimeoutMs() }.getOrDefault(10_000).coerceIn(1_000, 60_000)
+            cachedTimeout = v
+            cachedAt = now
+            return v
+        }
 
     @Volatile
     var localPort: Int = 0
@@ -258,13 +280,13 @@ class LocalHttpProxyServer(
         runCatching {
             val proxy = selected
             val client0: OkHttpClient = if (proxy != null) {
-                OkHttpFactory.clientWithProxy(baseOkHttp, proxy, timeoutMs = 20_000)
+                OkHttpFactory.clientWithProxy(baseOkHttp, proxy, timeoutMs = upstreamTimeout)
             } else {
                 // 无代理：直接本机 netClient（带短超时的副本）
                 baseOkHttp.newBuilder()
-                    .connectTimeout(20_000, java.util.concurrent.TimeUnit.MILLISECONDS)
-                    .readTimeout(20_000, java.util.concurrent.TimeUnit.MILLISECONDS)
-                    .writeTimeout(20_000, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .connectTimeout(upstreamTimeout.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .readTimeout(upstreamTimeout.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .writeTimeout(upstreamTimeout.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
                     .build()
             }
 
@@ -350,7 +372,7 @@ class LocalHttpProxyServer(
         val out = client.getOutputStream()
         runCatching {
             val upstream: Socket = if (proxy != null) {
-                connectUpstreamProxy(proxy, hostPort, timeoutMs = 10_000)
+                connectUpstreamProxy(proxy, hostPort, timeoutMs = upstreamTimeout)
             } else {
                 // 没选代理：直接直连
                 val (host, port) = splitHostPort(hostPort)

@@ -210,6 +210,13 @@ fun SettingsScreen(
                 color = Bad,
                 onChange = vm::setMaxFail,
             )
+            Text(
+                "检测超时＝单次探测的连接与读取上限；连接超时＝本地代理与切换节点时等上游建连的" +
+                    "上限；最大失败次数＝失败累计到它就不再选它，也是「清理失效」的删除线",
+                fontSize = 11.sp,
+                color = OnSurfaceMute,
+                modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 6.dp),
+            )
             TSwitch(
                 label = "断线自动重连",
                 sub = "意外断开后自动重连（2s/4s/8s 退避，最多 3 次）",
@@ -264,7 +271,7 @@ fun SettingsScreen(
                 onClick = { showUrlEdit = true },
             )
             Text(
-                "目标网址决定「能否使用」与测速口径；检测网址与它是同一项，不再重复设置",
+                "验证当前列表、找可用、测速都用这一个网址；它同时决定「能不能用」的判定口径",
                 fontSize = 11.sp,
                 color = OnSurfaceMute,
                 modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
@@ -288,7 +295,8 @@ fun SettingsScreen(
                 onChange = vm::setReadyMinKbps,
             )
             Text(
-                "实测速度低于下限的节点不可用；未测速不淘汰（网页小样测速波动大，速度同时用于可用节点排序）",
+                "延迟上限、速度下限、失败次数只决定「达标」——节点页的「可用」只要求隧道通且证书可信；" +
+                    "达标节点才会被选作出口。未测速不淘汰（网页小样测速波动大，速度同时参与排序）",
                 fontSize = 11.sp,
                 color = OnSurfaceMute,
                 modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 2.dp),

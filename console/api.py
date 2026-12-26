@@ -332,8 +332,12 @@ class Pool:
     def stats(self) -> Dict[str, Any]:
         nodes = self.all()
         total = len(nodes)
+        # 统计口径只认 core.store.tally：以前这里自己写了一份 sum(https_ok)，
+        # 于是「证书被换掉」的节点计进了「能开 HTTPS」，用户点开浏览器就是一屏告警。
+        # 桌面、安卓、Web、CLI 四端必须同一份口径，界面只做展示。
+        from core import store as _store
+        counts = _store.tally(nodes)
         alive = [p for p in nodes if p.get("alive")]
-        https = [p for p in alive if p.get("https_ok")]
         measured = [p for p in alive if p.get("latency_ms")]
         by_proto: Dict[str, int] = {}
         by_country: Dict[str, int] = {}
@@ -344,7 +348,12 @@ class Pool:
         ret = {
             "total": total,
             "alive": len(alive),
-            "https": len(https),
+            # https 是对外沿用的字段名，值等于「可用」（HTTPS 隧道通 + 证书可信）
+            "https": counts["usable"],
+            "usable": counts["usable"],
+            "http_only": counts["http_only"],
+            "unsafe": counts["unsafe"],
+            "unknown": counts["unknown"],
             "untested": len([p for p in nodes if not p.get("last_check")]),
             "alive_rate": round(len(alive) / total * 100, 1) if total else 0.0,
             "avg_latency": int(sum(p.get("latency_ms") or 0 for p in measured) / len(measured))

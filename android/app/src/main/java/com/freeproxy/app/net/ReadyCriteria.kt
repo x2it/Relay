@@ -30,7 +30,7 @@ enum class TargetSite(val id: String, val label: String, val defaultUrl: String)
  *
  * 默认值必须为「能正常访问 Google」预设好，用户不需要填任何参数：
  * - 目标站点默认 Google；
- * - 延迟上限 1500ms —— 网页首屏可接受，超过即视为不够用；
+ * - 延迟上限 3000ms —— 与桌面「最大延迟」同值，两端看到的是同一个数；
  * - 速度下限 200 KB/s —— **实测参考线**：已测速且明显低于该值的节点淘汰，
  *   未测速（网页小样测速噪声大）不淘汰，速度用于达标节点排序；
  * - 需要 2 个 —— 留一个冗余，失效时可直接切换不必重新搜寻。
@@ -41,6 +41,8 @@ data class ReadyBar(
     val maxLatencyMs: Long = DEFAULT_MAX_LATENCY_MS,
     val minKbps: Long = DEFAULT_MIN_KBPS,
     val needCount: Int = DEFAULT_NEED,
+    /** 失败次数上限：连续失败到这个数的节点不再进入选路（与「清理失效」同源）。 */
+    val maxFail: Int = DEFAULT_MAX_FAIL,
 ) {
     /** 实际检测网址：自定义站取用户输入，预设站取内置网址 */
     val targetUrl: String get() = if (site == TargetSite.CUSTOM) url.trim() else site.defaultUrl
@@ -55,6 +57,7 @@ data class ReadyBar(
         // 速度下限不允许被「归一化」成 0：0 会被误当成「不限」而放行实测慢节点
         minKbps = minKbps.coerceIn(1L, 100_000L),
         needCount = needCount.coerceIn(1, 20),
+        maxFail = maxFail.coerceIn(1, 50),
     )
 
     fun describe(): String = buildString {
@@ -62,12 +65,14 @@ data class ReadyBar(
         append(" · 延迟 ≤ ${maxLatencyMs}ms")
         append(" · 实测速度 ≥ ${minKbps}KB/s（未测速不淘汰）")
         append(" · 需要 $needCount 个")
+        append(" · 失败 ≥ $maxFail 次不选")
     }
 
     companion object {
-        const val DEFAULT_MAX_LATENCY_MS = 1500L
+        const val DEFAULT_MAX_LATENCY_MS = 3000L
         const val DEFAULT_MIN_KBPS = 200L
         const val DEFAULT_NEED = 2
+        const val DEFAULT_MAX_FAIL = ProxyInfo.DEFAULT_FAIL_LIMIT
 
         fun hostOf(url: String): String = runCatching {
             java.net.URI(url).host
@@ -99,6 +104,9 @@ fun ProxyInfo.reaches(bar: ReadyBar): Boolean {
  */
 fun ProxyInfo.meetsBar(bar: ReadyBar): Boolean {
     if (!reaches(bar)) return false
+    // 反复失败过的节点不再入选：失败是比延迟更强的信号，一个 200ms 但连不上的节点
+    // 只会让「已连接」变成反复掉线。阈值就是设置里的「最大失败次数」。
+    if (failCount >= bar.maxFail) return false
     val lat = latencyMs ?: return false
     if (lat > bar.maxLatencyMs) return false
     val kbps = downloadKbps

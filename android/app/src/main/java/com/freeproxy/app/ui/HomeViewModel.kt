@@ -138,7 +138,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             runCatching {
                 val all = repo.observeAll().first()
                 if (all.none { it.selected }) {
-                    val firstUsable = all.firstOrNull { it.isUsable() }
+                    val firstUsable = all.firstOrNull { it.isUsable(failLimitNow) }
                     if (firstUsable != null) repo.setSelected(firstUsable.id)
                 }
             }.onFailure { t ->
@@ -292,7 +292,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     return ToggleOutcome.AutoPicking
                 }
                 val p = selected
-                if (p == null || !p.isUsable()) return ToggleOutcome.Invalid("请先在「节点」页选一个可用节点")
+                if (p == null || !p.isUsable(failLimitNow)) return ToggleOutcome.Invalid("请先在「节点」页选一个可用节点")
                 // 陈旧结论不能直接连。免费池节点常在几十分钟内失效，数据库里的
                 // 「可用」只是上一次的结论：直接连上去的结果就是截图里那样——
                 // 首页写着「隧道已连接 · 90ms」，浏览器/YouTube 全打不开，
@@ -337,6 +337,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         if (p.lastChecked <= 0L) return true
         return System.currentTimeMillis() - p.lastChecked > STALE_MS
     }
+
+    /** 「最大失败次数」的实时值：选路/连接前置判断都用它，避免各处各写一个 5 */
+    @Volatile
+    private var failLimitNow: Int = com.freeproxy.app.data.model.ProxyInfo.DEFAULT_FAIL_LIMIT
 
     companion object {
         /** 可用结论的有效期：超过就当场复测，而不是连上再等看门狗。 */
@@ -477,7 +481,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 锁定出口的连接：新鲜结论直接用，过期就只复测这一条 */
     private fun startLockedExit(p: ProxyInfo) {
-        if (!isStale(p) && p.isUsable()) {
+        if (!isStale(p) && p.isUsable(failLimitNow)) {
             startVpnNow(p)
             return
         }
@@ -504,7 +508,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun startVpnNow(p: ProxyInfo) {
-        if (!p.isUsable()) {
+        if (!p.isUsable(failLimitNow)) {
             log("代理不可用 ${p.display()}", LogLine.Level.ERR)
             return
         }
@@ -546,9 +550,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             stopVpn()
         }
         viewModelScope.launch {
-            // 等旧隧道真正释放（tun 关闭、状态机回落），再建新连接，避免 establish 撞车
+            // 等旧隧道真正释放（tun 关闭、状态机回落），再建新连接，避免 establish 撞车。
+            // 等待上限用设置里的「连接超时」：以前写死 4000，设置项只显示不生效。
+            val releaseWaitMs = runCatching {
+                appCtx.userPrefs.connectTimeoutMs.first()
+            }.getOrDefault(10_000).coerceIn(1_000, 30_000)
             var waited = 0
-            while (waited < 4000) {
+            while (waited < releaseWaitMs) {
                 val s = VpnStateManager.state.value.status
                 if (s != VpnStatus.CONNECTED && s != VpnStatus.CONNECTING && s != VpnStatus.DISCONNECTING) break
                 delay(150); waited += 150
@@ -585,8 +593,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             reconnectAttempts++
-            val waitMs = 2000L * reconnectAttempts
-            log("$reason，${waitMs / 1000}s 后自动重连（第 $reconnectAttempts/3 次）", LogLine.Level.WARN)
+            // 2s / 4s / 8s 指数退避——与设置页文案一致（以前是 2/4/6，文字对不上实现）
+            val waitMs = 2000L shl (reconnectAttempts - 1)
+            val totalAttempts = 3
+            log("$reason，${waitMs / 1000}s 后自动重连（第 $reconnectAttempts/$totalAttempts 次）", LogLine.Level.WARN)
             delay(waitMs)
             if (userRequestedStop) return@launch
             startVpn(p)
@@ -641,6 +651,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 val server = LocalHttpProxyServer(
                     baseOkHttp = appCtx.okhttp,
                     selected = selected,
+                    // 设置里的「连接超时」真正生效的地方：上游建连与普通请求都按它来
+                    connectTimeoutMs = {
+                        runCatching { kotlinx.coroutines.runBlocking {
+                            appCtx.userPrefs.connectTimeoutMs.first()
+                        } }.getOrDefault(10_000)
+                    },
                 )
                 localProxyServer = server
                 server.start(viewModelScope)
@@ -771,5 +787,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         startStatusLogger()
+        // 设置里的「最大失败次数」是选路与连接的前置门槛，随改随生效
+        viewModelScope.launch {
+            appCtx.userPrefs.maxFail.collect { failLimitNow = it.coerceIn(1, 50) }
+        }
     }
 }

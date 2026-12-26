@@ -83,7 +83,8 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
      * 切换「应用建议排除」开关：
      *   - 打开：把 SUGGESTED_EXCLUDED_PACKAGES 并入 excludedApps
      *   - 关闭：从 excludedApps 中移除所有 SUGGESTED_EXCLUDED_PACKAGES（自定义排除保留）
-     * 同时写入 suggestedExcludedChecked 字段。
+     * 开关状态由 excludedApps 反推（见 UserPreferences.suggestedExcludedChecked），
+     * 不再单独存一份布尔值——两份状态迟早对不上。
      */
     fun toggleSuggestedExcluded(checked: Boolean) = viewModelScope.launch {
         val now: Set<String> = try {
@@ -97,7 +98,6 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             now - SUGGESTED_EXCLUDED_PACKAGES.toSet()
         }
         prefs.setExcludedApps(updated)
-        prefs.setSuggestedExcludedChecked(checked)
     }
 
     /** 异步加载已安装应用列表 */
