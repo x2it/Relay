@@ -231,9 +231,10 @@ class MainWindow:
                             log_path=os.path.join(os.path.expanduser("~"), ".relay", "crash.log"))
         self.watchdog = None
         self._really_quit = False
-        # 关窗 = 退到后台继续加速；Ctrl+Q / 工具栏「退出」才是真退出
+        # 关窗 = 退到后台继续加速；顶栏「退出」/Ctrl+Q 才是真退出
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.bind("<Control-q>", lambda _e: self.quit_app())
+        self._hotkey = None
         root.bind("<Control-Q>", lambda _e: self.quit_app())
         self._busy = False
         self._check_cancel = threading.Event()  # 验证取消标志：点"取消验证"后 set
@@ -301,9 +302,11 @@ class MainWindow:
         for it in (self.nav_home, self.nav_list, self.nav_conf):
             it.pack(side="left", padx=6)
 
-        # 帮助（常驻，ghost 样式不抢戏但始终可见）
+        # 帮助 / 退出（常驻 ghost 样式，不抢戏但始终可见）
         RoundedButton(top, "帮助", command=self._open_help, kind="ghost").pack(
             side="right", padx=(6, 0), pady=9)
+        RoundedButton(top, "退出", command=self.quit_app, kind="ghost").pack(
+            side="right", padx=(2, 0), pady=9)
 
         # 紧急恢复（始终可见，小而醒目）
         RoundedButton(top, f"{Icon.RESTORE} 恢复", command=self._on_emergency_restore,
@@ -340,6 +343,8 @@ class MainWindow:
         self.status.set("count", "经代理 0")
 
         self._tick()
+        # 全局唤回热键：只在真的注册成功时存在，界面文案据此决定要不要提它
+        self.root.after(300, self._start_hotkey)
         # 主题变更事件：设置对话框切主题时让主窗口即时重绘
         self.root.bind("<<RelayThemeChanged>>", lambda e: self._reapply_theme())
 
@@ -2668,7 +2673,7 @@ class MainWindow:
                 t.focus_force()
                 t.lift()
                 return
-        HelpDialog(self.root)
+        HelpDialog(self.root, hotkey_label=(self._hotkey.label if getattr(self, "_hotkey", None) else ""))
     # ============ 站点级自动换出口 ============
     def _on_egress_fail(self, host: str):
         """代理线程回调：真实网络动作一律交回主线程，别把代理线程拖住。"""
@@ -3113,27 +3118,55 @@ class MainWindow:
         self.root.after(1000, self._tick)
 
     def on_close(self):
-        """关闭窗口 = 收进托盘继续加速，不是退出。真正退出走托盘菜单 / Ctrl+Q。"""
+        """关闭窗口 = 收进托盘继续加速，不是退出。真正退出走顶栏「退出」或 Ctrl+Q。"""
         if not getattr(self, "_really_quit", False):
             self._flush_session()      # 收进托盘前先记住界面位置，之后被强杀也不丢
             self._ensure_tray()
-            self.root.withdraw()
-            if self._tray is not None and self._tray._icon is not None:
-                self.status.set("keepalive", "已收进托盘继续加速，双击托盘图标可唤回")
+            if self._tray is not None and self._tray.is_up():
+                self.root.withdraw()
+                self.status.set("keepalive", "已收进托盘继续加速，双击托盘图标唤回")
                 self._tray.notify("已收进托盘，加速继续运行")
-            else:
-                self.status.set("keepalive", "已在后台继续加速（Ctrl+Q 退出）")
+                return
+            # 托盘没起来：绝不能 withdraw——那样窗口既不在屏幕、也不在任务栏，
+            # 用户只能杀进程。退一步最小化到任务栏，随时点得回来。
+            if getattr(self, "_tray", None) is not None:
+                self._tray.stop()
+                self._tray = None
             try:
-                from tkinter import messagebox as _mb
-                if self._tray is None and not getattr(self, "_told_background", False):
-                    # 没有托盘才需要弹窗说明；有托盘时只用托盘气泡，不打断用户
-                    self._told_background = True
-                    _mb.showinfo("Relay 仍在运行",
-                                 "窗口已收起，加速继续。\n按 Ctrl+Q 可彻底退出。")
+                self.root.iconify()
             except Exception:
                 pass
+            self.status.set("keepalive", "已最小化到任务栏，加速继续")
+            if not getattr(self, "_told_background", False):
+                self._told_background = True
+                try:
+                    from tkinter import messagebox as _mb
+                    _mb.showinfo("Relay 仍在运行",
+                                 "窗口已最小化到任务栏，加速继续。\n"
+                                 "要从任务栏点回来；退出请用工具栏「退出」。")
+                except Exception:
+                    pass
             return
         self.quit_app()
+
+    def _start_hotkey(self):
+        """注册全局唤回热键；注册不上就当没有，界面上不写这个键。"""
+        if getattr(self, "_hotkey", None) is not None:
+            return
+        from ui.hotkey import GlobalHotkey
+        hk = GlobalHotkey(lambda: self.root.after(0, self._toggle_from_hotkey))
+        if hk.start():
+            self._hotkey = hk
+
+    def _toggle_from_hotkey(self):
+        """Ctrl+Alt+R：窗口在托盘/最小化时唤回，在前台时收进托盘。"""
+        try:
+            if self.root.state() == "withdrawn" or self.root.state() == "iconic":
+                self.show_from_tray()
+            else:
+                self.on_close()
+        except Exception:
+            pass
 
     def _ensure_tray(self):
         """首次收起时创建托盘图标；无托盘环境则保持原来的后台行为。"""
@@ -3158,6 +3191,9 @@ class MainWindow:
     def quit_app(self):
         """真正退出：先停看门狗与代理（含恢复系统代理），再销毁窗口。"""
         self._really_quit = True
+        if getattr(self, "_hotkey", None) is not None:
+            self._hotkey.stop()
+            self._hotkey = None
         if getattr(self, "_tray", None) is not None:
             self._tray.stop()
             self._tray = None

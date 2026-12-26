@@ -71,6 +71,17 @@ class Tray:
             self.available = False
             return False
 
+    def is_up(self) -> bool:
+        """托盘图标是否真的在系统里。`run_detached()` 立刻返回不代表图标出来了：
+
+        Windows 上 backend 线程可能建窗口失败、或打包时漏了 pystray 的后端模块，
+        这时图标根本不存在。先把窗口收起来再看有没有落点，用户就再也找不回来。
+        """
+        icon = self._icon
+        if icon is None:
+            return False
+        return bool(getattr(icon, "visible", False))
+
     def notify(self, text: str) -> None:
         try:
             if self._icon is not None:

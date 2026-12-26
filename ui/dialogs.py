@@ -1019,7 +1019,8 @@ class ShareDialog(tk.Toplevel):
 
 class SubscriptionDialog(tk.Toplevel):
     """订阅导入：支持订阅地址抓取，或直接粘贴分享链接 / Base64 订阅内容。"""
-    def __init__(self, master):
+    def __init__(self, master, hotkey_label: str = ""):
+        self._hotkey_label = hotkey_label
         super().__init__(master)
         self.title("订阅导入")
         self.configure(bg=theme.COLOR_BG)
@@ -1290,8 +1291,7 @@ class HelpDialog(tk.Toplevel):
          "第 1 步  拿到节点：点「快速开始」抓取并验证（推荐新手直接按这个）\n"
          "第 2 步  启动本机代理：应用启动已自动监听 127.0.0.1:8888（状态栏绿灯即就绪）\n"
          "第 3 步  让浏览器走它，二选一：\n"
-         "        省心：点「全机代理：关」，它会变成「开」，接管 Windows 系统代理，\n"
-         "              全机程序含浏览器立即生效\n"
+         "        省心：点顶栏「全机代理」，接管 Windows 系统代理，全机程序立即生效\n"
          "        精细：装 SwitchyOmega，新建情景模式 = HTTP / 127.0.0.1 / 8888"),
         ("四、顶栏三种模式的区别",
          "「智能」（默认推荐）国内直连 + 海外走代理 + 本机/局域网永远直连\n"
@@ -1306,6 +1306,9 @@ class HelpDialog(tk.Toplevel):
          "· 「可用」列写「是」= 这座节点能对 www.google.com:443 建起 HTTPS 隧道；\n"
          "  「否」= 测过但打不开；「—」= 还没测过。某个具体网站能不能开看「诊断 · 出口自检」\n"
          "· 每天点一次「快速开始」刷新：免费节点失效率高\n"
+         "· 点窗口右上角关闭只是收进托盘（加速继续），不是退出；\
+要从托盘双击唤回，或用顶栏「退出」真退出\n"
+         "· 托盘图标没出来时窗口会退到任务栏而不是消失，点任务栏就能回来\n"
          "· 关闭应用：系统代理会自动恢复，进程崩溃也不会让你断网\n"
          "· 真的断网了：顶栏右上角「恢复」一键复原"),
         ("六、为什么不通？自检清单（对应界面「诊断」按钮，共 7 节）",
@@ -1316,7 +1319,8 @@ class HelpDialog(tk.Toplevel):
          "localhost / 192.168.x.x 上不去：确认模式为「智能」，本机地址默认直连"),
     ]
 
-    def __init__(self, master):
+    def __init__(self, master, hotkey_label: str = ""):
+        self._hotkey_label = hotkey_label
         super().__init__(master)
         self.title(f"帮助 · {APP_NAME}")
         self.configure(bg=theme.COLOR_BG)
@@ -1350,8 +1354,9 @@ class HelpDialog(tk.Toplevel):
         btns = tk.Frame(body, bg=theme.COLOR_BG)
         btns.pack(fill="x", pady=(14, 0))
         RoundedButton(btns, "关闭", command=self.destroy).pack(side="right")
-        tip = ("快捷键：点 HOME 页「诊断」按钮可逐项排查连通性问题。"
-               "  模式 / 分流清单：顶栏右边「模式」+ [CONF] 页")
+        tip = ("关窗 = 收进托盘继续加速；顶栏「退出」才是真退出"
+               + (f"；{self._hotkey_label} 随时唤回窗口" if self._hotkey_label else "")
+               + "。逐项排查点首页「诊断」")
         tk.Label(btns, text=tip, bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE - 1)).pack(side="left")
 
