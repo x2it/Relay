@@ -381,6 +381,8 @@ class MainWindow:
         """
         try:
             theme_service.apply(theme.name, self.root)
+            # 弹出菜单不在常规控件树里走色：显式重刷一次，否则换到浅色后仍是旧配色
+            self._style_menu(getattr(self, "menu", None) or tk.Menu(self.root))
             return
         except Exception as exc:
             print(f"[theme] service failed, fallback to rebuild: {exc}")
@@ -845,6 +847,7 @@ class MainWindow:
         self.menu.add_command(label="恢复自动选路", command=self._unlock)
         self.menu.add_command(label="单独验证", command=self._on_check_selected)
         self.menu.add_command(label="复制地址", command=self._copy_selected)
+        self._style_menu(self.menu)
         self.menu.add_separator()
         self.menu.add_command(label="删除", command=self._on_delete)
         return v
@@ -1648,9 +1651,7 @@ class MainWindow:
     # ---------------- 快速开始 ----------------
     def _show_oneshot_menu(self):
         """快速开始下拉：连通、直达已验证站点、配置、恢复。"""
-        m = tk.Menu(self.root, tearoff=0, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
-                    activebackground=theme.COLOR_HOVER, activeforeground=theme.COLOR_TEXT,
-                    bd=0, relief="flat", font=("Microsoft YaHei UI", 10))
+        m = self._style_menu(tk.Menu(self.root, tearoff=0))
         m.add_command(label="一键复用", command=self._on_oneshot)
         m.add_command(label="重新抓取并验证", command=lambda: self._on_oneshot(force=True))
         m.add_separator()
@@ -2727,20 +2728,51 @@ class MainWindow:
                 ok, detail = False, f"锁定失败：{exc.__class__.__name__}: {exc}"
 
             def back():
+                if not ok:
+                    # 实测打不开就把结论写回节点：列表里这一行会变成「否」。
+                    # 之前只弹一个白底系统框，表格仍写着「是」，用户看到的是
+                    # 「明明显示可用，点上去说不通」——自相矛盾的界面比报错更糟。
+                    try:
+                        p["alive"] = False
+                        p["https_ok"] = False
+                        p["note"] = (detail or "").split("\n")[0][:160]
+                        self._force_save()
+                    except Exception:
+                        pass
+                    self._refresh_table()
                 self._update_status_bar()
                 self._update_home_overview()
                 self.prog_lbl.configure(
-                    text=(f"已锁定 {addr}" if ok else f"未锁定 {addr}"))
+                    text=(f"已锁定 {addr}" if ok else f"未锁定 {addr}：{detail.split(chr(10))[0][:80]}"))
                 if ok:
                     self.status.set("keepalive", detail.split("\n")[0])
                 else:
-                    ui_notify.warn("没有锁定", detail)
+                    # 状态行说清楚两件事：没切过去、原来的出口还在。
+                    self.status.set("keepalive",
+                                    f"{addr} 用不了（{detail.split(chr(10))[0][:60]}）· 已保持原出口")
             try:
                 self.root.after(0, back)
             except Exception:
                 pass
 
         threading.Thread(target=work, daemon=True, name="lock-node").start()
+
+    def _style_menu(self, menu):
+        """把一个 tk.Menu 按当前主题上色。
+
+        Windows 上 Tk 的弹出菜单如果不显式给色，会按系统外观画成白底深字——
+        在暗色界面里突兀得像另一个程序。所有弹出菜单都从这里取色，
+        换肤时也调它，不允许各处手写颜色。
+        """
+        try:
+            menu.configure(bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
+                           activebackground=theme.COLOR_PRIMARY,
+                           activeforeground=theme.COLOR_ON_PRIMARY,
+                           bd=0, relief="flat", borderwidth=0,
+                           font=(FONT_FAMILY, FONT_SIZE))
+        except Exception:
+            pass
+        return menu
 
     def _unlock(self):
         from core import selection

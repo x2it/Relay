@@ -124,11 +124,11 @@ def lock_to(server, node: Dict[str, Any], *, verify: bool = True,
     if verify:
         probe_ok, probe_detail = tunnel_check.probe_node(node, timeout=timeout)
     if not probe_ok:
-        why = (f"{addr} 自己就建不起 HTTPS 隧道（{probe_detail}），"
-               "换一个节点；用「单独验证」可以复测")
+        why = (f"{addr} 打不开 HTTPS（{probe_detail}）——这类免费节点常常只能过 HTTP，"
+               "换一个；用「单独验证」可复测")
     else:
-        why = (f"{addr} 直连是通的，但从本地代理端口没能打开（{detail2}），"
-               "已恢复到上一个出口；再点一次或换个节点")
+        why = (f"节点直连能通，但从本地代理端口没打开（{detail2}）——已保留原来的出口，"
+               "再点一次或换个节点")
     return False, why + f"\n（{engine_note}）"
 
 

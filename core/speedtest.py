@@ -198,25 +198,42 @@ def _socks5_connect(socks: Tuple[str, int], host: str, port: int,
     """
     s = socket.create_connection((socks[0], int(socks[1])), timeout=timeout)
     s.settimeout(timeout)
-    s.sendall(b"\x05\x01\x00")
-    if s.recv(2) != b"\x05\x00":
+
+    def read_exact(n: int) -> bytes:
+        """必须收满 n 字节：TCP 是字节流，`recv(n)` 只保证「最多 n 字节」。
+
+        这里以前直接 `s.recv(2) != b"\x05\x00"`、`head = s.recv(4)`，
+        握手回复被拆成两个报文时就会误判成「SOCKS 拒绝」，
+        于是每个节点测速都失败、速度列恒为「未测得」——正是用户报的那个现场。
+        """
+        buf = b""
+        while len(buf) < n:
+            chunk = s.recv(n - len(buf))
+            if not chunk:
+                raise OSError("socks5 peer closed")
+            buf += chunk
+        return buf
+
+    try:
+        s.sendall(b"\x05\x01\x00")
+        if read_exact(2) != b"\x05\x00":
+            raise OSError("socks5 greeting rejected")
+        host_b = host.encode("idna")
+        s.sendall(b"\x05\x01\x00\x03" + bytes([len(host_b)]) + host_b
+                  + int(port).to_bytes(2, "big"))
+        head = read_exact(4)
+        if head[1] != 0:
+            raise OSError("socks5 connect rejected")
+        atyp = head[3]
+        if atyp == 1:
+            read_exact(4 + 2)
+        elif atyp == 3:
+            read_exact(read_exact(1)[0] + 2)
+        elif atyp == 4:
+            read_exact(16 + 2)
+    except Exception:
         s.close()
-        raise OSError("socks5 greeting rejected")
-    host_b = host.encode("idna")
-    s.sendall(b"\x05\x01\x00\x03" + bytes([len(host_b)]) + host_b
-              + int(port).to_bytes(2, "big"))
-    head = s.recv(4)
-    if len(head) < 4 or head[1] != 0:
-        s.close()
-        raise OSError("socks5 connect rejected")
-    atyp = head[3]
-    if atyp == 1:
-        s.recv(4 + 2)
-    elif atyp == 3:
-        n = s.recv(1)[0]
-        s.recv(n + 2)
-    elif atyp == 4:
-        s.recv(16 + 2)
+        raise
     return s
 
 

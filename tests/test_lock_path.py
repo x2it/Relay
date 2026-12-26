@@ -79,7 +79,7 @@ def test_browser_path_failure_rolls_back(monkeypatch, tmp_path):
     ok, msg = selection.lock_to(srv, NODE)
     assert not ok
     assert srv.rotator.locked_proxy() == prev, "失败必须回到上一个出口，不留半截"
-    assert "直连是通的" in msg, "要给用户区分：节点能用，是本地链路没过"
+    assert "直连能通" in msg, "要给用户区分：节点能用，是本地链路没过"
 
 
 def test_lock_when_proxy_down_does_not_need_probe(monkeypatch, tmp_path):

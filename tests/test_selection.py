@@ -68,7 +68,7 @@ def test_lock_refuses_node_that_cannot_build_tunnel(monkeypatch):
     srv = _FakeServer()
     ok, detail = selection.lock_to(srv, GOOD)
     assert not ok
-    assert "建不起 HTTPS 隧道" in detail
+    assert "打不开 HTTPS" in detail
     assert srv.rotator.locked_proxy() is None, "失败时不能留下半截锁定状态"
 
 
@@ -93,7 +93,7 @@ def test_lock_rolls_back_when_local_probe_fails(monkeypatch):
     _patch_engine(monkeypatch)
     srv = _FakeServer()
     ok, detail = selection.lock_to(srv, GOOD)
-    assert not ok and "已恢复到上一个出口" in detail
+    assert not ok and "已保留原来的出口" in detail
     assert srv.rotator.locked_proxy() is None
     assert srv.engine is None, "回滚时内核要放下，不能继续指着失败节点"
 

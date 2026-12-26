@@ -277,7 +277,13 @@ def _check_via_engine(proxy: Dict, timeout: int = CHECK_TIMEOUT) -> Optional[Dic
                     speed = speedtest.measure_via_socks(
                         (host or "127.0.0.1", int(port or 0)),
                         want_bytes=speedtest.WANT_BYTES,
-                        timeout=max(6.0, min(float(timeout), 8.0)))
+                        timeout=max(8.0, min(float(timeout), 12.0)))
+                    if speed <= 0:
+                        # 节点能用但没测到字节：留痕，否则整列「未测得」无从判断
+                        # 是节点太慢、下载源被挡，还是测速链路自己坏了。
+                        errlog.record("speed 0 via engine", "checker.engine",
+                                      f"{proxy.get('protocol')}://{proxy.get('ip')}:"
+                                      f"{proxy.get('port')}")
         except Exception:
             ok = False
         finally:
