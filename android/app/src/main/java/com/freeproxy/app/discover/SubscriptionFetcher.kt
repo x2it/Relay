@@ -42,45 +42,45 @@ object SubscriptionFetcher {
 
     private fun fetchOnce(ctx: Context, url: String, verifyTls: Boolean): Fetched? =
         runCatching {
+            var builder = OkHttpFactory.create(ctx).newBuilder()
+            if (!verifyTls) {
                 val trustAll = arrayOf<javax.net.ssl.TrustManager>(
                     object : javax.net.ssl.X509TrustManager {
                         override fun checkClientTrusted(
-                            chain: Array<java.security.cert.X509Certificate>?, authType: String?,
+                            chain: Array<java.security.cert.X509Certificate>?,
+                            authType: String?,
                         ) = Unit
 
                         override fun checkServerTrusted(
-                            chain: Array<java.security.cert.X509Certificate>?, authType: String?,
+                            chain: Array<java.security.cert.X509Certificate>?,
+                            authType: String?,
                         ) = Unit
 
                         override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> =
                             emptyArray()
                     }
                 )
-                var builder = OkHttpFactory.create(ctx).newBuilder()
-                if (!verifyTls) {
-                    val sslCtx = javax.net.ssl.SSLContext.getInstance("TLS")
-                        .apply { init(null, trustAll, java.security.SecureRandom()) }
-                    builder = builder
-                        .sslSocketFactory(
-                            sslCtx.socketFactory,
-                            trustAll[0] as javax.net.ssl.X509TrustManager,
-                        )
-                        .hostnameVerifier { _, _ -> true }
-                }
-                val client = builder.build()
-                val req = Request.Builder().url(url)
-                    // 用常见订阅客户端 UA，避免服务端按 UA 拒绝
-                    .header("User-Agent", UA)
-                    .header("Accept", "*/*")
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return null
-                    val text = resp.body?.string() ?: return null
-                    if (text.isBlank()) return null
-                    Fetched(text, resp.header("subscription-userinfo") ?: "")
-                }
-            }.getOrNull()
-        }
+                val sslCtx = javax.net.ssl.SSLContext.getInstance("TLS")
+                    .apply { init(null, trustAll, java.security.SecureRandom()) }
+                builder = builder
+                    .sslSocketFactory(
+                        sslCtx.socketFactory,
+                        trustAll[0] as javax.net.ssl.X509TrustManager,
+                    )
+                    .hostnameVerifier { _, _ -> true }
+            }
+            val req = Request.Builder().url(url)
+                // 用常见订阅客户端 UA，避免服务端按 UA 拒绝
+                .header("User-Agent", UA)
+                .header("Accept", "*/*")
+                .build()
+            builder.build().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val text = resp.body?.string() ?: return null
+                if (text.isBlank()) return null
+                Fetched(text, resp.header("subscription-userinfo") ?: "")
+            }
+        }.getOrNull()
 
     /** 形如订阅地址（用于「地址 / 内容」二选一的智能识别） */
     fun looksLikeUrl(text: String): Boolean =
