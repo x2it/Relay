@@ -78,13 +78,15 @@ class ReadyCriteriaTest {
             latencyMs = 300, downloadKbps = 1000,
         )
         assertFalse(noReach.meetsBar(bar))
-        // 超延迟上限 → 不达标
+        // 超延迟上限 → 不达标（默认上限 3000ms，与桌面「最大延迟」同值）
         val tooSlow = ProxyInfo(
             host = "1.2.3.4", port = 443, type = ProxyType.VLESS,
-            latencyMs = 2000, downloadKbps = 1000,
+            latencyMs = 3200, downloadKbps = 1000,
             validGoogle = true,
         )
         assertFalse(tooSlow.meetsBar(bar))
+        val justInTime = tooSlow.copy(latencyMs = 3000)
+        assertTrue(justInTime.meetsBar(bar), "正好等于上限要放行，边界不能两头卡")
     }
 
     @Test

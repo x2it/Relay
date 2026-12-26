@@ -125,7 +125,9 @@ fun ProxyInfo.readyScore(): Double {
     val rate = if (total == 0) 0.0 else workCount.toDouble() / total
     val confidence = (total.coerceAtMost(10) / 10.0)
     val stability = rate * confidence + 0.5 * (1 - confidence)
-    val lat = latencyMs?.let { ((2000.0 - it) / 2000.0).coerceIn(0.0, 1.0) } ?: 0.0
+    // 与「延迟上限」同一把尺子：3000ms 之外一律 0 分，不再用 2000 这种第二套刻度
+    val lat = latencyMs?.let { ((DEFAULT_MAX_LATENCY_MS.toDouble() - it) /
+        DEFAULT_MAX_LATENCY_MS.toDouble()).coerceIn(0.0, 1.0) } ?: 0.0
     val sp = (log2(max(downloadKbps ?: 0L, 1L).toDouble()) / 12.0).coerceIn(0.0, 1.0)
     val privacy = (if (anonymity == AnonymityLevel.ELITE) 0.6 else 0.0) +
         (if (type.isEncryptedNode) 0.4 else 0.0)
