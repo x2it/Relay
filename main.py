@@ -162,6 +162,22 @@ def _kill(pid: int) -> bool:
         return False
 
 
+def _pid_is_relay(pid: int) -> bool:
+    """这个 pid 现在真的是 Relay 吗？
+
+    必须查：`instance.json` 里记的是「上次那个进程号」，进程号会被系统复用。
+    关机重启后那个号很可能已经属于别的程序（资源管理器、杀软……），照着旧记录
+    `taskkill /F` 一下，用户看到的就是「又点了一次图标，电脑黑屏了」。
+    只有镜像名确实是 Relay.exe 才允许结束。
+    """
+    if pid <= 0 or pid == os.getpid():
+        return False
+    img = _process_image(pid)
+    if not img:
+        return False
+    return os.path.basename(img).lower() == os.path.basename(sys.executable).lower()
+
+
 def _take_over_from_older_build() -> bool:
     """占着锁的实例如果是别的版本，就结束它并由当前版本接管。
 
@@ -172,12 +188,62 @@ def _take_over_from_older_build() -> bool:
     stamp = _read_instance()
     pid = int(stamp.get("pid") or 0)
     ver = str(stamp.get("version") or "")
+    # 版本不同 + 那个号现在确实是 Relay，才结束它；否则只当作过期记录清掉
+    if not _pid_is_relay(pid):
+        if stamp:
+            try:
+                os.remove(_instance_file())
+            except Exception:
+                pass
+        return False
     if ver and ver != APP_VERSION and _kill(pid):
         for _ in range(24):
             time.sleep(0.25)
             if _claim_single_instance():
                 return True
     return False
+
+
+def _crash_on_start(exc: BaseException) -> None:
+    """界面起不来时：把原因写进日志、把系统代理修回去、给一句人话。
+
+    「新版双击没反应」这类反馈最难查，因为打包后没有 stderr。这里把 traceback
+    落到 `data/crash.log`，同时执行一次代理自愈——否则界面没起来、代理还指着
+    一个不存在的端口，用户看到的就是「装了个新版，然后整台机器断网」。
+    """
+    import traceback
+    detail = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    try:
+        from config import DATA_DIR
+        os.makedirs(DATA_DIR, exist_ok=True)
+        path = os.path.join(DATA_DIR, "crash.log")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} v{APP_VERSION} =====\n")
+            f.write(detail)
+        print(f"[Relay] 启动失败，详情见 {path}")
+    except Exception:
+        pass
+    try:
+        from core import errlog
+        errlog.record(exc, "main.startup")
+    except Exception:
+        pass
+    try:
+        from core.local_proxy import SystemProxyManager
+        mgr = SystemProxyManager()
+        mgr.recover_leftover()
+        mgr.heal_orphan()
+    except Exception:
+        pass
+    try:
+        from tkinter import messagebox
+        messagebox.showerror(
+            f"{APP_NAME} 启动失败",
+            "界面没能起来，已把系统代理恢复原状，网络不受影响。\n\n"
+            f"原因：{type(exc).__name__}: {exc}\n"
+            "详情见数据目录下的 crash.log。")
+    except Exception:
+        pass
 
 
 def _notify_already_running():
@@ -287,6 +353,23 @@ def _set_window_icon(root: tk.Tk):
 
 def main():
     # 无界面自检：安装后验证这台机器能否真的出去（不进界面、不占单实例锁）
+    # `Relay.exe --heal-proxy`：开机自愈。由开机启动项调用，只为修好
+    # 「上次没退出就被关机，系统代理指向一个已经没人的端口」这种现场。
+    if "--heal-proxy" in sys.argv:
+        try:
+            from core.local_proxy import SystemProxyManager
+            mgr = SystemProxyManager()
+            msgs = [m for m in (mgr.recover_leftover(), mgr.heal_orphan()) if m]
+            for m in msgs:
+                print(f"[Relay] {m}")
+        except Exception as exc:  # noqa: BLE001 - 自愈失败必须留痕
+            try:
+                from core import errlog
+                errlog.record(exc, "main.heal_proxy")
+            except Exception:
+                pass
+        return
+
     # `Relay.exe --version`：不用打开界面就能确认「手上这个 exe 是哪一版」。
     # 覆盖安装后「界面没变」的疑问，最后都落在这句上。
     if "--version" in sys.argv or "-V" in sys.argv:
@@ -463,17 +546,19 @@ def main():
         from core import errlog
         errlog.record(exc, "main.recover_leftover")
 
-    root = tk.Tk()
     try:
-        # Windows 高 DPI 自适应
-        from ctypes import windll
-        windll.shcore.SetProcessDpiAwareness(1)
-    except Exception:
-        pass
-
-    _set_window_icon(root)
-
-    app = MainWindow(root)
+        root = tk.Tk()
+        try:
+            # Windows 高 DPI 自适应
+            from ctypes import windll
+            windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
+        _set_window_icon(root)
+        app = MainWindow(root)
+    except Exception as exc:  # noqa: BLE001 - 启动失败必须留痕 + 别把网络留在坏状态
+        _crash_on_start(exc)
+        return
 
     # Tk 的回调异常默认只往 stderr 打印；打包成 exe 后没有 stderr，等于彻底静默：
     # 按钮点下去没反应、界面状态错乱，用户和我们都看不到是哪一行炸的。
@@ -505,5 +590,19 @@ def main():
     root.mainloop()
 
 
+def _entry():
+    """最外层兜底：`main()` 里的异常一律落 `crash.log`，不静默消失。
+
+    「双击没反应 / 开着开着没了」这类反馈，打包后 stderr 是空的，只有落盘能查。
+    """
+    try:
+        main()
+    except SystemExit:
+        raise
+    except BaseException as exc:  # noqa: BLE001 - 顶层不允许漏
+        _crash_on_start(exc)
+        raise
+
+
 if __name__ == "__main__":
-    main()
+    _entry()

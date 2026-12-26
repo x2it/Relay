@@ -111,6 +111,8 @@ class SystemProxyManager:
                 "applied": True, "proxy": proxy_str,
                 "backup": self._backup or {}, "at": _now_text(),
             })
+            # 装开机自愈：关机/重启来不及还原时，下次登录自动修
+            self.install_login_heal()
             # 注册必达恢复（多次开启只注册一次，避免退出时重复恢复）
             if not getattr(self, "_atexit_done", False):
                 atexit.register(self.restore)
@@ -173,6 +175,7 @@ class SystemProxyManager:
             self._applied = False
             self._notify_changed()
             self._clear_marker()
+            self.remove_login_heal()
         except Exception as exc:  # noqa: BLE001 - 恢复失败必须留痕，否则用户以为网好了
             errlog.record(exc, "systemproxy.restore")
 
@@ -200,6 +203,99 @@ class SystemProxyManager:
         return ("上次退出时没来得及还原系统代理，已自动恢复原设置"
                 if not self.is_proxy_broken() else
                 "上次异常退出残留了系统代理，自动恢复失败，请点「恢复」")
+
+    # ---- 开机自愈：进程没机会退出（关机 / 重启 / 蓝屏）时，下次登录先修网络 ----
+
+    RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    RUN_VALUE = "RelayProxyHeal"
+
+    def install_login_heal(self, exe_path: Optional[str] = None) -> bool:
+        """把「登录时跑一次 --heal-proxy」写进当前用户的开机启动项。
+
+        为什么必须有：关机 / 重启时进程是被系统结束的，atexit 不会跑，注册表里
+        还留着 `127.0.0.1:8888` 而那个端口没人监听。用户第二天开机就是「上不了网」，
+        还得先把这个程序打开才恢复——这不合理，网络不该依赖某个程序被记得启动。
+        """
+        import sys
+        import winreg
+        exe = exe_path or sys.executable
+        try:
+            k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.RUN_KEY, 0, winreg.KEY_ALL_ACCESS)
+            try:
+                winreg.SetValueEx(k, self.RUN_VALUE, 0, winreg.REG_SZ, f'"{exe}" --heal-proxy')
+            finally:
+                winreg.CloseKey(k)
+            return True
+        except Exception as exc:  # noqa: BLE001 - 装不上不阻塞主流程，但要留痕
+            errlog.record(exc, "systemproxy.install_login_heal")
+            return False
+
+    def remove_login_heal(self) -> None:
+        """清掉开机启动项：正常退出后不该在每次登录都拉起一个进程。"""
+        import winreg
+        try:
+            k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.RUN_KEY, 0, winreg.KEY_ALL_ACCESS)
+            try:
+                winreg.DeleteValue(k, self.RUN_VALUE)
+            finally:
+                winreg.CloseKey(k)
+        except Exception:
+            pass
+
+    def login_heal_installed(self) -> bool:
+        import winreg
+        try:
+            k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.RUN_KEY, 0, winreg.KEY_READ)
+            try:
+                winreg.QueryValueEx(k, self.RUN_VALUE)
+                return True
+            finally:
+                winreg.CloseKey(k)
+        except Exception:
+            return False
+
+    def heal_orphan(self, host: str = "", port: int = 0) -> Optional[str]:
+        """系统代理指着本机端口、但那个端口已经没人监听：判定为残留并恢复。
+
+        与 `recover_leftover()` 的分工：那个看「我们自己的接管标记」，这个看
+        「注册表当前值 + 端口是否活着」，所以能兜住老版本留下的现场（老版本
+        `quit` 只停服务、不还原代理，标记也没清）。
+        """
+        host = host or DEFAULT_LOCAL_HOST
+        port = port or DEFAULT_LOCAL_PORT
+        target = f"{host}:{port}"
+        enabled, server = 0, ""
+        try:
+            import winreg
+            k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.KEY_PATH, 0, winreg.KEY_READ)
+            try:
+                try:
+                    enabled = int(winreg.QueryValueEx(k, "ProxyEnable")[0] or 0)
+                except FileNotFoundError:
+                    enabled = 0
+                try:
+                    server = str(winreg.QueryValueEx(k, "ProxyServer")[0] or "")
+                except FileNotFoundError:
+                    server = ""
+            finally:
+                winreg.CloseKey(k)
+        except Exception:
+            return None                      # 非 Windows / 读不到：不是我们要管的事
+        if not enabled or target not in server:
+            return None
+        try:
+            s = socket.create_connection((host, port), timeout=1)
+            s.close()
+            return None                      # 端口活着：说明程序在跑，不能动
+        except Exception:
+            pass
+        # 端口死了而代理还指着它 —— 这就是「重启后上不了网」的现场
+        state = fileio.read_json(self.STATE_FILE, None)
+        if isinstance(state, dict) and isinstance(state.get("backup"), dict):
+            self._backup = state["backup"]
+        self.restore()
+        self._applied = False
+        return "系统代理指向本机端口但程序没在运行，已恢复原来的网络设置"
 
     def is_proxy_broken(self) -> bool:
         """当前注册表里是否还指着本机的代理端口（用来判断恢复有没有真的成功）。"""

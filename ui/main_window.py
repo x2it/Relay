@@ -3118,36 +3118,27 @@ class MainWindow:
         self.root.after(1000, self._tick)
 
     def on_close(self):
-        """关闭窗口 = 收进托盘继续加速，不是退出。真正退出走顶栏「退出」或 Ctrl+Q。"""
-        if not getattr(self, "_really_quit", False):
-            self._flush_session()      # 收进托盘前先记住界面位置，之后被强杀也不丢
-            self._ensure_tray()
-            if self._tray is not None and self._tray.is_up():
-                self.root.withdraw()
-                self.status.set("keepalive", "已收进托盘继续加速，双击托盘图标唤回")
-                self._tray.notify("已收进托盘，加速继续运行")
-                return
-            # 托盘没起来：绝不能 withdraw——那样窗口既不在屏幕、也不在任务栏，
-            # 用户只能杀进程。退一步最小化到任务栏，随时点得回来。
-            if getattr(self, "_tray", None) is not None:
-                self._tray.stop()
-                self._tray = None
-            try:
-                self.root.iconify()
-            except Exception:
-                pass
-            self.status.set("keepalive", "已最小化到任务栏，加速继续")
-            if not getattr(self, "_told_background", False):
-                self._told_background = True
-                try:
-                    from tkinter import messagebox as _mb
-                    _mb.showinfo("Relay 仍在运行",
-                                 "窗口已最小化到任务栏，加速继续。\n"
-                                 "要从任务栏点回来；退出请用工具栏「退出」。")
-                except Exception:
-                    pass
+        """关闭窗口 = 最小化到任务栏，加速继续；顶栏「退出」才是真退出。
+
+        为什么不再 `withdraw()`：隐藏掉的 Tk 窗口既不占任务栏、也不一定真能在
+        通知区看到图标，用户唯一的感觉是「点了关闭，程序消失了，还回不来」。
+        `iconify()` 一定留下一个任务栏按钮，这是唯一不会让人找不到的落点。
+        托盘仍然会建（有就在通知区多一个入口），但它不再是关窗的前提条件。
+        """
+        if getattr(self, "_really_quit", False):
+            self.quit_app()
             return
-        self.quit_app()
+        self._flush_session()          # 先记住界面位置，之后被强杀也不丢
+        self._ensure_tray()            # 尽力建托盘；失败也不影响下面的最小化
+        try:
+            self.root.iconify()
+        except Exception:
+            return
+        self.status.set("keepalive", "已最小化到任务栏，加速继续；顶栏「退出」才真退出")
+        if not getattr(self, "_told_background", False):
+            self._told_background = True
+            if getattr(self, "_tray", None) is not None and self._tray.is_up():
+                self._tray.notify("已最小化到任务栏，加速继续")
 
     def _start_hotkey(self):
         """注册全局唤回热键；注册不上就当没有，界面上不写这个键。"""
@@ -3209,6 +3200,12 @@ class MainWindow:
             self._auto_save_id = None
         self._flush_session()          # 窗口在哪、停在哪一页，先记住再关
         store.save_proxies(self.proxies)
+        # 退出时清掉实例登记：留着会让「下一次启动」把已退出的进程号当成活实例。
+        try:
+            from config import DATA_DIR
+            os.remove(os.path.join(DATA_DIR, "instance.json"))
+        except Exception:
+            pass
         self.root.destroy()
 
     def restore_window(self):

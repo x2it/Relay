@@ -22,14 +22,23 @@ def test_tray_can_prove_it_exists():
     assert "visible" in tray.split("def is_up", 1)[1].split("def ", 1)[0]
 
 
-def test_close_falls_back_to_taskbar_without_tray():
+def test_close_always_lands_in_taskbar():
+    """关窗必须是「最小化」，不能是「隐藏」。
+
+    隐藏掉的窗口既不占任务栏、也不保证真能在通知区看到图标，用户唯一的感觉是
+    「点了关闭，程序消失、还回不来」。所以这里钉死：关窗只允许 iconify，
+    不允许 withdraw；托盘只是额外入口，不是前提。
+    """
     src = _read("ui", "main_window.py")
     body = src.split("def on_close", 1)[1].split("\n    def ", 1)[0]
-    assert "is_up()" in body
-    # withdraw 必须在「托盘确认可用」之后，且还有 iconify 兜底
-    assert body.index("is_up()") < body.index("withdraw()")
-    assert "iconify()" in body
-    # 托盘不可用时不向用户宣称「按 Ctrl+Q」——窗口收起来后那个键收不到
+    assert "self.root.iconify()" in body
+    # 注释里会提到 withdraw 为什么被弃用，这里只看真正被调用的语句
+    code = "\n".join(line for line in body.splitlines()
+                     if not line.strip().startswith("#"))
+    code = re.sub(r'"""[\s\S]*?"""', "", code)
+    assert "withdraw()" not in code
+    # 托盘只做「有就多一个入口」，不能反过来决定窗口去哪
+    assert body.index("self._ensure_tray()") < body.index("self.root.iconify()")
     assert "Ctrl+Q 可彻底退出" not in body
 
 
