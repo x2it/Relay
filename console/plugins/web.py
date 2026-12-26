@@ -77,9 +77,12 @@ def _shell_page(url: str, inner: str) -> str:
         "<meta name=viewport content='width=device-width,initial-scale=1'>"
         "<title>" + _esc(host) + " · 只读模式</title>"
         "<style>"
+        # 用 flex 纵向布局而不是给 iframe 算 calc(100% - 44px)：手机上
+        # 顶条会折成两行，算出来的高度必然差一截，底部就露黑边。
         "html,body{margin:0;height:100%;background:#0C0E12;color:#EDEFF2;"
         "font:13.5px/1.5 -apple-system,Segoe UI,Roboto,'PingFang SC','Microsoft YaHei',sans-serif}"
-        "header{display:flex;gap:10px;align-items:center;flex-wrap:wrap;"
+        "body{display:flex;flex-direction:column}"
+        "header{flex:none;display:flex;gap:10px;align-items:center;flex-wrap:wrap;"
         "padding:9px 14px;background:#1b1f2a;border-bottom:1px solid rgba(255,255,255,.12)}"
         ".dot{width:7px;height:7px;border-radius:50%;background:#E0A03E;flex:none}"
         ".who{color:#A0A8B3;font-size:12.5px;max-width:46vw;overflow:hidden;"
@@ -87,12 +90,19 @@ def _shell_page(url: str, inner: str) -> str:
         "a{color:#8ab4ff;text-decoration:none}"
         "a:hover{text-decoration:underline}"
         ".sp{margin-left:auto}"
-        "iframe{display:block;width:100%;height:calc(100% - 44px);border:0;background:#fff}"
-        "@media (max-width:560px){.who{max-width:38vw}iframe{height:calc(100% - 62px)}}"
+        "iframe{flex:1;min-height:0;display:block;width:100%;border:0;background:#fff}"
+        ".note{color:#A0A8B3}"
+        ".note-long{display:inline;}.note-short{display:none}"
+        "@media (max-width:560px){"
+        ".who{max-width:32vw}header{gap:8px;padding:8px 12px}"
+        ".note-long{display:none}.note-short{display:inline}"
+        "iframe{min-height:0}}"
+        "@media (max-width:380px){.who{max-width:24vw}}"
         "</style></head><body>"
         "<header><span class=dot></span>"
         "<span class=who title='" + _esc(url) + "'>" + _esc(host) + "</span>"
-        "<span>只读模式：样式与脚本已简化</span>"
+        "<span class=note><span class=note-long>只读模式：样式与脚本已简化</span>"
+        "<span class=note-short>只读模式</span></span>"
         "<a class=sp href='" + _esc(url) + "' target=_blank rel=noreferrer>打开原站</a>"
         "<a href='/ui/'>控制台</a></header>"
         "<iframe src='" + _esc(inner) + "' referrerpolicy=no-referrer "
@@ -199,8 +209,9 @@ p{{margin:8px 0;color:#b9bfd0}}</style>
                             [("Location", "/ui/go?url=" + _q(target, safe=""),
                               ("Cache-Control", "no-store"))])
         if core_web._is_html(r.content_type):
-            html = web.rewrite_html(r.text, url)
             frame = (c["query"].get("frame") or [""])[0] == "1"
+            # iframe 里不挂浮标：外壳页顶部已经写了域名、原站与控制台入口
+            html = web.rewrite_html(r.text, url, chrome=not frame)
             if frame:
                 # 内容层：只有站点自己的 HTML，不再往别人的 DOM 里塞任何东西
                 return Response(html.encode("utf-8"), 200, "text/html; charset=utf-8",

@@ -264,7 +264,12 @@ class WebProxy:
         return out
 
     # ---------- HTML 改写 ----------
-    def rewrite_html(self, html: str, base_url: str) -> str:
+    def rewrite_html(self, html: str, base_url: str, chrome: bool = True) -> str:
+        """改写相对链接，并在 chrome=True 时挂右下角浮标。
+
+        浮标会占用页面右下角，与"外壳页"顶部那条信息重复 —— 装进 iframe 时
+        传 chrome=False，避免同一件事在页面上说两遍。
+        """
         if not html:
             return html
         out = _ATTR_RE.sub(lambda m: self._rewrite_attr(m, html, base_url), html)
@@ -274,7 +279,7 @@ class WebProxy:
                 out = _HEAD_RE.sub(lambda m: m.group(1) + base_tag, out, count=1)
             else:
                 out = base_tag + out
-        if self.ui:
+        if self.ui and chrome:
             bar = self._bar(base_url)
             if _BODY_RE.search(out):
                 out = _BODY_RE.sub(lambda m: m.group(1) + bar, out, count=1)

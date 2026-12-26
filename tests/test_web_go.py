@@ -41,7 +41,11 @@ def test_default_mode_degrades_honestly(app):
     body = r.body.decode()
     if r.status == 200:
         assert dict(r.headers).get("X-Relay-Webproxy") == "rewrite-readonly"
-        assert "只读模式" in body
+        # 3.9.0 起横幅在我们自己的外壳页里，站点内容装在 iframe 中：
+        # 之前把横幅注入站点 DOM，会被站点 `div{width:600px;margin:8% auto}`
+        # 之类的全局规则套成一张居中的白卡、跑到正文中间（example.com 就是）。
+        assert "<iframe" in body and "只读模式" in body
+        assert "relay-readonly-banner" not in body, "不再往别人的 DOM 里塞自己的节点"
     else:
         assert r.status == 502
         assert "没取回来" in body
@@ -62,3 +66,31 @@ def test_redirect_when_egress_ready(app):
     r = _go(app, {"url": ["https://example.com/"]})
     assert r.status == 302
     assert dict(r.headers)["Location"] == "https://example.com/"
+
+
+def test_readonly_shell_keeps_site_dom_clean(monkeypatch):
+    """外壳页与内容页分离：frame=1 只回站点自己的 HTML，且不带浮标。"""
+    import console.plugins.web as web_plugin
+
+    html = "<html><body><p>hello</p></body></html>"
+
+    class _R:
+        ok = True
+        status = 200
+        headers: dict = {}
+        content_type = "text/html; charset=utf-8"
+        body = html.encode()
+        text = html
+
+    class _Web:
+        def fetch(self, url):
+            return _R()
+
+        def rewrite_html(self, h, u, chrome=True):
+            assert chrome is False, "iframe 里不该再挂浮标，外壳页顶部已经说过了"
+            return h
+
+    # 直接测外壳构造：横幅在外壳，内容页干净
+    shell = web_plugin._shell_page("https://example.com/x", "/ui/go?url=x&frame=1")
+    assert shell.count("<iframe") == 1 and "只读模式" in shell
+    assert "relay-bar" not in shell
