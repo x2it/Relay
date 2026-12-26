@@ -82,6 +82,8 @@ class UserPreferences(private val ctx: Context) {
     val autoPickBeforeConnect: Flow<Boolean> = ctx.dataStore.data.map {
         it[KEY_AUTO_PICK_BEFORE_CONNECT] ?: false
     }
+    suspend fun setAutoPickBeforeConnect(v: Boolean) =
+        ctx.dataStore.edit { it[KEY_AUTO_PICK_BEFORE_CONNECT] = v }
 
     /**
      * 锁定的节点 id：0 = 未锁定。

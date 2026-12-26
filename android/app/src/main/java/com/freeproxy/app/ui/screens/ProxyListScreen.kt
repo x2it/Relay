@@ -402,6 +402,7 @@ fun ProxyListScreen(
                             p = p,
                             testing = state.testing.contains(p.id),
                             locked = state.lockedId != 0L && state.lockedId == p.id,
+                            failLimit = state.failLimit,
                             onTest = { onTestOne(p) },
                             onSelect = { onSelect(p) },
                             onLongPress = { actionTarget = p },
@@ -954,6 +955,7 @@ private fun ProxyRow(
     p: ProxyInfo,
     testing: Boolean,
     locked: Boolean = false,
+    failLimit: Int = ProxyInfo.DEFAULT_FAIL_LIMIT,
     onTest: () -> Unit,
     onSelect: () -> Unit,
     onLongPress: () -> Unit,
@@ -972,7 +974,7 @@ private fun ProxyRow(
 
     val latColor = when {
         p.latencyMs == null -> OnSurfaceMute
-        !p.isUsable(state.failLimit) -> OnSurfaceMute   // 历史延迟不代表现在能通，别用绿色骗人
+        !p.isUsable(failLimit) -> OnSurfaceMute   // 历史延迟不代表现在能通，别用绿色骗人
         p.latencyMs < 200 -> Good
         p.latencyMs < 800 -> Warn
         else -> Bad
