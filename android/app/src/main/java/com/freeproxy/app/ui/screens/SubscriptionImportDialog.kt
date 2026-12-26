@@ -74,15 +74,16 @@ fun SubscriptionImportDialog(
         failed = false
         message = null
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                // 形如 URL 就先拉取内容；否则按内容直接解析
-                val isUrl = SubscriptionFetcher.looksLikeUrl(text)
+            val isUrl = SubscriptionFetcher.looksLikeUrl(text)
+            // userInfo 要跟着结果一起出来：用量/到期就在这个头里，出不了 withContext 就见不到
+            val (result, userInfo) = withContext(Dispatchers.IO) {
                 val fetched = if (isUrl) SubscriptionFetcher.fetch(ctx, text) else null
                 val body = if (isUrl) fetched?.body else text
                 if (body == null) {
-                    SubscriptionParser.Result("fetch-failed", emptyList())
+                    SubscriptionParser.Result("fetch-failed", emptyList()) to ""
                 } else {
-                    SubscriptionParser.parse(body, source = "subscription")
+                    SubscriptionParser.parse(body, source = "subscription") to
+                        (fetched?.userInfo ?: "")
                 }
             }
             busy = false
@@ -98,14 +99,13 @@ fun SubscriptionImportDialog(
                     message = "没有取到节点（识别为 ${result.format}）。$why"
                 }
                 else -> {
-                    val isUrl = SubscriptionFetcher.looksLikeUrl(input.trim())
                     val added = withContext(Dispatchers.IO) {
                         val n = repo.addAllIfAbsent(result.proxies)
                         // 地址型导入：地址登记为订阅源，导入结果即首次刷新结果（对齐桌面端 ingest→add）
                         if (isUrl) {
                             repo.markSubscriptionImported(
                                 input.trim(), result.count, result.format,
-                                userInfo = fetched?.userInfo ?: "",
+                                userInfo = userInfo,
                             )
                         }
                         n

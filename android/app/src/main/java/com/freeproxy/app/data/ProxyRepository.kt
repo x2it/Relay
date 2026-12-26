@@ -12,6 +12,7 @@ import com.freeproxy.app.data.model.ProxySourceEntity
 import com.freeproxy.app.data.model.ProxyType
 import com.freeproxy.app.data.model.SpeedLevel
 import com.freeproxy.app.data.model.SubscriptionEntity
+import com.freeproxy.app.data.model.SubscriptionUsage
 import com.freeproxy.app.discover.BuiltinSources
 import com.freeproxy.app.discover.ProxySource
 import com.freeproxy.app.discover.SubscriptionFetcher
