@@ -256,6 +256,7 @@ def _check_via_engine(proxy: Dict, timeout: int = CHECK_TIMEOUT) -> Optional[Dic
     from core.engine import SingBoxEngine
     ok = False
     latency = 0
+    speed = 0.0
     t0 = time.time()
     with _PROBE_LOCK:
         try:
@@ -267,6 +268,16 @@ def _check_via_engine(proxy: Dict, timeout: int = CHECK_TIMEOUT) -> Optional[Dic
             if st.running and st.socks:
                 ok = _socks_tunnel_ok(st.socks, timeout)
                 latency = int((time.time() - t0) * 1000) if ok else 0
+                if ok:
+                    # 测速必须在引擎还活着的时候做：内核一停，那条 SOCKS 端口就没了。
+                    # 以前这里只写 speed=0，于是「速度」列对加密节点恒为「未测得」——
+                    # 网络明明能用却一个数都没有，看起来就是假功能。
+                    from core import speedtest
+                    host, _, port = str(st.socks).rpartition(":")
+                    speed = speedtest.measure_via_socks(
+                        (host or "127.0.0.1", int(port or 0)),
+                        want_bytes=speedtest.WANT_BYTES,
+                        timeout=max(6.0, min(float(timeout), 8.0)))
         except Exception:
             ok = False
         finally:
@@ -276,7 +287,7 @@ def _check_via_engine(proxy: Dict, timeout: int = CHECK_TIMEOUT) -> Optional[Dic
             except Exception:
                 pass
     proxy["https_ok"] = ok
-    store.update_proxy_status(proxy, ok, latency, 0.0)
+    store.update_proxy_status(proxy, ok, latency, speed)
     return proxy
 
 

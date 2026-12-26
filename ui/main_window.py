@@ -61,6 +61,9 @@ def _host_of(url: str) -> str:
 
 # 「匿名度」列删除：数据源从不提供该字段，永远显示「—」，是纯占位；
 # 「状态点」列删除：与「可用」列的 ✓ 表达同一件事，两个标记只会让人分神。
+# 右键菜单里「恢复自动选路」的固定索引：启用状态按索引改，不按文案改
+MENU_ITEM_RESTORE = 1
+
 COLUMNS = ("idx", "ip", "port", "protocol", "https", "country",
            "latency", "speed", "source", "last_check")
 COL_HEADERS = {
@@ -524,43 +527,9 @@ class MainWindow:
 
     # ============ HOME 视图：总览 + 主流程 ============
     def _build_view_home(self, parent):
-        # 首页内容较多：包一层可滚动容器，窗口再矮也不会把底部信息裁掉
+        # 首页内容较多：套统一滚动容器（装得下就不出滚动条），窗口再矮也裁不掉底部
         outer = tk.Frame(parent, bg=theme.COLOR_BG)
-        canvas = tk.Canvas(outer, bg=theme.COLOR_BG, highlightthickness=0, bd=0)
-        vsb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
-        canvas.configure(yscrollcommand=vsb.set)
-        vsb.pack(side="right", fill="y")
-        canvas.pack(side="left", fill="both", expand=True)
-
-        v = tk.Frame(canvas, bg=theme.COLOR_BG)
-        holder = canvas.create_window((0, 0), window=v, anchor="nw")
-
-        def _sync(_e=None):
-            """内容高度决定滚动区；内容不足一屏时把画布里的窗口撑满视口并锁回顶部，
-            否则视图停在中间会露出上下两块空白。"""
-            cw, ch = canvas.winfo_width(), canvas.winfo_height()
-            need = v.winfo_reqheight()
-            h = max(need, ch, 1)
-            canvas.itemconfigure(holder, width=max(cw, 1), height=h)
-            canvas.configure(scrollregion=(0, 0, max(cw, 1), max(h, need)))
-            if need <= ch:
-                canvas.yview_moveto(0)
-
-        v.bind("<Configure>", _sync)
-        canvas.bind("<Configure>", lambda e: (canvas.itemconfigure(holder, width=e.width), _sync()))
-
-        def _on_wheel(e):
-            """只有指针真的停在这块画布上时才滚动，避免滚节点表把首页带跑。"""
-            px, py = canvas.winfo_pointerxy()
-            inside = (canvas.winfo_rootx() <= px <= canvas.winfo_rootx() + canvas.winfo_width()
-                      and canvas.winfo_rooty() <= py <= canvas.winfo_rooty() + canvas.winfo_height())
-            if not inside:
-                return
-            step = -1 * (e.delta // 120) if getattr(e, "delta", 0) else (1 if e.num == 5 else -1)
-            canvas.yview_scroll(step, "units")
-
-        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-            canvas.bind(seq, _on_wheel)
+        v = self._scroll_host(outer)
         pad = tk.Frame(v, bg=theme.COLOR_BG)
         pad.pack(fill="both", expand=True, padx=16, pady=12)
 
@@ -858,10 +827,10 @@ class MainWindow:
         self.tree.bind("<Button-2>", self._on_pan_start, add="+")
         self.tree.bind("<B2-Motion>", self._on_pan_move, add="+")
 
+        # 双击只绑一次：_on_double_click 内部按「行 / 表头 / 列分隔线」分区处理。
+        # 以前这里又绑了一次 lambda，把分区判断整个覆盖掉，双击表头也去锁节点。
         self.tree.bind("<Double-1>", self._on_double_click)
         self.tree.bind("<Button-3>", self._on_right_click)
-        # 双击一行 = 用它上网（与右键「锁定此节点」同一个动作，不另立一条路径）
-        self.tree.bind("<Double-1>", lambda e: self._lock_selected())
         self.tree.bind("<Motion>", self._on_motion)
         self.tree.bind("<Leave>", lambda e: self._clear_hover())
 
@@ -926,30 +895,48 @@ class MainWindow:
     def _scroll_host(self, parent):
         """给一页内容套上纵向滚动容器，返回内容区 Frame。
 
-        配置页以前是死 Frame：窗口一矮，「关于」那张卡就被切掉、滚也滚不到。
-        抽成一个方法，谁的内容会长高就用它，不必再各写一遍 Canvas。
+        两条纪律：
+        - **装得下就不出滚动条**：常驻滚动条会让整页看起来「被裁过」，窗口拉大后
+          还杵在那儿，是最廉价的不精致；
+        - 滚轮只在这一页里生效：以前用 `bind_all`，鼠标停在表格上也去滚上一页的
+          canvas，滚错位置像「卡住」。
         """
         canvas = tk.Canvas(parent, bg=theme.COLOR_BG, highlightthickness=0, bd=0)
         vsb = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=vsb.set)
-        vsb.pack(side="right", fill="y")
         canvas.pack(side="left", fill="both", expand=True)
         inner = tk.Frame(canvas, bg=theme.COLOR_BG)
         holder = canvas.create_window((0, 0), window=inner, anchor="nw")
+        visible = {"on": False}
 
-        def _sync(_e=None):
+        def _refresh(_e=None):
             canvas.configure(scrollregion=canvas.bbox("all"))
+            need = inner.winfo_reqheight() > max(canvas.winfo_height(), 1)
+            if need and not visible["on"]:
+                vsb.pack(side="right", fill="y")
+                visible["on"] = True
+            elif not need and visible["on"]:
+                vsb.pack_forget()
+                canvas.yview_moveto(0)
+                visible["on"] = False
 
         def _on_configure(e):
             canvas.itemconfigure(holder, width=e.width)
+            canvas.after_idle(_refresh)
 
-        def _on_wheel(e):
-            canvas.yview_scroll(-1 if getattr(e, "delta", 0) > 0 else 1, "units")
+        def _wheel(e):
+            w = self.root.winfo_containing(e.x_root, e.y_root)
+            while w is not None:
+                if w is canvas:
+                    canvas.yview_scroll(-1 if getattr(e, "delta", 0) > 0 else 1, "units")
+                    return
+                w = getattr(w, "master", None)
 
-        inner.bind("<Configure>", _sync)
+        inner.bind("<Configure>", _refresh)
         canvas.bind("<Configure>", _on_configure)
         for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-            canvas.bind_all(seq, _on_wheel)
+            canvas.bind(seq, _wheel)
+        _refresh()
         return inner
 
     def _build_view_conf(self, parent):
@@ -2961,10 +2948,15 @@ class MainWindow:
         if row:
             if row not in self.tree.selection():
                 self.tree.selection_set(row)
-            # 按锁定状态启停菜单项：未锁定时「解除锁定」置灰
+            # 按锁定状态启停「恢复自动选路」。必须用索引：按文案找时，文案一改
+            # （「解除锁定（回到自动）」→「恢复自动选路」）就抛 TclError，
+            # 整个右键菜单不弹——用户看到的就是「右键功能没了」。
             locked = self.rotator.is_locked()
-            self.menu.entryconfigure("解除锁定（回到自动）",
-                                     state="normal" if locked else "disabled")
+            try:
+                self.menu.entryconfigure(MENU_ITEM_RESTORE,
+                                         state="normal" if locked else "disabled")
+            except Exception:  # noqa: BLE001 - 菜单项缺失不该连累弹菜单
+                pass
             self.menu.tk_popup(event.x_root, event.y_root)
 
     def _on_double_click(self, event):

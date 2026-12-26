@@ -187,3 +187,76 @@ def _measure_tunnel(proxy: Dict, want_bytes: int, timeout: float) -> float:
                 except Exception:  # noqa: BLE001
                     pass
     return 0.0
+
+
+def _socks5_connect(socks: Tuple[str, int], host: str, port: int,
+                    timeout: float) -> socket.socket:
+    """经本地 SOCKS5 端口建一条到 host:port 的 TCP（无认证，只支持 CONNECT）。
+
+    为什么不走 requests：测速要的是「这条隧道到底多快」，用最薄的一层 socket
+    就够；多引一个 PySocks 依赖只为测速不划算，也更容易在打包后缺失。
+    """
+    s = socket.create_connection((socks[0], int(socks[1])), timeout=timeout)
+    s.settimeout(timeout)
+    s.sendall(b"\x05\x01\x00")
+    if s.recv(2) != b"\x05\x00":
+        s.close()
+        raise OSError("socks5 greeting rejected")
+    host_b = host.encode("idna")
+    s.sendall(b"\x05\x01\x00\x03" + bytes([len(host_b)]) + host_b
+              + int(port).to_bytes(2, "big"))
+    head = s.recv(4)
+    if len(head) < 4 or head[1] != 0:
+        s.close()
+        raise OSError("socks5 connect rejected")
+    atyp = head[3]
+    if atyp == 1:
+        s.recv(4 + 2)
+    elif atyp == 3:
+        n = s.recv(1)[0]
+        s.recv(n + 2)
+    elif atyp == 4:
+        s.recv(16 + 2)
+    return s
+
+
+def measure_via_socks(socks: Tuple[str, int], want_bytes: int = WANT_BYTES,
+                      timeout: float = 8.0) -> float:
+    """经本地 SOCKS 端口（内核起的那条链路）实测下行速率 KB/s。
+
+    存在意义：加密节点现在由 sing-box 内核验证，验证完就直接拿到了一个真实的
+    SOCKS 端口。以前这里不测速，于是「速度」列对所有这些节点恒为「未测得」——
+    用户看到的是「网络明明能用，为什么一个数都没有」。
+    """
+    import ssl
+    deadline_total = time.time() + max(timeout, 6.0)
+    for src in _plan(want_bytes):
+        sock = None
+        try:
+            left = deadline_total - time.time()
+            if left <= 1.0:
+                break
+            sock = _socks5_connect(socks, src["host"], src["port"], min(left, timeout))
+            io_stream = sock
+            if src["tls"]:
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+                io_stream = ctx.wrap_socket(sock, server_hostname=src["host"])
+                sock = io_stream
+            io_stream.sendall(
+                f"GET {src['path']} HTTP/1.1\r\nHost: {src['host']}\r\n"
+                f"Connection: close\r\nUser-Agent: Relay\r\n\r\n".encode("latin-1"))
+            body, dt = _read_body(io_stream, b"\r\n\r\n", want_bytes,
+                                  deadline=min(deadline_total, time.time() + timeout))
+            if body > 0:
+                return (body / 1024.0) / dt
+        except Exception:  # noqa: BLE001 - 单源失败换下一个
+            pass
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+    return 0.0
