@@ -255,7 +255,7 @@ class SystemProxyManager:
             return False
 
     def heal_orphan(self, host: str = "", port: int = 0) -> Optional[str]:
-        """系统代理指着本机端口、但那个端口已经没人监听：判定为残留并恢复。
+        """系统代理指着本地端口、但那个端口已经没人监听：判定为残留并恢复。
 
         与 `recover_leftover()` 的分工：那个看「我们自己的接管标记」，这个看
         「注册表当前值 + 端口是否活着」，所以能兜住老版本留下的现场（老版本
@@ -295,7 +295,7 @@ class SystemProxyManager:
             self._backup = state["backup"]
         self.restore()
         self._applied = False
-        return "系统代理指向本机端口但程序没在运行，已恢复原来的网络设置"
+        return "系统代理指向本地端口但程序没在运行，已恢复原来的网络设置"
 
     def is_proxy_broken(self) -> bool:
         """当前注册表里是否还指着本机的代理端口（用来判断恢复有没有真的成功）。"""
@@ -575,10 +575,10 @@ class ProxyRotator:
         alive.sort(key=lambda p: p.get("latency_ms", 99999))
         return alive
 
-    # ---------- 锁定：固定当前上游，不被自动轮换 ----------
+    # ---------- 锁定：固定当前出口，不被自动轮换 ----------
 
     def lock(self, proxy: Optional[Dict] = None):
-        """锁定指定上游代理（即使失败也不自动切换）；传 None 解除锁定。线程安全。"""
+        """锁定指定出口（即使失败也不自动切换）；传 None 解除锁定。线程安全。"""
         with self._lock:
             if proxy is None:
                 self._locked = None
@@ -633,7 +633,7 @@ class ProxyRotator:
             return self._current
 
     def pick(self) -> Optional[Dict]:
-        """取一个可用上游。锁定优先。"""
+        """取一个可用出口。锁定优先。"""
         with self._lock:
             if self._locked is not None:
                 return self._locked
@@ -647,7 +647,7 @@ class ProxyRotator:
             return self._current
 
     def pick_https(self) -> Optional[Dict]:
-        """取一个 HTTPS 可用上游（用于 CONNECT 隧道）。"""
+        """取一个 HTTPS 可用出口（用于 CONNECT 隧道）。"""
         with self._lock:
             if self._locked is not None:
                 if self._locked.get("https_ok") is False:
@@ -698,7 +698,7 @@ class ProxyRotator:
             return self._current
 
     def report_fail(self, proxy: Dict):
-        """上游建隧道失败。
+        """出口建隧道失败。
 
         以前这里「不修改验证结果、锁定时不切换」——两条加在一起就是死锁：
         锁定到一个已经死掉的节点后，浏览器每个 HTTPS 请求都 502
@@ -885,7 +885,7 @@ class LocalProxyServer:
 
     def _handle_subscription(self, client: socket.socket, path: str,
                              query: str) -> bool:
-        """把当前代理池导出为第三方客户端订阅。命中 /sub 返回 True。
+        """把当前节点池导出为第三方客户端订阅。命中 /sub 返回 True。
 
         token 校验：若设置了 auth_token，必须带 ?token=<值> 或 X-Relay-Token 头。
         """
@@ -978,7 +978,7 @@ class LocalProxyServer:
             locked = " · 已锁定" if self.rotator and self.rotator.is_locked() else ""
             up_str += locked
         else:
-            up_str = "暂无可用上游，先在应用里「抓取 → 验证」"
+            up_str = "暂无可用出口，先在应用里「抓取 → 验证」"
         mode = {"smart": "智能", "global": "全局", "direct": "直连"}.get(
             getattr(self.rule_engine, "mode", ""), getattr(self.rule_engine, "mode", "—"))
         html = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
@@ -1001,7 +1001,7 @@ class LocalProxyServer:
   <h1>{APP_NAME}</h1>
   <p class="sub">这是本地代理的兜底页。完整看板在控制台。</p>
   <div class="kv"><span class="k">代理端口</span><span class="v">{self.host}:{self.port}</span></div>
-  <div class="kv"><span class="k">当前上游</span><span class="v">{up_str}</span></div>
+  <div class="kv"><span class="k">当前出口</span><span class="v">{up_str}</span></div>
   <div class="kv"><span class="k">分流模式</span><span class="v">{mode}</span></div>
   <div class="kv"><span class="k">控制台</span><span class="v"><a href="/ui/">打开 /ui</a></span></div>
   <p class="foot">{APP_COPYRIGHT}</p>
@@ -1605,7 +1605,7 @@ class LocalProxyServer:
         return None
 
     def _connect_direct(self, host: str, port: int):
-        """智能模式下命中直连规则，直接 TCP 连到目标服务器，不走上游代理。"""
+        """智能模式下命中直连规则，直接 TCP 连到目标服务器，不走代理。"""
         try:
             s = socket.create_connection((host, port), timeout=10)
             s.settimeout(30)
@@ -1633,7 +1633,7 @@ class LocalProxyServer:
             pass
 
     def _connect_upstream(self, upstream: Dict, host: str, port: int):
-        """普通 HTTP 请求：连接上游并（对隧道类协议）直连到目标 host:port。"""
+        """普通 HTTP 请求：连接出口并（对隧道类协议）直连到目标 host:port。"""
         proto = upstream.get("protocol", "http")
         if proto in ("http", "https"):
             # HTTP 上游代理：返回连到上游代理的 socket，请求行使用绝对 URI。
@@ -1683,7 +1683,7 @@ class LocalProxyServer:
         """HTTPS CONNECT：通过上游建立隧道，返回上游 socket 或 TunnelStream。"""
         proto = upstream.get("protocol", "http")
         if proto in ("http", "https"):
-            # 发 CONNECT 给上游代理
+            # 发 CONNECT 给出口代理
             try:
                 s = socket.create_connection((upstream["ip"], upstream["port"]),
                                              timeout=15)

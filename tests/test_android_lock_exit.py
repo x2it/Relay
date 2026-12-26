@@ -50,7 +50,8 @@ def test_list_exposes_lock_and_unlock():
     assert "fun lockProxy" in vm and "fun unlockProxy" in vm
     assert "setAutoPickBeforeConnect(false)" in vm, "锁定要顺手关掉自动挑"
     screen = _read("ui/screens/ProxyListScreen.kt")
-    assert "锁定出口" in screen and "解除锁定" in screen
+    # 动作名统一为两字：锁定 / 解锁（"锁定出口"只作能力说明，不作按钮）
+    assert 'Text("锁定"' in screen and 'Text("解锁"' in screen
     assert "ic_lock" in screen
 
 

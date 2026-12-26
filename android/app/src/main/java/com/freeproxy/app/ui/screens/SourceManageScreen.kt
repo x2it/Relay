@@ -59,6 +59,7 @@ import com.freeproxy.app.ui.RelayRadio
 import com.freeproxy.app.ui.SourceItem
 import com.freeproxy.app.ui.SourceViewModel
 import com.freeproxy.app.ui.components.RelayScrollHint
+import com.freeproxy.app.ui.components.RelaySnackbarHost
 import com.freeproxy.app.ui.theme.Bad
 import com.freeproxy.app.ui.theme.Good
 import com.freeproxy.app.ui.theme.OnSurface
@@ -86,7 +87,7 @@ private val TYPE_SHORT: List<Pair<ProxyType?, String>> = listOf(
 )
 
 /**
- * 抓取源管理：矢量启停开关 + 名称 + 抓取状态 + 地址 + 编辑/删除。
+ * 公开源管理：矢量启停开关 + 名称 + 抓取状态 + 地址 + 编辑/删除。
  * 内置源未入库也可编辑（保存后转为自定义覆盖）与启停（入库持久化）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -116,7 +117,7 @@ fun SourceManageScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
-        snackbarHost = { SnackbarHost(hostState = snack) },
+        snackbarHost = { RelaySnackbarHost(hostState = snack) },
         topBar = {
             TopAppBar(
                 title = {

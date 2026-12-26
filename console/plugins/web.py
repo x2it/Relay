@@ -6,7 +6,7 @@
   GET /go?url=...&mode=text   文本模式：取回 HTML 并改写（样式/脚本基本丢失，只保证能读）
   GET /go/raw?url=...    静态资源原样透传（文本模式下的图片/CSS/JS）
   GET /pac               浏览器 PAC，配一次整站走 Relay
-  GET /api/webproxy/presets   常用站点 + 本机代理/PAC 地址
+  GET /api/webproxy/presets   常用站点 + 本地代理/PAC 地址
   GET /api/agent/fetch?url=   给 Agent 用：返回 {ok,status,text,content_type}
 """
 from __future__ import annotations
@@ -70,7 +70,7 @@ def apply(ctx, config):
         return (c["query"].get("url") or "").strip()
 
     def _ready() -> bool:
-        """本机代理在跑、且已经选定了出口——只有这样直连跳转才有意义。"""
+        """本地代理在跑、且已经选定了出口——只有这样直连跳转才有意义。"""
         srv = getattr(app, "proxy_server", None)
         if srv is None or not getattr(srv, "_running", False):
             return False

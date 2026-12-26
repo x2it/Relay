@@ -360,6 +360,87 @@ def cmd_cap(args):
     return 1
 
 
+def _lock_call(args, node_id):
+    from relayctl.mcp import ApiError
+    api = _api(args)
+    try:
+        out = api.post("/api/v1/call/relay.egress.lock",
+                       {"node_id": node_id, "id": node_id})
+    except ApiError as e:
+        print(f"× {e}", file=sys.stderr)
+        return 2, None
+    if out and out.get("ok") is False:
+        err = (out.get("error") or {}).get("message") or out
+        print(f"× {err}", file=sys.stderr)
+        return 1, None
+    return 0, (out or {}).get("data") or {}
+
+
+def cmd_lock(args):
+    """锁定出口：把出口固定在某个节点上。
+
+    以前这一步在 CLI 里只能 `cap call relay.egress.lock -d '{"id": ...}'`，
+    等于「能力有、命令没有」。动作名与桌面右键、Android 长按、网页按钮一致：
+    锁定 / 解锁，不多一个字。
+    """
+    node_id = str(getattr(args, "node", "") or "").strip()
+    if not node_id:
+        print("× 需要节点：relayctl lock --node <id>（relayctl nodes --json 里取 id）",
+              file=sys.stderr)
+        return 2
+    code, data = _lock_call(args, node_id)
+    if code:
+        return code
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
+    print(c("●", _OK) + f" 已锁定 {c(data.get('node') or node_id, _BOLD)} · 出口固定")
+    return 0
+
+
+def cmd_unlock(args):
+    """解锁：回到自动选路，出口重新随评分变化。"""
+    code, data = _lock_call(args, "")
+    if code:
+        return code
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
+    print(c("●", _OK) + " 已解锁 · 自动选路")
+    return 0
+
+
+def cmd_route(args):
+    """分流模式：查看或设置 智能 / 全局 / 直连。"""
+    from relayctl.mcp import ApiError
+    api = _api(args)
+    try:
+        if getattr(args, "set", ""):
+            out = api.post("/api/v1/call/relay.route.set", {"mode": args.set})
+            data = (out or {}).get("data") or {}
+            if out and out.get("ok") is False:
+                print(f"× {(out.get('error') or {}).get('message') or out}", file=sys.stderr)
+                return 1
+            if args.json:
+                print(json.dumps(data, ensure_ascii=False, indent=2))
+            else:
+                note = "" if data.get("applied_live") else "（本地代理未运行，下次启动生效）"
+                print(c("●", _OK) + f" 分流模式：{data.get('label') or args.set}{note}")
+            return 0
+        out = api.get("/api/v1/call/relay.route")
+        data = (out or {}).get("data") or {}
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+            return 0
+        print(f"分流模式：{c(data.get('label') or data.get('mode') or '—', _BOLD)}")
+        for ch in data.get("choices") or []:
+            print("  " + ch["mode"].ljust(8) + ch["label"])
+        return 0
+    except ApiError as e:
+        print(f"× {e}", file=sys.stderr)
+        return 2
+
+
 def cmd_events(args):
     """跟着 SSE 看实时状态，任何终端都能用（手机上的 Termux 也行）。"""
     import urllib.request
@@ -578,6 +659,21 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("-d", "--data", default="", help="JSON 参数")
     s.add_argument("--json", action="store_true")
     s.set_defaults(func=cmd_cap)
+
+    s = sub.add_parser("lock", help="锁定：把出口固定在某个节点")
+    s.add_argument("--node", default="", help="节点 id（relayctl nodes --json 里取 id）")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(func=cmd_lock)
+
+    s = sub.add_parser("unlock", help="解锁：回到自动选路")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(func=cmd_unlock)
+
+    s = sub.add_parser("route", help="分流模式：智能 / 全局 / 直连")
+    s.add_argument("--set", default="", choices=["", "smart", "global", "direct"],
+                   help="设置分流模式；省略则只查看")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(func=cmd_route)
 
     s = sub.add_parser("events", help="SSE 实时状态")
     s.add_argument("--n", type=int, default=5)

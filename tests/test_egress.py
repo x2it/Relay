@@ -225,7 +225,7 @@ def test_web_route_409_when_proxy_not_running():
 
 def test_explain_maps_proxy_status():
     exc = ConnectionError("Unable to connect to proxy")
-    assert "502" in egress._explain(exc, 502) and "上游" in egress._explain(exc, 502)
+    assert "502" in egress._explain(exc, 502) and "出口" in egress._explain(exc, 502)
     assert "Token" in egress._explain(exc, 407)
     assert "未启动" in egress._explain(exc, 0)
 

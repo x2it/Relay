@@ -6,7 +6,7 @@ terminal 暗色主题 + 36 个实测有效内置开源数据源（按 parser/pro
   · 修复「设置」对话框 pack+grid 混用父容器导致输入框不渲染（端口/Token/地址/延迟阈值/速度阈值均不可改）
   · 设置内切换暗/浅色主题时，对话框与主窗口即时重绘（事件 <<RelayThemeChanged>>）
   · 127.0.0.1:8888 看板：修复 HTTPS 支持 0 的计数 bug（代理协议默认支持 CONNECT）
-  · 看板新增：代理池健康度颜色标签、已验证/已抓取进度、Top5 候选延迟/速度/HTTPS 能力表、最近请求流水、自检清单
+  · 看板新增：节点池健康度颜色标签、已验证/已抓取进度、Top5 候选延迟/速度/HTTPS 能力表、最近请求流水、自检清单
   · 看板最近请求：每个分支统一 ctx 采集（host/via/ok/ms），finally 入队，面板可读
 版本 v1.7.1：
   · 修复 smart 模式下本机/局域网地址被误转发给上游代理导致"访问不了本地"
@@ -23,7 +23,7 @@ import sys
 
 # 应用基础信息
 APP_NAME = "Relay"
-APP_VERSION = "3.8.8"
+APP_VERSION = "3.8.9"
 
 # ---------- 出品方身份（唯一来源：标题栏、顶栏署名、关于卡、Web 页脚都读这里） ----------
 BRAND_NAME = "知行工作室"
@@ -67,7 +67,7 @@ PROXY_DB = os.path.join(DATA_DIR, "proxies.json")
 SNAPSHOT_FILE = os.path.join(DATA_DIR, "snapshot.json")
 SNAPSHOT_MAX = 200
 SNAPSHOT_TTL = 3600  # 1 小时
-# 自定义抓取源配置
+# 自定义公开源配置
 SOURCES_FILE = os.path.join(DATA_DIR, "sources.json")
 # 用户设置
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
@@ -87,7 +87,7 @@ SPEED_SAMPLE_BYTES = 200_000  # 测速下载字节数
 
 # 抓取参数
 FETCH_TIMEOUT = 60           # 单源抓取超时(秒) - CDN下载大文件需更长
-FETCH_WORKERS = 6            # 并发抓取源数
+FETCH_WORKERS = 6            # 并发公开源数
 FETCH_RETRIES = 2            # 单源失败重试次数
 
 # ---------- terminal 暗色主题（对齐 Android Theme.kt） ----------

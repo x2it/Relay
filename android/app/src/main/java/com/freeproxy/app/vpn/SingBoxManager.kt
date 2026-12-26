@@ -282,7 +282,7 @@ object SingBoxManager {
      *
      * sing-box 的 rule_set(local) 只认真实文件路径，读不了 assets；
      * 用「字节数一致」判定已释放，避免每次启动重写 100KB。
-     * 释放失败不致命：配置里就不加分流规则，退回全局代理（弱一点，但不会不启动）。
+     * 释放失败不致命：配置里就不加分流规则，退回全局模式（弱一点，但不会不启动）。
      */
     fun ensureRuleSets(appContext: Context): Boolean {
         val dir = File(appContext.filesDir, "ruleset")

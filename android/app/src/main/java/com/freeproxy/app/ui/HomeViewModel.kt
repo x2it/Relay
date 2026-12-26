@@ -58,7 +58,7 @@ data class HomeState(
     val autoPickBeforeConnect: Boolean = false,
     val autoPickMessage: String? = null,
     val autoPickProgress: Int = 0,
-    // ===== T4.4 本机代理服务 =====
+    // ===== T4.4 本地代理服务 =====
     val localProxyPort: Int? = null,
     val localProxyRunning: Boolean = false,
     // ===== 锁定出口（固定 IP 语义）=====
@@ -87,7 +87,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val lockedIdFlow = MutableStateFlow(0L)
     private val lockNoticeFlow = MutableStateFlow<String?>(null)
 
-    // ===== 本机代理服务 =====
+    // ===== 本地代理服务 =====
     private val localProxyPortFlow = MutableStateFlow<Int?>(null)
     private val localProxyRunningFlow = MutableStateFlow(false)
     private var localProxyServer: LocalHttpProxyServer? = null
@@ -163,7 +163,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             // 两者同时开着只会让用户以为固定了、其实每连一次都换 IP。
             if (on && lockedIdFlow.value != 0L) {
                 appCtx.userPrefs.setLockedProxyId(0L)
-                log("已开启自动挑最快，锁定出口随之解除", LogLine.Level.WARN)
+                log("已开启自动挑最快，锁定已解除", LogLine.Level.WARN)
             }
             appCtx.userPrefs.setAutoPickBeforeConnect(on)
             // DataStore flow 会自动回写到 autoPickFlow
@@ -465,7 +465,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun startVpn(p: ProxyInfo) {
         val lockedId = lockedIdFlow.value
         if (lockedId != 0L && p.id != lockedId) {
-            log("已锁定出口，忽略对 ${p.display()} 的连接；如需切换请先解除锁定", LogLine.Level.WARN)
+            log("已锁定，忽略对 ${p.display()} 的连接；如需切换请先解锁", LogLine.Level.WARN)
             return
         }
         if (lockedId != 0L) {
@@ -497,8 +497,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.Main) { startVpnNow(p) }
             } else {
                 lockNoticeFlow.value =
-                    "锁定的出口现在打不开，已保持断开：不会自动换节点。要联网可到「节点」页解除锁定"
-                log("锁定出口 ${p.display()} 复测未通过，保持断开（未换节点）", LogLine.Level.ERR)
+                    "锁定的节点现在打不开，已保持断开：不会自动换节点。要联网可到「节点」页解锁"
+                log("锁定 ${p.display()} 复测未通过，保持断开（未换节点）", LogLine.Level.ERR)
             }
         }
     }
@@ -629,7 +629,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ======================================================================
-    // T4.4 本机代理服务启停
+    // T4.4 本地代理服务启停
     // ======================================================================
 
     fun startLocalProxy() {
@@ -653,15 +653,15 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     localProxyPortFlow.value = server.localPort
                     localProxyRunningFlow.value = true
                     withContext(Dispatchers.Main) {
-                        log("本机代理服务已启动 127.0.0.1:${server.localPort}", LogLine.Level.OK)
+                        log("本地代理服务已启动 127.0.0.1:${server.localPort}", LogLine.Level.OK)
                     }
                 } else {
-                    log("本机代理服务启动失败（端口占用？）", LogLine.Level.ERR)
+                    log("本地代理服务启动失败（端口占用？）", LogLine.Level.ERR)
                     runCatching { server.close() }
                     localProxyServer = null
                 }
             } catch (t: Throwable) {
-                log("本机代理服务异常: ${t.message}", LogLine.Level.ERR)
+                log("本地代理服务异常: ${t.message}", LogLine.Level.ERR)
                 VpnStateManager.appendLog(
                     com.freeproxy.app.vpn.LogLevel.ERROR,
                     "LocalHttpProxy start err: ${t.message}"
@@ -676,7 +676,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         localProxyRunningFlow.value = false
         localProxyPortFlow.value = null
         runCatching { server?.close() }
-        log("本机代理服务已停止", LogLine.Level.INFO)
+        log("本地代理服务已停止", LogLine.Level.INFO)
     }
 
     // 更新本地代理使用的选中节点（当用户切换选中时调用）
@@ -730,7 +730,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             VpnStateManager.state.collect { s ->
                 val st = s.status
-                // 同步 activeProxy 给本机代理（当 VPN 侧 active 变化时）
+                // 同步 activeProxy 给本地代理（当 VPN 侧 active 变化时）
                 s.activeProxy?.let { updateLocalProxySelected(it) }
                 if (st != lastStatus) {
                     when (st) {

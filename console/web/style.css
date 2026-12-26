@@ -886,7 +886,7 @@ input[type="checkbox"]:checked::after {
 }
 .brand-sign:hover { color: var(--primary); border-bottom-color: var(--primary); }
 
-/* 来源清单（订阅源 / 抓取源）：一行一件事，右侧动作，够窄时换行不挤压 */
+/* 来源清单（订阅源 / 公开源）：一行一件事，右侧动作，够窄时换行不挤压 */
 .src-list { display: flex; flex-direction: column; }
 .src-row { display: flex; align-items: center; gap: 10px; padding: 9px 0;
   border-bottom: 1px dashed var(--divider); font-size: 12.5px; }

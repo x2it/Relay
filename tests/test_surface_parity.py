@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import argparse
 import json
 
 import pytest
@@ -101,3 +102,44 @@ def test_subshare_callable_and_honest(app):
     assert set(data) >= {"enabled", "urls", "stats"}
     for url in data["urls"]:
         assert url["url"].startswith("http")
+
+
+def test_split_mode_settable_from_all_surfaces(app):
+    """分流模式：桌面顶栏能切，CLI / Web / MCP 过去完全摸不到。
+
+    现在统一成 `relay.route`（查）+ `relay.route.set`（改），一次补齐三面。
+    """
+    ids = {c["id"] for c in _items(app)}
+    assert {"relay.route", "relay.route.set"} <= ids
+
+    d = json.loads(app.handle("GET", "/api/v1/call/relay.route", {}, b"", {}).body)
+    assert d["ok"], d
+    assert [c["mode"] for c in d["data"]["choices"]] == ["global", "smart", "direct"]
+
+    r = json.loads(app.handle("POST", "/api/v1/call/relay.route.set", {},
+                              json.dumps({"mode": "direct"}).encode(), {}).body)
+    assert r["ok"], r
+    assert r["data"]["mode"] == "direct"
+
+    raw = app.handle("POST", "/api/v1/call/relay.route.set", {},
+                     json.dumps({"mode": "turbo"}).encode(), {})
+    bad = json.loads(raw.body)
+    assert raw.status >= 400, ("分流模式写错值必须报错，不能静默当智能", bad)
+    # 校验发生在 schema 层：只要报错并指出合法取值即可，不另设错误码
+    assert "smart" in json.dumps(bad, ensure_ascii=False)
+
+
+def test_cli_has_lock_and_route_shortcuts():
+    """锁定出口与分流模式在 CLI 里必须是**命令**，不能只剩 `cap call <id> -d '{...}'`。"""
+    from relayctl.__main__ import build_parser
+
+    sub = next(a for a in build_parser()._actions
+               if isinstance(a, argparse._SubParsersAction))
+    table = dict(sub.choices)
+    assert "lock" in table, "缺 relayctl lock"
+    assert "route" in table, "缺 relayctl route"
+    assert "unlock" in table, "缺 relayctl unlock（锁定与解锁必须成对，不能靠 --off 兼着）"
+    lock_opts = {s.dest for s in table["lock"]._actions}
+    assert "node" in lock_opts
+    route_opts = {s.dest for s in table["route"]._actions}
+    assert "set" in route_opts

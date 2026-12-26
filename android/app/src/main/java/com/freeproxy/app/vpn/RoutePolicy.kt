@@ -5,7 +5,7 @@ import android.net.VpnService
 
 /**
  * 路由模式：
- *   GLOBAL   全局代理（全流量走 TUN，TCP 全走代理）
+ *   GLOBAL   全局模式（全流量走 TUN，TCP 全走代理）
  *   SMART    智能分流（CN IP / 私有网段在 TUN 内直连桥接；海外 IP 走代理）
  */
 enum class RouteMode(val code: Int, val label: String, val desc: String) {

@@ -390,7 +390,7 @@ class ProxyVpnService : VpnService() {
         }
     }
 
-    // ==================== 流量同步：每秒把 bytesIn/bytesOut 同步到 UI，并计算实时速率 ====================
+    // ==================== 流量同步：每秒把 bytesIn/bytesOut 同步到 UI，并计算实时速度 ====================
 
     private fun startTrafficSync() {
         trafficSyncJob?.cancel()

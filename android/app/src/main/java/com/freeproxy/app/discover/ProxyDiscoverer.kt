@@ -673,7 +673,7 @@ class ProxyDiscoverer(
     private fun String.nullIfBlank(): String? = ifBlank { null }
 
     companion object {
-        /** 单批并发抓取源数，避免几十个源同时拉起 socket 与写库 */
+        /** 单批并发公开源数，避免几十个源同时拉起 socket 与写库 */
         const val MAX_CONCURRENCY = 8
         /** 单次抓取合并入库上限：公开源持续累积时防止收尾阶段内存/数据库峰值 */
         const val MAX_DISCOVER_RESULTS = 3000

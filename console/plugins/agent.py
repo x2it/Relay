@@ -239,7 +239,7 @@ def apply(ctx, config):
                                            {"name": "limit", "in": "query", "schema": {"type": "integer"}},
                                            {"name": "offset", "in": "query", "schema": {"type": "integer"}}]}},
                 "/api/nodes/check": {"post": {"summary": "批量验证（异步任务）"}},
-                "/api/nodes/lock": {"post": {"summary": "锁定/解锁上游节点"}},
+                "/api/nodes/lock": {"post": {"summary": "锁定/解锁出口（固定用某个节点）"}},
                 "/api/sub/formats": {"get": {"summary": "支持的订阅格式与协议矩阵"}},
                 "/api/sub/preview": {"get": {"summary": "预览订阅内容与地址"},
                                      "post": {"summary": "同上（body 传参）"}},

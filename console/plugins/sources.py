@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""sources：公开抓取源的管理接口（增 / 改 / 删 / 启停 / 单源刷新状态）。
+"""sources：公开公开源的管理接口（增 / 改 / 删 / 启停 / 单源刷新状态）。
 
-桌面端一直有「抓取源管理」，Web 控制台没有——同一个产品，换个入口就少一种
+桌面端一直有「公开源管理」，Web 控制台没有——同一个产品，换个入口就少一种
 能力。这里把桌面那份数据结构（config.DEFAULT_SOURCES + store.load_sources）
 原样暴露出来：字段、默认值、脱敏口径都保持一致，不加第二套模型。
 """
@@ -62,7 +62,7 @@ def _public(s: dict, idx: int) -> dict:
 
 
 def _clean(body: dict) -> dict:
-    """校验一条抓取源；错就抛 CapabilityError，让前端拿到可读原因。"""
+    """校验一条公开源；错就抛 CapabilityError，让前端拿到可读原因。"""
     name = str(body.get("name") or "").strip()
     url = str(body.get("url") or "").strip()
     if not url:
@@ -131,7 +131,7 @@ def apply(ctx, config):
         items = _list()
         idx = body.get("index")
         if not isinstance(idx, int) or not (0 <= idx < len(items)):
-            return error_res("not_found", "没有这一条抓取源", status=404)
+            return error_res("not_found", "没有这一条公开源", status=404)
         # 部分更新：界面上的地址是脱敏的，改个名字不该逼人把地址重打一遍。
         # 缺省字段一律沿用原值，只有显式传了才校验。
         cur = items[idx]
@@ -153,7 +153,7 @@ def apply(ctx, config):
         items = _list()
         idx = body.get("index")
         if not isinstance(idx, int) or not (0 <= idx < len(items)):
-            return error_res("not_found", "没有这一条抓取源", status=404)
+            return error_res("not_found", "没有这一条公开源", status=404)
         items[idx]["enabled"] = bool(body.get("enabled", not items[idx].get("enabled", True)))
         _save(items)
         return json_res({"ok": True, "enabled": items[idx]["enabled"]}, 200)
@@ -167,7 +167,7 @@ def apply(ctx, config):
             return error_res("invalid_source", "缺少 index", status=400)
         items = _list()
         if not (0 <= idx < len(items)):
-            return error_res("not_found", "没有这一条抓取源", status=404)
+            return error_res("not_found", "没有这一条公开源", status=404)
         gone = items.pop(idx)
         _save(items)
         return json_res({"ok": True, "removed": gone.get("name"), "total": len(items)}, 200)
@@ -180,7 +180,7 @@ def apply(ctx, config):
                 "items": [_public(s, i) for i, s in enumerate(items)]}
 
     _add(caps.Capability(
-        id="relay.sources", title="抓取源",
+        id="relay.sources", title="公开源",
         desc="公开节点来源清单：名称、地址（脱敏）、解析器、协议、启用状态与上次抓取结果",
         kind="query", handler=cap_sources, surfaces=("http", "cli", "mcp", "ui"),
         annotations={"readOnlyHint": True, "openWorldHint": False},
@@ -206,7 +206,7 @@ def apply(ctx, config):
 
 PLUGIN = {
     "id": "sources",
-    "name": "抓取源",
+    "name": "公开源",
     "version": "1.0.0",
     "description": "公开节点来源台账，可增删改与启停，与桌面端同一份",
     "inject": ["router"],

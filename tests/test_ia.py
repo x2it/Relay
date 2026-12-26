@@ -31,10 +31,10 @@ def test_config_rows_are_domains_with_effect_note():
     titles = re.findall(r'\("([^"]+)",\s*"', block)
     # 一级行的顺序即产品叙事顺序：先监听、再选路、再订阅与来源，外观放最后
     # 「订阅源」与「对外供应」是一件事的两端（读别人的、让别人读你的），相邻摆放
-    assert titles[:4] == ["本地监听", "验证与选路", "订阅源", "对外供应"], titles
-    assert titles == ["本地监听", "验证与选路", "订阅源", "对外供应",
-                      "界面外观", "抓取源", "分流规则"], titles
-    assert "分流规则" in titles and "抓取源" in titles
+    assert titles[:4] == ["本地代理", "验证与选路", "订阅源", "对外供应"], titles
+    assert titles == ["本地代理", "验证与选路", "订阅源", "对外供应",
+                      "界面外观", "公开源", "分流规则"], titles
+    assert "分流规则" in titles and "公开源" in titles
     for desc in re.findall(r'"[^"]*?·\s*[^"]*?"', block):
         assert ("生效" in desc) or ("重启" in desc), desc
 
@@ -42,7 +42,7 @@ def test_config_rows_are_domains_with_effect_note():
 def test_dialog_titles_equal_top_level_rows():
     """二级对话框标题必须与一级行标题一字不差。"""
     dialogs = _read("dialogs.py")
-    for cls, title in (("ListenDialog", "本地监听"),
+    for cls, title in (("ListenDialog", "本地代理"),
                        ("RoutingDialog", "验证与选路"),
                        ("AppearanceDialog", "界面外观")):
         seg = dialogs[dialogs.index("class %s(_PrefsDialog):" % cls):]
@@ -111,7 +111,7 @@ def test_conf_rows_are_domains_not_actions():
     src = _read("main_window.py")
     conf = src.split("def _build_view_conf", 1)[1].split("def ", 1)[0]
     items = conf.split("items = [", 1)[1].split("]", 1)[0]
-    for action in ("订阅导入", "抓取节点", "验证全部", "快速开始", "启动本机代理", "导入", "导出"):
+    for action in ("订阅导入", "抓取节点", "验证全部", "快速开始", "启动本地代理", "导入", "导出"):
         assert f'"{action}"' not in items, f"配置页一级行不应出现动作「{action}」"
     # 动作的唯一入口留在首页工具栏
     assert '"{Icon.SUBSCRIBE} 订阅导入"' in src

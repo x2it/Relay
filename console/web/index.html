@@ -1019,7 +1019,7 @@ input[type="checkbox"]:checked::after {
 }
 .brand-sign:hover { color: var(--primary); border-bottom-color: var(--primary); }
 
-/* 来源清单（订阅源 / 抓取源）：一行一件事，右侧动作，够窄时换行不挤压 */
+/* 来源清单（订阅源 / 公开源）：一行一件事，右侧动作，够窄时换行不挤压 */
 .src-list { display: flex; flex-direction: column; }
 .src-row { display: flex; align-items: center; gap: 10px; padding: 9px 0;
   border-bottom: 1px dashed var(--divider); font-size: 12.5px; }
@@ -1240,7 +1240,7 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
     <header class="topbar">
       <div class="titles">
         <h1 id="pageTitle">总览</h1>
-        <p id="pageSub">代理池健康度与快速开始</p>
+        <p id="pageSub">节点池健康度与快速开始</p>
       </div>
       <div class="top-actions">
         <div class="chip demo-chip" id="demoChip" hidden title="当前是演示数据，不是真实节点">演示数据</div>
@@ -1294,7 +1294,7 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
         <div class="cols">
           <div class="card">
             <div class="card-head"><h3>最近请求</h3><span class="hint">来自本地代理</span></div>
-            <div id="recentList" class="recent"><div class="empty">还没有经过本机代理的请求</div></div>
+            <div id="recentList" class="recent"><div class="empty">还没有经过本地代理的请求</div></div>
           </div>
           <div class="card">
             <div class="card-head"><h3>任务</h3><span class="hint" id="taskHint">—</span></div>
@@ -1391,7 +1391,7 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
           <div class="card">
             <div class="card-head"><h3>浏览器接入方式</h3><span class="hint">三种接入方式，按场景选择</span></div>
             <div class="migrate">
-              <div class="mig-item"><strong>方式一：单页访问</strong><span>填入地址后点「打开」：地址栏仍是原站，页面由浏览器经 Relay 完整取回（样式、脚本、图片都在）；本机代理没在跑时会先提示你接通</span></div>
+              <div class="mig-item"><strong>方式一：单页访问</strong><span>填入地址后点「打开」：地址栏仍是原站，页面由浏览器经 Relay 完整取回（样式、脚本、图片都在）；本地代理没跑时会先提示你接通</span></div>
               <div class="mig-item"><strong>方式二：全局 PAC</strong><span>系统或浏览器代理设为「自动配置」，填入上方 PAC 地址：内网直连，其余经节点</span></div>
               <div class="mig-item"><strong>方式三：供 Agent 调用</strong><span>接口 <span class="mono">/api/agent/fetch?url=</span> 直接返回正文，调用方无需了解代理细节</span></div>
               <div class="mig-item"><strong>限制</strong><span>「文本模式」只是把 HTML 抓回来重排，样式和脚本会丢，别拿它当正常浏览；登录态沿用浏览器自己的，不会替你携带</span></div>
@@ -1490,7 +1490,7 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
           </div>
           <div class="card">
             <div class="card-head">
-              <h3>抓取源</h3>
+              <h3>公开源</h3>
               <span class="hint">公开节点来源台账，与桌面端同一份</span>
               <div class="head-actions"><button class="btn ghost sm" id="btnSourceAdd">添加</button></div>
             </div>

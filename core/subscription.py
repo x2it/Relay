@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""订阅导出：把 Relay 的代理池转换成第三方客户端可用的订阅。
+"""订阅导出：把 Relay 的节点池转换成第三方客户端可用的订阅。
 
 设计目标
 --------
@@ -718,7 +718,7 @@ def build(target: str, proxies: List[Dict], *, only_alive: bool = True,
         max_latency_ms=max_latency_ms, min_speed_kbps=min_speed_kbps, top=top)
 
     if not nodes:
-        notes.append("当前代理池没有满足条件的节点；请先在 Relay 里「抓取代理 → 验证全部」")
+        notes.append("当前节点池没有满足条件的节点；请先在 Relay 里「抓取代理 → 验证全部」")
 
     if target == "clash":
         body = build_clash(nodes, mixed_port=mixed_port, smart=smart)

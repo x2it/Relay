@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""内置抓取源结构校验：数量合理、字段完整、解析器/协议合法、无重名。"""
+"""内置公开源结构校验：数量合理、字段完整、解析器/协议合法、无重名。"""
 import config
 
 REQUIRED_FIELDS = ("name", "url", "parser", "protocol", "mirrors",

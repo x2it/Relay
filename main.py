@@ -535,7 +535,7 @@ def main():
     except Exception:
         pass
 
-    # 上次被强杀/断电时系统代理可能还指着本机端口：先自愈再开界面。
+    # 上次被强杀/断电时系统代理可能还指着本地端口：先自愈再开界面。
     # 否则用户看到的第一件事是「浏览器打不开任何网页」，而现场的开关看起来是「关」。
     try:
         from core.local_proxy import SystemProxyManager

@@ -120,10 +120,10 @@ fun SettingsScreen(
             TNav("导出备份", "全量 JSON", onExportJson)
             TNav("导出通用链接", "TXT", onExportTxt)
             TNav("订阅源", "已登记订阅 · 刷新或停用", onOpenSubscriptions)
-            TNav("数据源", "管理抓取源", onOpenSources)
+            TNav("数据源", "管理公开源", onOpenSources)
 
-            // ==================== 路由 ====================
-            GroupHeader("路由")
+            // ==================== 分流 ====================
+            GroupHeader("分流")
             val routeMode by vm.routeMode.collectAsState(initial = RouteMode.SMART)
             Row(
                 Modifier.fillMaxWidth(),
@@ -132,7 +132,7 @@ fun SettingsScreen(
             ) {
                 RouteMode.entries.forEach { m ->
                     val sel = routeMode == m
-                    val short = if (m == RouteMode.SMART) "智能" else "全局"
+                    val short = m.label
                     Text(
                         short,
                         fontFamily = FontFamily.Monospace,
@@ -152,12 +152,9 @@ fun SettingsScreen(
                     )
                 }
             }
-            val routeHint = if (routeMode == RouteMode.SMART)
-                "智能：国内/局域网直连，海外走代理，DNS 按域名分流"
-            else
-                "全局：TCP 全部经代理（UDP 仅转发 DNS）"
+            val routeHint = routeMode.desc
             Text(
-                "$routeHint · 需重启 VPN 生效",
+                "$routeHint · 需重启 VPN 生效 · 断开连接即直连",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
                 color = OnSurfaceMute,
@@ -328,7 +325,7 @@ fun SettingsScreen(
             GroupHeader("高级")
             TSwitch(
                 label = "连接前自动挑最快",
-                sub = "连接前并发探测候选节点，选延迟最低的可用节点；出口会随结果变化。开启会解除「锁定出口」",
+                sub = "连接前并发探测候选节点，选延迟最低的可用节点；出口会随结果变化。开启会自动解锁",
                 checked = autoPick,
                 color = Seed,
                 onChange = onAutoPickToggle,
@@ -366,7 +363,7 @@ fun SettingsScreen(
             TNav("内核自检", "初始化 sing-box 内核 · 输出环境状态", { showKernelCheck = true })
             TNav("日志与诊断", "崩溃堆栈 · 内核日志 · 一键导出", { showCrashLog = true })
             Text(
-                "Relay v${com.freeproxy.app.BuildConfig.VERSION_NAME} · 本机代理客户端",
+                "Relay v${com.freeproxy.app.BuildConfig.VERSION_NAME} · 本地代理客户端",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 color = OnSurfaceDim,

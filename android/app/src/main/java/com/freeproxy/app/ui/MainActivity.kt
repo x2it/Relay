@@ -73,6 +73,7 @@ import com.freeproxy.app.ui.screens.SettingsScreen
 import com.freeproxy.app.ui.screens.SourceManageScreen
 import com.freeproxy.app.ui.screens.SubscriptionImportDialog
 import com.freeproxy.app.ui.screens.SubscriptionsScreen
+import com.freeproxy.app.ui.components.RelaySnackbarHost
 import com.freeproxy.app.ui.theme.FreeProxyTheme
 import com.freeproxy.app.ui.theme.OnSurfaceDim
 import com.freeproxy.app.ui.theme.Outline
@@ -234,7 +235,7 @@ class MainActivity : ComponentActivity() {
         }
 
         Scaffold(
-            snackbarHost = { SnackbarHost(hostState = snack) },
+            snackbarHost = { RelaySnackbarHost(hostState = snack) },
             bottomBar = { BottomNav(nav) },
             containerColor = Color.Transparent,
         ) { inner ->

@@ -21,7 +21,7 @@ class _PrefsDialog(tk.Toplevel):
     """配置域对话框基类：**一个对话框只承载一个功能域**。
 
     信息架构（一级页面 → 二级对话框，字段不跨域）：
-        配置页 本地监听   → ListenDialog     监听地址 / 端口 / 访问 Token
+        配置页 本地代理   → ListenDialog     监听地址 / 端口 / 访问 Token
         配置页 验证与选路 → RoutingDialog    延迟上限 / 速度下限 / 自动切换
         配置页 界面外观   → AppearanceDialog 主题
     历史上这些字段被塞进一个叫「设置」的弹窗里，于是"一级入口点进去看到的是
@@ -98,15 +98,15 @@ class _PrefsDialog(tk.Toplevel):
 
 
 class ListenDialog(_PrefsDialog):
-    """本地监听：代理在哪听、谁能用。"""
+    """本地代理：代理在哪听、谁能用。"""
 
-    TITLE = "本地监听"
+    TITLE = "本地代理"
     SUBTITLE = "浏览器与终端把这台机器当代理时连接的地址"
     TIP = NL.join([
         "保存后立即重启监听；浏览器里已配置的代理需要刷新一次页面。",
         "访问 Token 留空表示只接受本机回环、不校验来源；填了之后请求需带",
         "Header：X-Relay-Token: <token>。HTTPS 站点走 CONNECT 隧道，TLS 端到端",
-        "加密，本代理与上游都看不到明文。",
+        "加密，本代理与出口都看不到明文。",
     ])
     SIZE = "580x408"
 
@@ -149,7 +149,7 @@ class RoutingDialog(_PrefsDialog):
         self.auto_var = tk.IntVar(value=1 if s.get("auto_switch", True) else 0)
         self._field("最大延迟 (ms)", self.max_lat_var)
         self._field("速度下限 (KB/s)", self.min_spd_var)
-        tk.Checkbutton(g, text="上游失效时自动切换", variable=self.auto_var,
+        tk.Checkbutton(g, text="出口失效时自动切换", variable=self.auto_var,
                        bg=theme.COLOR_BG, fg=theme.COLOR_TEXT, font=(FONT_FAMILY, FONT_SIZE),
                        activebackground=theme.COLOR_BG, selectcolor=theme.COLOR_CARD,
                        bd=0, highlightthickness=0).grid(
@@ -205,18 +205,18 @@ class AppearanceDialog(_PrefsDialog):
         return {"theme": self.theme_var.get()}
 
 
-# 兼容旧名（早期脚本引用 SettingsDialog）：等价于本地监听域
+# 兼容旧名（早期脚本引用 SettingsDialog）：等价于本地代理域
 SettingsDialog = ListenDialog
 
 
 class SourcesDialog(tk.Toplevel):
-    """抓取源管理：镜像配置、抓取状态回显、增删改。
+    """公开源管理：镜像配置、抓取状态回显、增删改。
 
-    列表首列为启用开关，双击任意行可编辑该抓取源。
+    列表首列为启用开关，双击任意行可编辑该公开源。
     """
     def __init__(self, master, sources):
         super().__init__(master)
-        self.title("抓取源管理")
+        self.title("公开源管理")
         self.configure(bg=theme.COLOR_BG)
         self.result = None
         # 深拷贝并补 enabled 字段（默认启用）+ 状态字段
@@ -236,7 +236,7 @@ class SourcesDialog(tk.Toplevel):
         body = tk.Frame(self, bg=theme.COLOR_BG, padx=20, pady=20)
         body.pack(fill="both", expand=True)
 
-        DialogTitle(body, "抓取源",
+        DialogTitle(body, "公开源",
                     "点首列切换启用 · 双击行编辑 · 解析器 auto 自适应订阅与明文，单源最多 500 条").pack(
             anchor="w", pady=(0, 12))
 
@@ -395,7 +395,7 @@ class SourcesDialog(tk.Toplevel):
     def _edit_selected(self):
         idx = self._selected_idx()
         if idx is None or not (0 <= idx < len(self.sources)):
-            messagebox.showinfo("提示", "请先选中要编辑的抓取源（双击任意行也可编辑）", parent=self)
+            messagebox.showinfo("提示", "请先选中要编辑的公开源（双击任意行也可编辑）", parent=self)
             return
         s = self.sources[idx]
         EditSourceDialog(self, s, on_save=self._render)
@@ -404,7 +404,7 @@ class SourcesDialog(tk.Toplevel):
         idx = self._selected_idx()
         if idx is None:
             return
-        if messagebox.askyesno("确认", "删除该抓取源？", parent=self):
+        if messagebox.askyesno("确认", "删除该公开源？", parent=self):
             self.sources.pop(idx)
             self._render()
 
@@ -984,7 +984,7 @@ class ShareDialog(tk.Toplevel):
         self.lbl_hint.configure(text=(
             f"地址用的是局域网 IP（{host}:{port}），同一网络里的设备可直接粘贴取用。"
             if lan and not netinfo.is_loopback(host) else
-            "当前只监听 127.0.0.1，外部设备连不上——先在「配置 · 本地监听」改成 0.0.0.0。"))
+            "当前只监听 127.0.0.1，外部设备连不上——先在「配置 · 本地代理」改成 0.0.0.0。"))
 
         st = subserve.stats()
         tail = f"被取用 {st.get('hits', 0)} 次"
@@ -1274,11 +1274,11 @@ class HelpDialog(tk.Toplevel):
     SECTIONS = [
         ("一、它是什么",
          "Relay 的「本地代理」是你电脑本地起的一个 HTTP 代理端口，默认 127.0.0.1:8888。\n"
-         "它本身不直接提供代理能力，而是充当 浏览器与上游节点池 之间的「智能调度中间层」。\n\n"
+         "它本身不直接提供代理能力，而是充当 浏览器与节点池 之间的「智能调度中间层」。\n\n"
          "架构：\n"
          "  浏览器/系统（发请求到 127.0.0.1:8888）\n"
          "    ↓ 智能分流 · 自动切节点 · 协议翻译\n"
-         "  上游节点池（抓取并验证的节点 / 加密订阅节点）\n"
+         "  节点池（抓取并验证的节点 / 加密订阅节点）\n"
          "    ↓\n"
          "  目标网站"),
         ("二、有什么意义（为什么不能直接把免费代理填浏览器）",
@@ -1289,34 +1289,34 @@ class HelpDialog(tk.Toplevel):
          "4. 浏览器代理只设一次：永远 127.0.0.1:8888，换节点不用动浏览器设置。"),
         ("三、三步上手",
          "第 1 步  拿到节点：点「快速开始」抓取并验证（推荐新手直接按这个）\n"
-         "第 2 步  启动本机代理：应用启动已自动监听 127.0.0.1:8888（状态栏绿灯即就绪）\n"
+         "第 2 步  启动本地代理：应用启动已自动监听 127.0.0.1:8888（状态栏绿灯即就绪）\n"
          "第 3 步  让浏览器走它，二选一：\n"
          "        省心：点顶栏「全机代理」，接管 Windows 系统代理，全机程序立即生效\n"
          "        精细：装 SwitchyOmega，新建情景模式 = HTTP / 127.0.0.1 / 8888"),
         ("四、顶栏三种模式的区别",
          "「智能」（默认推荐）国内直连 + 海外走代理 + 本机/局域网永远直连\n"
          "「全局」全部走代理（本机/局域网依然直连，避免访问不了本地）\n"
-         "「直连」全直连，不经过任何上游节点"),
+         "「直连」全直连，不经过任何节点"),
         ("五、日常小技巧",
-         "· 某个节点特别快：节点表双击那一行（或右键「用此节点上网」）——先测这座节点\n"
+         "· 某个节点特别快：节点表双击那一行（或右键「锁定」）——先测这座节点\n"
          "  真能不能打开网站，能才切过去；不行会告诉你原因并退回原来的出口\n"
          "· 网速变慢：右键「恢复自动选路」，让它自动挑延迟最低的\n"
-         "· 本机代理 / 全机代理：前者只开 127.0.0.1:8888 这个口，只有手动指向它的程序走；\n"
-         "  后者改 Windows 系统代理，所有程序都走。关掉全机代理不影响本机端口\n"
+         "· 本地代理 / 全机代理：前者只开 127.0.0.1:8888 这个口，只有手动指向它的程序走；\n"
+         "  后者改 Windows 系统代理，所有程序都走。关掉全机代理不影响本地端口\n"
          "· 「延迟」= 建 HTTPS 隧道的耗时（含 DNS 与握手），「速度」= 经该节点下载\n"
-         "  256 KB 的实测速率。两个指标、两种测法，不互相换算\n"
+         "  256 KB 的实测速度。两个指标、两种测法，不互相换算\n"
          "· 「可用」列写「是」= 这座节点能对 www.google.com:443 建起 HTTPS 隧道；\n"
          "  「否」= 测过但打不开；「—」= 还没测过。某个具体网站能不能开看「诊断 · 出口自检」\n"
          "· 每天点一次「快速开始」刷新：免费节点失效率高\n"
          "· 点窗口右上角关闭只是收进托盘（加速继续），不是退出；\
 要从托盘双击唤回，或用顶栏「退出」真退出\n"
          "· 托盘图标没出来时窗口会退到任务栏而不是消失，点任务栏就能回来\n"
-         "· 关闭应用：系统代理会自动恢复，进程崩溃也不会让你断网\n"
+         "· 关闭应用：全机代理会自动还原，进程崩溃也不会让你断网\n"
          "· 真的断网了：顶栏右上角「恢复」一键复原"),
         ("六、为什么不通？自检清单（对应界面「诊断」按钮，共 7 节）",
          "所有网站都打不开：先看「可用节点数」是不是 0（要先抓取并验证）\n"
          "                  再确认 8888 端口被 Relay 占着（诊断第 2/7 节）\n"
-         "国外上不去国内能上：可用节点全挂了；或你锁的节点太慢（解除锁定等切换）\n"
+         "国外上不去国内能上：可用节点全挂了；或你锁的节点太慢（解锁后等自动切换）\n"
          "国内上不去国外能上：顶栏模式改成「智能」；或「配置」页把直连域名恢复默认\n"
          "localhost / 192.168.x.x 上不去：确认模式为「智能」，本机地址默认直连"),
     ]

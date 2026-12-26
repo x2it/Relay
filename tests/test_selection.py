@@ -135,7 +135,7 @@ def test_desktop_and_console_share_one_lock_implementation():
     web = (root / "console/plugins/capabilities.py").read_text(encoding="utf-8")
     assert "selection.lock_to" in ui
     assert "selection.lock_to" in web
-    assert '"设为当前上游"' not in ui, "语义重复的第二个锁定入口已经合并掉了"
+    assert '"设为当前出口"' not in ui, "语义重复的第二个锁定入口已经合并掉了"
 
 
 # ---------------- 测速 ----------------

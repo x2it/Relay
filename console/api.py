@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Console 服务层：HTTP 路由、代理池服务、后台任务服务。
+"""Console 服务层：HTTP 路由、节点池服务、后台任务服务。
 
 这一层只做"能力"和"协议"，不做界面。界面在 console/web 下，通过 /api/* 调用。
 所有能力都注册在插件内核（core.kernel）上，因此可以被单独卸载：
@@ -215,7 +215,7 @@ def _match_pattern(pattern: str, path: str) -> Optional[Dict[str, str]]:
     return params
 
 
-# ---------------------------------------------------------------- 代理池服务
+# ---------------------------------------------------------------- 节点池服务
 
 def node_id(p: Dict) -> str:
     key = f"{p.get('ip')}:{p.get('port')}:{p.get('protocol')}:{json.dumps(p.get('config') or {}, sort_keys=True, ensure_ascii=False)}"
@@ -242,7 +242,7 @@ def _save_proxies_with_snapshot(items):
 
 
 class Pool:
-    """代理池门面：任何界面/插件都通过它读写，避免直接摸 list。"""
+    """节点池门面：任何界面/插件都通过它读写，避免直接摸 list。"""
 
     def __init__(self, getter: Callable[[], List[Dict]],
                  setter: Optional[Callable[[List[Dict]], None]] = None,

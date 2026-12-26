@@ -381,13 +381,13 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 锁定出口：选中它 + 关掉「连接前自动挑最快」（两者语义互斥） */
-    fun lockProxy(p: ProxyInfo) = guarded("锁定出口") {
+    fun lockProxy(p: ProxyInfo) = guarded("锁定") {
         repo.setSelected(p.id)
         prefs.setAutoPickBeforeConnect(false)
         prefs.setLockedProxyId(p.id)
     }
 
-    fun unlockProxy() = guarded("解除锁定") { prefs.setLockedProxyId(0L) }
+    fun unlockProxy() = guarded("解锁") { prefs.setLockedProxyId(0L) }
     fun clearSelected() = guarded("取消选中") { repo.clearSelected() }
     fun delete(p: ProxyInfo) = guarded("删除节点") { repo.delete(p) }
     fun addBack(p: ProxyInfo) = guarded("恢复节点") { repo.addOrUpdate(p) }

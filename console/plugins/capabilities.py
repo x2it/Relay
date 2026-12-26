@@ -240,7 +240,7 @@ def apply(ctx, config):
         annotations={"readOnlyHint": False, "idempotentHint": True}))
 
     _add(caps.Capability(
-        id="relay.egress.lock", title="锁定上游", desc="把出口固定在某个节点，传空 id 解除",
+        id="relay.egress.lock", title="锁定出口", desc="锁定某个节点为出口，传空 id 解锁",
         kind="action", handler=cap_lock,
         schema={"type": "object", "properties": {"id": {"type": "string"}}},
         surfaces=("http", "cli"),

@@ -73,6 +73,7 @@ import com.freeproxy.app.ui.ProxyListState
 import com.freeproxy.app.ui.QuickChip
 import com.freeproxy.app.ui.RelayRadio
 import com.freeproxy.app.ui.SortKey
+import com.freeproxy.app.ui.components.RelaySnackbarHost
 import com.freeproxy.app.ui.theme.Bad
 import com.freeproxy.app.ui.theme.Good
 import com.freeproxy.app.ui.theme.OnSurface
@@ -184,15 +185,7 @@ fun ProxyListScreen(
         modifier = Modifier.fillMaxSize(),
         containerColor = Surface2,
         snackbarHost = {
-            SnackbarHost(hostState = snackbarHostState) { data ->
-                Snackbar(
-                    snackbarData = data,
-                    containerColor = OnSurface,
-                    contentColor = Color.White,
-                    actionColor = Seed,
-                    shape = RoundedCornerShape(12.dp),
-                )
-            }
+            RelaySnackbarHost(hostState = snackbarHostState)
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
@@ -478,21 +471,21 @@ fun ProxyListScreen(
                             onUnlock(); actionTarget = null
                             scope.launch {
                                 snackbarHostState.showSnackbar(
-                                    message = "已解除锁定，连接前会重新挑最快的",
+                                    message = "已解锁 · 连接前重新挑最快",
                                     withDismissAction = true,
                                 )
                             }
-                        }) { Text("解除锁定", color = Seed) }
+                        }) { Text("解锁", color = Seed) }
                     } else {
                         TextButton(onClick = {
                             onLock(target); actionTarget = null
                             scope.launch {
                                 snackbarHostState.showSnackbar(
-                                    message = "已锁定 ${target.display()}，出口不再自动切换",
+                                    message = "已锁定 ${target.display()} · 出口固定",
                                     withDismissAction = true,
                                 )
                             }
-                        }) { Text("锁定出口", color = Seed) }
+                        }) { Text("锁定", color = Seed) }
                     }
                     TextButton(onClick = {
                         onSelect(target)
@@ -999,7 +992,7 @@ private fun ProxyRow(
                         Spacer(Modifier.width(6.dp))
                         Icon(
                             painterResource(R.drawable.ic_lock),
-                            contentDescription = "已锁定出口",
+                            contentDescription = "已锁定",
                             tint = Seed,
                             modifier = Modifier.size(12.dp),
                         )

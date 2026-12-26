@@ -14,7 +14,7 @@
 3. **网络切换/节点失效/代理被别的软件改掉 → 表面在跑，实际不通**
    看门狗按固定节奏做四项体检，并只做能自愈的动作：
    服务没起 → 重启；系统代理丢了 → 重新接管；端口死了 → 先恢复系统代理再重启；
-   上游连续失败 → 换节点。所有动作有次数上限与退避，失败就记录，不进死循环。
+   出口连续失败 → 换节点。所有动作有次数上限与退避，失败就记录，不进死循环。
 """
 from __future__ import annotations
 
@@ -166,7 +166,7 @@ class Watchdog:
         return ["restart-server"]
 
     def _check_upstream(self) -> list:
-        """上游连续失败就换一个；只换不换得了由 rotator 决定，失败也不报错。"""
+        """出口连续失败就换一个；只换不换得了由 rotator 决定，失败也不报错。"""
         srv = self.server
         rot = self.rotator or getattr(srv, "rotator", None)
         if rot is None or srv is None:
@@ -190,10 +190,10 @@ class Watchdog:
             if callable(rotate):
                 rotate()
                 self.switches += 1
-                self._log("warn", "上游连续失败，已自动切换节点")
+                self._log("warn", "出口连续失败，已自动切换节点")
                 return ["rotate-upstream"]
         except Exception as e:
-            self.last_error = f"切换上游失败: {e}"
+            self.last_error = f"切换出口失败: {e}"
         return []
 
     # ---- 工具 ----

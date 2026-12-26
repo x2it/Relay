@@ -67,7 +67,7 @@ import java.util.Locale
  *  - 呼吸感：大段留白，主要元素之间 ≥ 24dp
  *  - 极简：每行只承载一个意思，不堆 chip
  *  - 日志折叠：仅当存在时显示一行入口，点击展开
- *  - 工具外移：自动挑/本机代理等进阶功能移至 Settings，首页保持纯净
+ *  - 工具外移：自动挑/本地代理等进阶功能移至 Settings，首页保持纯净
  */
 @Composable
 fun HomeScreen(

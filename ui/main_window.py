@@ -258,13 +258,13 @@ class MainWindow:
         if self.proxies:
             n = store.tally(self.proxies)
             self.prog_lbl.configure(text=f"已加载 {n['total']} 个节点 · {n['usable']} 个可用")
-        # 启动即拉起本地代理监听，省去手动点「启动本机代理」
+        # 启动即拉起本地代理监听，省去手动点「启动本地代理」
         self._auto_start_proxy()
 
     def _auto_start_proxy(self):
         """启动时自动拉起本地代理监听。
 
-        用户期望"启动应用即可用"，而非先手动点「启动本机代理」。
+        用户期望"启动应用即可用"，而非先手动点「启动本地代理」。
         端口被占用时弹窗提示（_start_server 内部处理），失败不阻塞主界面。
         """
         try:
@@ -272,7 +272,7 @@ class MainWindow:
         except Exception as exc:
             # 静默失败 = 用户以为在加速、其实浏览器直连，正是"打不开 Google"的来源之一
             self.prog_lbl.configure(text=f"本地代理没能自动启动：{exc}")
-            self.status.set("local", "本地代理未运行 · 点「启动本机代理」重试")
+            self.status.set("local", "本地代理未运行 · 点「启动本地代理」重试")
 
     # ---------------- UI ----------------
     def _build_ui(self):
@@ -315,14 +315,15 @@ class MainWindow:
         RoundedButton(top, f"{Icon.RESTORE} 恢复", command=self._on_emergency_restore,
                       kind="danger").pack(side="right", padx=(6, 14), pady=9)
 
-        # 模式切换：先排控件再排标签，右对齐后读起来是「模式 [智能]」
+        # 分流模式：先排控件再排标签，右对齐后读起来是「分流 [智能]」
         self.mode_var = tk.StringVar(
             value=MODE_LABELS.get(self.settings.get("mode", "smart"), "智能"))
-        cb_mode = Select(top, textvariable=self.mode_var, width=4,
+        cb_mode = Select(top, textvariable=self.mode_var, width=5,
                          values=list(MODE_LABELS.values()), bg=theme.COLOR_BAR)
         cb_mode.pack(side="right", padx=(0, 12), pady=9, ipady=2)
         cb_mode.bind("<<ComboboxSelected>>", lambda e: self._on_mode_change())
-        tk.Label(top, text="模式", bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT_FAINT,
+        # 标签只写「分流」：设置里还有「隐私」「选路方式」，三个都叫「模式」谁也分不清
+        tk.Label(top, text="分流", bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="right", padx=(0, 6))
 
         # ---- 内容区：三视图容器 ----
@@ -341,7 +342,7 @@ class MainWindow:
         self.status.pack(side="bottom", fill="x")
         TermLine(self.root).pack(side="bottom", fill="x")
         self.status.set("local", f"本地代理 {self.settings['local_host']}:{self.settings['local_port']} 未运行")
-        self.status.set("upstream", "当前上游 无")
+        self.status.set("upstream", "当前出口 无")
         self.status.set("stats", "请求 0 · 成功 0")
         self.status.set("count", "经代理 0")
 
@@ -391,7 +392,7 @@ class MainWindow:
         if self._rebuild_views():
             return
 
-        # 收集所有已存在的 Treeview + Combobox + Toplevel（设置/抓取源对话框）
+        # 收集所有已存在的 Treeview + Combobox + Toplevel（设置/公开源对话框）
         # 因为 ttk style 重配后已实例化的 Treeview.Heading 不会自动刷新，需要手动 configure
         all_toplevels = [self.root]
         try:
@@ -485,7 +486,7 @@ class MainWindow:
 
         def _walk_all():
             _walk(self.root)
-            # Toplevel 对话框们（设置/抓取源/帮助）如果已打开也要刷新
+            # Toplevel 对话框们（设置/公开源/帮助）如果已打开也要刷新
             try:
                 for tl in self.root.winfo_toplevel().winfo_children():
                     if isinstance(tl, tk.Toplevel):
@@ -509,8 +510,8 @@ class MainWindow:
         self.btn_check.rebuild(f"{Icon.CHECK} 验证全部", kind="soft")
         self.btn_oneshot.rebuild(f"{Icon.ONESHOT} 快速开始 ▾", kind="primary")
         self.btn_toggle.rebuild(
-            (f"{Icon.STOP} 停止本机代理" if self.server and self.server.is_running()
-             else f"{Icon.START} 启动本机代理"),
+            (f"{Icon.STOP} 停止本地代理" if self.server and self.server.is_running()
+             else f"{Icon.START} 启动本地代理"),
             kind=("danger" if self.server and self.server.is_running() else "primary"))
 
     # ---------- 视图切换 ----------
@@ -554,7 +555,7 @@ class MainWindow:
                                          command=self._show_oneshot_menu)
         self.btn_oneshot.pack(side="left", padx=6)
         self._vsep(row1)
-        self.btn_toggle = RoundedButton(row1, f"{Icon.START} 启动本机代理", command=self._on_toggle_server)
+        self.btn_toggle = RoundedButton(row1, f"{Icon.START} 启动本地代理", command=self._on_toggle_server)
         self.btn_toggle.pack(side="left", padx=6)
         RoundedButton(row1, "诊断", command=self._open_diagnostic, kind="ghost").pack(side="left", padx=6)
         self.btn_console = RoundedButton(row1, "控制台", command=self._open_console, kind="ghost")
@@ -599,7 +600,7 @@ class MainWindow:
         grid.pack(anchor="w")
         grid.columnconfigure(1, minsize=92)          # 名称列固定宽度，三行数值左缘对齐
         self._over_rows = {}
-        for row, key in enumerate(("本地代理", "当前上游", "流量统计")):
+        for row, key in enumerate(("本地代理", "当前出口", "流量统计")):
             dot = tk.Label(grid, text="○", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
                            font=(FONT_FAMILY, FONT_SIZE + 1))
             dot.grid(row=row, column=0, sticky="w", pady=4)
@@ -611,10 +612,10 @@ class MainWindow:
             value.grid(row=row, column=2, sticky="w", pady=4)
             self._over_rows[key] = (dot, value)
         self.home_local_lbl = self._over_rows["本地代理"][1]
-        self.home_upstream_lbl = self._over_rows["当前上游"][1]
+        self.home_upstream_lbl = self._over_rows["当前出口"][1]
         self.home_stats_lbl = self._over_rows["流量统计"][1]
 
-        self.home_tip = tk.Label(oi, text="本机代理只管 127.0.0.1 这个端口；全机代理才让所有程序都走它",
+        self.home_tip = tk.Label(oi, text="本地代理只管 127.0.0.1 这个端口；全机代理才让所有程序都走它",
                                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
                                  font=(FONT_FAMILY, FONT_SIZE - 1))
         self.home_tip.pack(anchor="w", pady=(14, 0))
@@ -784,7 +785,7 @@ class MainWindow:
                  justify="left", anchor="w",
                  font=(FONT_FAMILY, FONT_SIZE - 1),
                  text=("延迟 = 经节点建立 HTTPS 隧道的耗时（含 DNS 与握手，不是 ping）；"
-                       "速度 = 经节点下载 256 KB 实测速率（测不出写「未测得」，不是 0）")
+                       "速度 = 经节点下载 256 KB 实测速度（测不出写「未测得」，不是 0）")
                  ).pack(side="bottom", fill="x", padx=14, pady=(6, 10))
 
         tw = tk.Frame(table_card, bg=theme.COLOR_CARD)
@@ -842,8 +843,8 @@ class MainWindow:
                             bd=0, relief="flat", font=(FONT_FAMILY, FONT_SIZE),
                             borderwidth=0, selectcolor=theme.COLOR_PRIMARY)
         # 「锁定此节点」= 让浏览器走这个 IP：真测隧道 + 立刻切内核，
-        # 与旧菜单里那个只改指针的「设为当前上游」是同一条语义，所以合并成一个。
-        self.menu.add_command(label="用此节点上网", command=self._lock_selected)
+        # 与旧菜单里那个只改指针的「设为当前出口」是同一条语义，所以合并成一个。
+        self.menu.add_command(label="锁定", command=self._lock_selected)
         self.menu.add_command(label="恢复自动选路", command=self._unlock)
         self.menu.add_command(label="单独验证", command=self._on_check_selected)
         self.menu.add_command(label="复制地址", command=self._copy_selected)
@@ -959,9 +960,9 @@ class MainWindow:
         # 描述写清「改什么 + 什么时候生效」，需要重启的项必须在描述里写明。
         # 「订阅导入」是动作而非配置域，只在首页工具栏保留唯一入口，避免同名入口两处。
         items = [
-            ("本地监听", "监听地址 / 端口 / 访问 Token · 保存后立即重启监听",
+            ("本地代理", "监听地址 / 端口 / 访问 Token · 保存后立即重启监听",
              lambda: self._open_prefs(ListenDialog, restart_listener=True)),
-            ("验证与选路", "延迟上限 / 速度下限 / 上游失效自动切换 · 下次选路即生效",
+            ("验证与选路", "延迟上限 / 速度下限 / 出口失效自动切换 · 下次选路即生效",
              lambda: self._open_prefs(RoutingDialog)),
             ("订阅源", "订阅地址 / 上次刷新结果 · 刷新后立即合并并生效",
              self._open_subscriptions),
@@ -969,7 +970,7 @@ class MainWindow:
              self._open_share),
             ("界面外观", "暗色 / 浅色 · 切换即时生效并记住",
              lambda: self._open_prefs(AppearanceDialog)),
-            ("抓取源", "公开节点来源的增删、优先级与抓取状态",
+            ("公开源", "公开节点来源的增删、优先级与抓取状态",
              self._open_sources),
             ("分流规则", "哪些域名直连、哪些必须走代理",
              self._open_rules),
@@ -1442,7 +1443,7 @@ class MainWindow:
 
     def _on_fetch(self):
         if not self.sources:
-            ui_notify.warn("提示", "未配置抓取源")
+            ui_notify.warn("提示", "未配置公开源")
             return
         self._set_busy(True)
         self.prog_bar["maximum"] = len(self.sources)
@@ -1659,7 +1660,7 @@ class MainWindow:
             m.add_command(label=label, command=lambda u=url: self._open_site(u))
         m.add_command(label="编辑快捷站点…", command=self._edit_shortcuts)
         m.add_separator()
-        # 「接管全机代理」留在这里（它同时会起本机端口），「还原直连」与顶栏「恢复」
+        # 「接管全机代理」留在这里（它同时会起本地端口），「还原直连」与顶栏「恢复」
         # 是同一个动作，只保留顶栏那一个入口，避免同一件事两处按钮。
         m.add_command(label="全机代理：接管", command=self._on_quick_config)
         try:
@@ -1715,14 +1716,14 @@ class MainWindow:
         self._opening = True
         # 系统代理是这条链路的必经一步：浏览器不经过 127.0.0.1，这里做什么都没意义。
         # 所以它不该做成「可关掉的开关」（关掉只等于点了打不开），而是「做了就说清楚、
-        # 随时能还原」：状态栏给出还原出口，停止本机代理 / 退出 / 崩溃都会自动还原。
+        # 随时能还原」：状态栏给出还原出口，停止本地代理 / 退出 / 崩溃都会自动还原。
         try:
             if not self.sys_proxy_mgr.is_applied:
                 self._on_toggle_system_proxy()
             if self.sys_proxy_mgr.is_applied:
                 host, port = self.settings["local_host"], self.settings["local_port"]
                 self.status.set("keepalive",
-                                f"已把系统代理指向本机 {host}:{port}（用完点「一键恢复」还原）")
+                                f"已开启全机代理（Windows 系统代理指向 {host}:{port}），用完点「一键恢复」还原")
         except Exception:
             pass
         threading.Thread(target=self._finish_open_worker,
@@ -1807,14 +1808,14 @@ class MainWindow:
             self._on_toggle_server()
         if not self.sys_proxy_mgr.is_applied:
             self._on_toggle_system_proxy()
-        self.status.set("keepalive", "已配置：本地代理 + 系统代理，浏览器直接可用")
+        self.status.set("keepalive", "已配置：本地代理 + 全机代理，浏览器直接可用")
 
     def _on_quick_restore(self):
         """一键恢复：关掉系统代理，回到不影响系统的状态。"""
         if self.sys_proxy_mgr.is_applied:
             self.sys_proxy_mgr.emergency_restore()
         self._update_sys_proxy_btn()
-        self.status.set("keepalive", "已恢复：系统代理关闭，流量回到直连")
+        self.status.set("keepalive", "已恢复：全机代理已关闭，流量回到直连")
 
     def _owned(self):
         """自己导入的节点（订阅导入进来的）。快速开始优先只验证这批。
@@ -1825,7 +1826,7 @@ class MainWindow:
         return [p for p in self.proxies if str(p.get("source") or "").startswith("sub:")]
 
     def _on_oneshot(self, force=False):
-        """优先复用 1 小时内的可用节点快照；无快照时才抓取、验证、启动本机代理。"""
+        """优先复用 1 小时内的可用节点快照；无快照时才抓取、验证、启动本地代理。"""
         if self._busy:
             return
         owned = self._owned()
@@ -1852,7 +1853,7 @@ class MainWindow:
 
     def _on_fetch_with_callback(self, cb):
         if not self.sources:
-            ui_notify.warn("提示", "未配置抓取源")
+            ui_notify.warn("提示", "未配置公开源")
             return
         self._set_busy(True)
         self.prog_bar["maximum"] = len(self.sources)
@@ -2156,7 +2157,7 @@ class MainWindow:
         write("1/7 出口自检（经本软件真实访问网站）", "h")
         if not (self.server and getattr(self.server, "_running", False)):
             w("本地代理未运行，跳过出口自检")
-            w("先点「启动本机代理」，再点「重新诊断」")
+            w("先点「启动本地代理」，再点「重新诊断」")
         else:
             from core import egress as egress_mod
             rep = egress_mod.verify_live(self.server, timeout=20)
@@ -2172,7 +2173,7 @@ class MainWindow:
 
         # === 5 项检查 ===
         write("")
-        write("2/7 本地监听端口检查", "h")
+        write("2/7 本地代理端口检查", "h")
         host = self.settings["local_host"]
         port = self.settings["local_port"]
         if self.server and self.server._running:
@@ -2185,7 +2186,7 @@ class MainWindow:
                 ok(f"端口 {host}:{port} 有程序在监听（但非本软件实例）")
                 w("本软件代理未在本界面启动，其他程序占了该端口，需关抢占程序或换端口")
             except Exception:
-                bad(f"端口 {host}:{port} 未被占用，需先点「启动本机代理」")
+                bad(f"端口 {host}:{port} 未被占用，需先点「启动本地代理」")
 
         write("")
         write("3/7 可用节点检查", "h")
@@ -2194,13 +2195,13 @@ class MainWindow:
             ok(f"可用节点：{alive_cnt} / {len(self.proxies)}")
             cur = self.rotator.current()
             if cur:
-                ok(f"当前上游：{cur['ip']}:{cur['port']} ({cur['protocol']}, {cur.get('latency_ms',0)}ms)"
+                ok(f"当前出口：{cur['ip']}:{cur['port']} ({cur['protocol']}, {cur.get('latency_ms',0)}ms)"
                    + (" · 锁定中" if self.rotator.is_locked() else ""))
                 if self.rotator.is_locked() and cur.get("speed_kbps", 0) < 10:
                     w(f"锁定的代理速度仅 {cur.get('speed_kbps',0):.1f} KB/s，可能打不开网页")
-                    w("建议：右键解除锁定，让软件自动切换其他节点")
+                    w("建议：右键解锁，让软件自动切换其他节点")
             else:
-                w("还未选中上游，软件会在第一个请求时自动选")
+                w("还未选中出口，软件会在第一个请求时自动选")
         else:
             bad("可用节点为 0")
             w("必须先点「抓取节点」再「验证全部」，拿到可用节点后才能用")
@@ -2215,10 +2216,10 @@ class MainWindow:
             w(f"无法直接连 8.8.8.8:53（{e}）· 本机外网可能受限，必须靠代理")
 
         write("")
-        write("5/7 用当前上游节点尝试访问 Google", "h")
+        write("5/7 用当前出口节点尝试访问 Google", "h")
         cur = self.rotator.pick() if self.rotator.current() is None else self.rotator.current()
         if not cur:
-            bad("无上游节点可测")
+            bad("没有可测的出口")
         else:
             proto_lbl = proto_label(cur.get("protocol", "http"))
             write(f"  目标：{cur['ip']}:{cur['port']} ({proto_lbl})")
@@ -2271,7 +2272,7 @@ class MainWindow:
                 else:
                     elapsed = int((time.time() - start) * 1000)
                     bad(f"无法通过该代理建立 HTTPS 隧道 · {elapsed}ms")
-                    w("建议：验证选中、解除锁定、换其他节点，或重新抓取验证一批")
+                    w("建议：验证选中、解锁、换其他节点，或重新抓取验证一批")
             except Exception as e:
                 bad(f"异常：{e}")
 
@@ -2417,7 +2418,7 @@ class MainWindow:
         except Exception as e:  # 控制台坏掉不影响代理主功能
             self.console_app = None
             print(f"[console] attach failed: {e}")
-        self.btn_toggle.rebuild("停止本机代理", kind="danger")
+        self.btn_toggle.rebuild("停止本地代理", kind="danger")
         self.btn_toggle.kind = "danger"
         self.btn_toggle._fill = theme.COLOR_DANGER_STRONG
         self.btn_toggle._fill_hover = theme.COLOR_DANGER_STRONG_HOVER
@@ -2430,7 +2431,7 @@ class MainWindow:
         """在浏览器打开本地控制台（与代理共用端口，无需另开服务）。"""
         import webbrowser
         if not self.server:
-            ui_notify.info("控制台", "先启动本机代理，控制台挂在同一端口上。")
+            ui_notify.info("控制台", "先启动本地代理，控制台挂在同一端口上。")
             return
         host = self.settings["local_host"] if self.settings["local_host"] != "0.0.0.0" else "127.0.0.1"
         url = f"http://{host}:{self.server.port}/"
@@ -2517,7 +2518,7 @@ class MainWindow:
         if self.server:
             self.server.stop()
             self.server = None
-        self.btn_toggle.rebuild("启动本机代理", kind="primary")
+        self.btn_toggle.rebuild("启动本地代理", kind="primary")
         self.status.set_dot(theme.COLOR_TEXT_FAINT)
         self.status.set("local", f"本地代理 {self.settings['local_host']}:{self.settings['local_port']} 未运行")
 
@@ -2529,9 +2530,9 @@ class MainWindow:
             self._update_sys_proxy_btn()
             self.status.set("local", "代理已关闭 · 流量直连")
         else:
-            # 开启：必须先有本地代理 + 可用上游
+            # 开启：必须先有本地代理 + 可用出口
             if not self.server or not self.server._running:
-                ui_notify.warn("无法开启", "请先启动本机代理（点「启动本机代理」）")
+                ui_notify.warn("无法开启", "请先启动本地代理（点「启动本地代理」）")
                 return
             alive = sum(1 for p in self.proxies if store.usable(p))
             if alive == 0:
@@ -2549,12 +2550,12 @@ class MainWindow:
     def _on_emergency_restore(self):
         """紧急恢复网络：关闭系统代理 + 恢复原值 + 重置所有相关状态。"""
         if messagebox.askyesno("紧急恢复网络",
-            "将立即关闭系统代理并恢复原值，所有流量直连。\n\n"
+            "将立即关闭全机代理并还原原值，所有流量直连。\n\n"
             "是否继续？"):
             self.sys_proxy_mgr.emergency_restore()
             self._update_sys_proxy_btn()
             self.status.set("local", "代理已关闭 · 网络已恢复直连")
-            ui_notify.info("已恢复", "系统代理已关闭，网络已恢复直连。\n如仍有问题请手动检查。")
+            ui_notify.info("已恢复", "全机代理已关闭，网络已恢复直连。\n如仍有问题请手动检查。")
 
     def _update_sys_proxy_btn(self):
         """系统代理按钮：配色全部来自 token，只按状态换 kind。"""
@@ -2566,7 +2567,7 @@ class MainWindow:
     def _open_prefs(self, dialog_cls, restart_listener: bool = False):
         """打开一个配置域对话框并应用结果。
 
-        字段不跨域，动作也分开：只有「本地监听」域改地址/端口/Token 需要重启，
+        字段不跨域，动作也分开：只有「本地代理」域改地址/端口/Token 需要重启，
         选路门槛与自动切换对下一次选路即生效，主题立即整树换肤。
         """
         before = (self.settings.get("local_host"), self.settings.get("local_port"),
@@ -2650,7 +2651,7 @@ class MainWindow:
         if dlg.result is not None:
             self.sources = dlg.result
             store.save_sources(self.sources)
-            ui_notify.info("已保存", f"共 {len(self.sources)} 个抓取源")
+            ui_notify.info("已保存", f"共 {len(self.sources)} 个公开源")
 
     def _open_help(self):
         """打开帮助 & 用法对话框（常驻入口）。"""
@@ -2779,7 +2780,7 @@ class MainWindow:
         selection.unlock(self.server)
         self._update_status_bar()
         self._update_home_overview()
-        self.prog_lbl.configure(text="已解除锁定，恢复自动切换")
+        self.prog_lbl.configure(text="已解锁 · 恢复自动选路")
 
     def _open_rules(self):
         from ui.dialogs import RulesDialog
@@ -3079,10 +3080,10 @@ class MainWindow:
         if cur:
             lock_tag = " · 已锁定" if self.rotator.is_locked() else ""
             self.status.set("upstream",
-                            f"上游 {_mid(cur['ip'], 24)}:{cur['port']} · "
+                            f"出口 {_mid(cur['ip'], 24)}:{cur['port']} · "
                             f"{cur['protocol']} · {int(cur.get('latency_ms') or 0)}ms{lock_tag}")
         else:
-            self.status.set("upstream", "上游 无")
+            self.status.set("upstream", "当前出口 无")
         self._update_count()
 
     def _update_home_overview(self):
@@ -3101,13 +3102,13 @@ class MainWindow:
         cur = self.rotator.current()
         if cur:
             lock_tag = " · 已锁定" if self.rotator.is_locked() else ""
-            rows["当前上游"][0].configure(text="●", fg=theme.COLOR_GOOD)
-            rows["当前上游"][1].configure(
+            rows["当前出口"][0].configure(text="●", fg=theme.COLOR_GOOD)
+            rows["当前出口"][1].configure(
                 text=f"{cur['ip']}:{cur['port']} · {cur['protocol']} · "
                      f"{cur.get('latency_ms', 0)}ms{lock_tag}", fg=theme.COLOR_TEXT)
         else:
-            rows["当前上游"][0].configure(text="○", fg=theme.COLOR_TEXT_FAINT)
-            rows["当前上游"][1].configure(text="尚未选中（先抓取并验证节点）",
+            rows["当前出口"][0].configure(text="○", fg=theme.COLOR_TEXT_FAINT)
+            rows["当前出口"][1].configure(text="尚未选中（先抓取并验证节点）",
                                           fg=theme.COLOR_TEXT_FAINT)
         alive = sum(1 for p in self.proxies if store.usable(p))
         if self.server:
@@ -3131,12 +3132,12 @@ class MainWindow:
             if cur:
                 lock_tag = " · 已锁定" if self.rotator.is_locked() else ""
                 self.status.set("upstream",
-                                f"当前上游 {cur['ip']}:{cur['port']} · {cur['protocol']} · "
+                                f"当前出口 {cur['ip']}:{cur['port']} · {cur['protocol']} · "
                                 f"{cur.get('latency_ms', 0)}ms{lock_tag}")
             elif alive == 0:
                 self.status.set("upstream", "无可用节点，先抓取并验证")
             else:
-                self.status.set("upstream", f"可用 {alive} 个，等待选择上游…")
+                self.status.set("upstream", f"可用 {alive} 个，等待选择出口…")
         self._update_home_overview()
         self._update_pool_card()
         self.root.after(1000, self._tick)
@@ -3213,7 +3214,7 @@ class MainWindow:
             self._tray.stop()
             self._tray = None
         self._stop_watchdog()
-        # 退出前必须把系统代理还回去：否则本机端口没了，全机流量还指着死端口 → 断网。
+        # 退出前必须把系统代理还回去：否则本地端口没了，全机流量还指着死端口 → 断网。
         # 以前这行只在 docstring 里写着，代码里没有，属于「文档说有、实现没有」。
         if self.sys_proxy_mgr.is_applied:
             self.sys_proxy_mgr.emergency_restore()

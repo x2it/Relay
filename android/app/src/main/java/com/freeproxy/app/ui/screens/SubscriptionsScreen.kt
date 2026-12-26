@@ -55,6 +55,7 @@ import com.freeproxy.app.R
 import com.freeproxy.app.data.model.SubscriptionEntity
 import com.freeproxy.app.ui.RelayRadio
 import com.freeproxy.app.ui.SubscriptionViewModel
+import com.freeproxy.app.ui.components.RelaySnackbarHost
 import com.freeproxy.app.ui.theme.Bad
 import com.freeproxy.app.ui.theme.Good
 import com.freeproxy.app.ui.theme.OnSurface
@@ -97,7 +98,7 @@ fun SubscriptionsScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
-        snackbarHost = { SnackbarHost(hostState = snack) },
+        snackbarHost = { RelaySnackbarHost(hostState = snack) },
         topBar = {
             TopAppBar(
                 title = {

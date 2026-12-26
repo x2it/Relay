@@ -128,7 +128,7 @@ def apply(ctx, config):
 
     def toggle_route(c):
         # 兼容两种入口：`?id=&enabled=` 的查询串，和 {"id":..,"enabled":..} 的 JSON 体。
-        # Web 控制台按 JSON 体调（与抓取源一致），脚本/CLI 走查询串更省事。
+        # Web 控制台按 JSON 体调（与公开源一致），脚本/CLI 走查询串更省事。
         p = _payload(c)
         fid = p.get("id") or c["query"].get("id") or ""
         if "enabled" in p:

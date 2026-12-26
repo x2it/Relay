@@ -32,7 +32,7 @@ def test_login_heal_is_removed_after_clean_restore():
 def test_orphan_heal_looks_at_registry_and_port():
     src = _read("core", "local_proxy.py")
     body = src.split("def heal_orphan", 1)[1].split("def is_proxy_broken", 1)[0]
-    # 先看注册表是否指着本机端口，再确认端口是否真的没人监听
+    # 先看注册表是否指着本地端口，再确认端口是否真的没人监听
     assert "ProxyServer" in body and "ProxyEnable" in body
     assert "create_connection" in body
     assert "self.restore()" in body

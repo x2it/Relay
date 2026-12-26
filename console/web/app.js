@@ -40,7 +40,7 @@ const state = {
 };
 
 const VIEW_META = {
-  overview: ['总览', '代理池健康度与快速开始'],
+  overview: ['总览', '节点池健康度与快速开始'],
   nodes: ['节点', '筛选、锁定、批量验证与导出'],
   web: ['Web', '打不开的页面，经节点打开'],
   distribute: ['分发', '一键生成第三方客户端订阅'],
@@ -424,7 +424,7 @@ async function loadState() {
         <div class="top-sub">${esc(r.method || 'GET')} · ${esc(r.via || 'proxy')}</div>
       </div>
       <span class="pill ${r.ok ? 'good' : 'bad'}">${r.ok ? 'OK' : 'FAIL'}</span>
-    </div>`).join('') : '<div class="empty">还没有经过本机代理的请求</div>';
+    </div>`).join('') : '<div class="empty">还没有经过本地代理的请求</div>';
 
   renderTasks(s.tasks || [], s.starting);
   $('#statusDot').className = 'dot ' + (c.total ? 'ok' : '');
@@ -681,7 +681,7 @@ async function toggleLanShare() {
 }
 
 
-/* ---------------- 来源管理：订阅源 + 抓取源 ---------------- */
+/* ---------------- 来源管理：订阅源 + 公开源 ---------------- */
 /* 交互约定：清单常驻，改动在清单正下方的内联表单里完成，不用浏览器弹窗。
    弹窗（prompt）看着省事，实际有两个硬伤：一是地址是脱敏的，编辑时拿不到原值，
    只能逼人重打；二是出错后要重新走一遍弹窗，填过的东西全丢。 */
@@ -732,7 +732,7 @@ async function loadSources() {
       actions: `<button class="btn ghost sm" data-src-toggle="${s.index}">${s.enabled ? '停用' : '启用'}</button>
                 <button class="btn ghost sm" data-src-edit="${s.index}">编辑</button>
                 <button class="btn ghost sm" data-src-del="${s.index}">删除</button>`,
-    })).join('') : '<div class="src-empty">没有抓取源，点右上角「添加」</div>';
+    })).join('') : '<div class="src-empty">没有公开源，点右上角「添加」</div>';
   } catch (e) {
     box.innerHTML = `<div class="src-empty">${esc(e.message)}</div>`;
   }
@@ -838,7 +838,7 @@ function bindSourceActions() {
       if (s) openSrcForm('source', s);
     });
     if (t.dataset.srcDel) return run(async () => {
-      if (!await confirmDanger('删除这条抓取源', '删除后不再从该来源抓取节点，已有节点不受影响。', '删除来源')) return;
+      if (!await confirmDanger('删除这条公开源', '删除后不再从该来源抓取节点，已有节点不受影响。', '删除来源')) return;
       await api('/ui/api/sources?index=' + t.dataset.srcDel, { method: 'DELETE' });
       await loadSources();
     });
@@ -1017,7 +1017,7 @@ async function openDrawer(id) {
     <div class="kv"><span class="k">来源</span><span class="v">${esc(p.source || '—')}</span></div>
     <div class="kv"><span class="k">最近验证</span><span class="v">${esc(p.last_check || '未验证')}</span></div>
     <div style="display:flex;gap:8px;margin-top:6px">
-      <button class="btn ghost sm" id="drawerLock">${state.nodes.locked === p.id ? '解锁' : '锁定此节点'}</button>
+      <button class="btn ghost sm" id="drawerLock">${state.nodes.locked === p.id ? '解锁' : '锁定'}</button>
       <button class="btn ghost sm" id="drawerCheck">验证</button>
       <button class="btn danger sm" id="drawerDel">删除</button>
     </div>`;
@@ -1509,7 +1509,7 @@ async function loadMeta() {
   adoptTokenFromUrl();   // 必须在第一个请求之前：否则带 ?token 的链接仍会先吃一个 401
   loadUI();
   bind();
-  bindSourceActions();   // 「添加订阅/添加抓取源」按钮在这里绑内联表单
+  bindSourceActions();   // 「添加订阅/添加公开源」按钮在这里绑内联表单
   setView(location.hash.slice(1) || 'overview', false);
   loadMeta();
   loadState().catch(e => toast('无法连接控制台服务：' + e.message, 'bad'));

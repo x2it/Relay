@@ -13,6 +13,7 @@ import json
 from core import capabilities as caps
 from console.api import json_res
 from core import defaults as core_defaults
+from core import store as core_store
 
 # 动态取注册表：注册表是进程级的，测试里会换成全新的实例，别名会指向旧对象
 def _registry():
@@ -155,6 +156,60 @@ def apply(ctx, config):
                       "default": "all"}}},
         annotations={"readOnlyHint": False, "destructiveHint": False,
                      "idempotentHint": True}))
+
+    def cap_route(args, _c):
+        """分流模式：智能 / 全局 / 直连。
+
+        存在意义：这是唯一一个**桌面端有、其它三面没有**的开关——
+        顶栏能切，CLI 只能干瞪眼，也谈不上 MCP 与网页控制台。
+        桌面端以前的切法是「改 settings["mode"] + 热更新规则引擎」，
+        这里照同一份语义走，不另发明一套。
+        """
+        from config import MODE_LABELS, PROXY_MODES
+        s = dict(core_store.load_settings())
+        mode = s.get("mode") if s.get("mode") in PROXY_MODES else "smart"
+        return {"mode": mode, "label": MODE_LABELS.get(mode, "智能"),
+                "choices": [{"mode": m, "label": MODE_LABELS[m]} for m in PROXY_MODES]}
+
+    def cap_route_set(args, c):
+        from config import MODE_LABELS, PROXY_MODES
+        body = _payload(c) or (args or {})
+        mode = str(body.get("mode") or "").strip().lower()
+        if mode not in PROXY_MODES:
+            raise caps.CapabilityError(
+                "bad_mode", "分流模式只支持 " + " / ".join(
+                    f"{m}（{MODE_LABELS[m]}）" for m in PROXY_MODES), 400)
+        s = dict(core_store.load_settings())
+        s["mode"] = mode
+        core_store.save_settings(s)
+        app.settings.update(s)
+        srv = getattr(app, "proxy_server", None)
+        engine = getattr(srv, "rule_engine", None) if srv else None
+        applied = False
+        if engine is not None:
+            try:
+                engine.update(mode=mode)
+                applied = True
+            except Exception:  # noqa: BLE001 - 热更新失败不影响落盘，如实回报
+                applied = False
+        return {"mode": mode, "label": MODE_LABELS[mode], "applied_live": applied}
+
+    _add(caps.Capability(
+        id="relay.route", title="分流模式", desc="智能（国内直连、海外走节点）/ 全局 / 直连",
+        kind="query", handler=cap_route, surfaces=("http", "cli", "mcp", "ui"),
+        annotations={"readOnlyHint": True, "openWorldHint": False},
+        ui=[{"type": "stats", "fields": [
+            {"key": "mode", "label": "分流模式"},
+            {"key": "label", "label": "当前"}]}],
+        tags=("core",)))
+
+    _add(caps.Capability(
+        id="relay.route.set", title="设置分流模式", desc="智能 / 全局 / 直连，写入即对下一次请求生效",
+        kind="action", handler=cap_route_set, surfaces=("http", "cli", "mcp"),
+        schema={"type": "object", "properties": {
+            "mode": {"type": "string", "enum": ["smart", "global", "direct"]}},
+            "required": ["mode"]},
+        annotations={"readOnlyHint": False, "idempotentHint": True}))
 
     def _unregister(_=None):
         for cid in list(mine):

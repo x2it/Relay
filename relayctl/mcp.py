@@ -9,7 +9,7 @@ Agent 侧只需要一份配置：
 暴露的工具刻意少而稳（工具越多，模型选错概率越高）：
   relay_fetch         取一个 URL 的正文（打不开的页面就靠它）
   relay_nodes         列出可用节点（含评分/延迟）
-  relay_status        代理池健康状况
+  relay_status        节点池健康状况
   relay_subscription  生成订阅地址（Clash/Surge/...）
 """
 from __future__ import annotations

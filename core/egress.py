@@ -210,7 +210,7 @@ def _explain(exc: BaseException, proxy_status: int = 0) -> str:
     low = str(exc).lower()
     if "unable to connect to proxy" in low or "proxyerror" in low:
         if proxy_status == 502:
-            return "本地代理回 502：没有可用上游节点（先抓节点或验证）"
+            return "本地代理回 502：没有可用出口节点（先抓节点或验证）"
         if proxy_status == 407:
             return "本地代理要求访问口令（Token），检查设置里的 Token"
         if proxy_status == 403:
@@ -249,7 +249,7 @@ def _proxy_verdict(proxy: str, host: str, port: int, timeout: float,
     """亲自发一次 CONNECT，读代理回的状态码（失败返回 0）。
 
     为什么需要它：requests 把「代理明确回了 502」和「代理根本没在听」都报成
-    ProxyError('Unable to connect to proxy')，照抄这句话会把「没有可用上游」
+    ProxyError('Unable to connect to proxy')，照抄这句话会把「没有可用出口」
     说成「代理没启动」，用户照着错的提示去修，永远修不好。
     """
     from urllib.parse import urlparse
@@ -292,8 +292,8 @@ def advice_for(alive: int, speed_kbps: float = 0.0, proxy_running: bool = True,
     if not proxy_running:
         steps.append("点「启动本地代理」")
     if alive > 0 and speed_kbps < 10:
-        steps.append("右键该节点解除锁定，让自动切换选快代理")
-    addr = proxy_addr or "本地监听地址"
+        steps.append("右键该节点解锁，让自动切换挑快节点")
+    addr = proxy_addr or "本地代理地址"
     steps.append(f"浏览器代理设为 {addr}（HTTP 和 HTTPS 都要）")
     steps.append("如仍不通，重新抓取验证（公开节点易失效）")
     return steps
