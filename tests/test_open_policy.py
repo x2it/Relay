@@ -43,5 +43,9 @@ def test_stop_and_quit_restore_system_proxy():
     src = _main_window()
     stop = src.split("def _stop_server(", 1)[1].split("def ", 1)[0]
     assert "emergency_restore()" in stop, "停止本地代理要把系统代理还回去，否则全机断网"
-    quit_fn = src.split("def quit_app(", 1)[1].split("def ", 1)[0]
-    assert "emergency_restore()" in quit_fn, "退出要还原系统代理，否则全机流量指着死端口"
+    # 退出流程拆成了「步骤表 + 执行器」：还原系统代理是步骤表里的第一件事，
+    # 因为它必须发生在本地端口关闭之前。
+    quit_path = src.split("def _shutdown_steps(", 1)[1].split("def restore_window", 1)[0]
+    assert "emergency_restore()" in quit_path, "退出要还原系统代理，否则全机流量指着死端口"
+    assert quit_path.index("emergency_restore()") < quit_path.index("_engine()"), \
+        "系统代理必须先还原，再停内核/本地端口"

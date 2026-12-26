@@ -81,3 +81,7 @@ android/app/libs/
 # 迁移备份（settings.json.v0.bak 这类）不留库
 data/*.bak
 *.bak
+
+# 退出报告与本地工作产物
+data/last_exit.json
+work/

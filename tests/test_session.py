@@ -124,7 +124,7 @@ def _ui_src():
 def test_desktop_flushes_session_on_exit_and_tray():
     """收进托盘、真正退出都必须先 flush：被强杀也不能丢"停在哪一页"。"""
     src = _ui_src()
-    quit_block = src[src.index("def quit_app"):src.index("def restore_window")]
+    quit_block = src[src.index("def _shutdown_steps"):src.index("def restore_window")]
     assert "_flush_session()" in quit_block
     close_block = src[src.index("def on_close"):src.index("def _ensure_tray")]
     assert "_flush_session()" in close_block

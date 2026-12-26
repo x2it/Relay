@@ -50,6 +50,16 @@ def _mid(text: str, limit: int = 24) -> str:
     return f"{text[:head]}…{text[-tail:]}"
 
 
+def app_base() -> str:
+    """这份程序所在的目录（打包后 = exe 同级目录，开发时 = 仓库根）。
+
+    退出时要扫「本安装目录里的残留内核」，用的就是它：只看我们自己这份
+    程序带的 bin，不碰别的客户端。
+    """
+    import sys
+    return os.path.dirname(os.path.abspath(sys.executable))
+
+
 def _host_of(url: str) -> str:
     """从一个 URL 里取主机名，取不到就原样返回（状态栏只说域名，不铺整条链接）。"""
     try:
@@ -2154,12 +2164,13 @@ class MainWindow:
 
     def _diagnostic_body(self, write, ok, bad, w, post):
         """七节诊断：第 1 节出口自检（真实页面），第 2~6 节本地逐项排查，
-        第 7 节把「被兜底吞掉的错误」摆出来——否则功能坏了只剩「数字不动」。"""
+        第 7 节把「被兜底吞掉的错误」摆出来，第 8 节交代「上次退出干不干净」
+        ——否则功能坏了只剩「数字不动」，退出漏了只剩「文件夹正在使用」。"""
         import socket, time
 
         # === 1 / 6 · 出口自检：现在这个出口到底能不能打开网站 ===
         write("")
-        write("1/7 出口自检（经本软件真实访问网站）", "h")
+        write("1/8 出口自检（经本软件真实访问网站）", "h")
         if not (self.server and getattr(self.server, "_running", False)):
             w("本地代理未运行，跳过出口自检")
             w("先点「启动本地代理」，再点「重新诊断」")
@@ -2178,7 +2189,7 @@ class MainWindow:
 
         # === 5 项检查 ===
         write("")
-        write("2/7 本地代理端口检查", "h")
+        write("2/8 本地代理端口检查", "h")
         host = self.settings["local_host"]
         port = self.settings["local_port"]
         if self.server and self.server._running:
@@ -2194,7 +2205,7 @@ class MainWindow:
                 bad(f"端口 {host}:{port} 未被占用，需先点「启动本地代理」")
 
         write("")
-        write("3/7 可用节点检查", "h")
+        write("3/8 可用节点检查", "h")
         alive_cnt = sum(1 for p in self.proxies if store.usable(p))
         if alive_cnt > 0:
             ok(f"可用节点：{alive_cnt} / {len(self.proxies)}")
@@ -2212,7 +2223,7 @@ class MainWindow:
             w("必须先点「抓取节点」再「验证全部」，拿到可用节点后才能用")
 
         write("")
-        write("4/7 本机能直连外网吗？（判断是否需用代理）", "h")
+        write("4/8 本机能直连外网吗？（判断是否需用代理）", "h")
         try:
             s = socket.create_connection(("8.8.8.8", 53), timeout=5)
             s.close()
@@ -2221,7 +2232,7 @@ class MainWindow:
             w(f"无法直接连 8.8.8.8:53（{e}）· 本机外网可能受限，必须靠代理")
 
         write("")
-        write("5/7 用当前出口节点尝试访问 Google", "h")
+        write("5/8 用当前出口节点尝试访问 Google", "h")
         cur = self.rotator.pick() if self.rotator.current() is None else self.rotator.current()
         if not cur:
             bad("没有可测的出口")
@@ -2282,7 +2293,7 @@ class MainWindow:
                 bad(f"异常：{e}")
 
         write("")
-        write("6/7 本机能否连到本地代理端口（模拟浏览器）", "h")
+        write("6/8 本机能否连到本地代理端口（模拟浏览器）", "h")
         if not self.server:
             w("本地代理未运行，跳过。建议先启动后再诊断一次")
         else:
@@ -2315,7 +2326,7 @@ class MainWindow:
                 w("确认代理已启动；如端口冲突去「设置」换端口")
 
         write("")
-        write("7/7 内部失败记录（被兜底吞掉的错误）", "h")
+        write("7/8 内部失败记录（被兜底吞掉的错误）", "h")
         # 为什么要给用户看这个：界面上「数字不动」「整列未测得」这类现象，
         # 原因全在兜底里被吞掉了。这里把最近的记录原样贴出来，用户反馈时不用猜。
         from core import errlog
@@ -2330,6 +2341,29 @@ class MainWindow:
                 write(f"  · {_it['at']}  {_it['where']}  {_it['kind']}: {_it['message']}"
                       + (f"（重复 {_cnt} 次）" if _cnt > 1 else ""), "dim")
             write(f"  完整日志：{_sum['log_file']}", "dim")
+
+        write("")
+        write("8/8 上次退出是否干净（进程有没有留下）", "h")
+        # 「点了退出，文件夹却删不掉」的全部答案在这里：退出时的每一步、
+        # 有没有残留的内核进程，都写进了 last_exit.json。
+        from core import exitclean, proc as _proc
+        _rep = exitclean.last()
+        if not _rep:
+            w("还没有退出记录（本次启动后尚未退出过）")
+        else:
+            (ok if _rep.get("clean") else bad)(exitclean.summary_line(_rep))
+            for _r in (_rep.get("steps") or []):
+                if not _r.get("ok"):
+                    bad(f"{_r.get('step')}：{_r.get('error') or '未完成'}")
+                else:
+                    write(f"  · {_r.get('step')}  {_r.get('ms')}ms", "dim")
+            if _rep.get("leftover"):
+                w(f"仍有内核进程占用安装目录：{_rep['leftover']}（可用 --cleanup 清理）")
+        _live = _proc.strays(name="sing-box", prefix=app_base())
+        if _live:
+            bad(f"此刻本目录下还有内核进程在跑：{[x['pid'] for x in _live]}")
+        else:
+            write("  本目录当前没有残留内核进程", "dim")
 
         write("")
         write("-" * 56, "dim")
@@ -2523,6 +2557,15 @@ class MainWindow:
         if self.server:
             self.server.stop()
             self.server = None
+        # 内核跟着停：本地代理都关了，sing-box 留着只是白占内存和一个 exe 句柄。
+        # 不停它的话，用户「关掉代理」之后安装目录依然被锁着，紧接着的覆盖安装
+        # 就会失败——这正是「关了就删不掉」的来源之一。
+        try:
+            from core.engine import ENGINE
+            ENGINE.stop()
+        except Exception:
+            pass
+        self._engine_key = ""
         self.btn_toggle.rebuild("启动本地代理", kind="primary")
         self.status.set_dot(theme.COLOR_TEXT_FAINT)
         self.status.set("local", f"本地代理 {self.settings['local_host']}:{self.settings['local_port']} 未运行")
@@ -3230,34 +3273,130 @@ class MainWindow:
         except Exception:
             pass
 
+    def _shutdown_steps(self):
+        """退出要撤掉的东西，按「先断流量、再收资源、最后落盘」排序。
+
+        每一步都必须是幂等的：`quit_app` 可能被顶栏「退出」、托盘「退出」、
+        热键、关窗兜底多条路同时触发，重复调用不能互相踩。
+
+        顺序为什么是这样：
+          1. 系统代理先还原——本地端口马上要没了，指向死端口=全机断网；
+          2. 停本地代理（不再接新连接）；
+          3. 停内核（sing-box）——**这一条以前漏了**，它会让 exe 留着锁住安装目录；
+          4. 停后台线程（看门狗、热键、托盘）；
+          5. 取消定时器、落盘、清实例登记——磁盘只能最后写，先写会被后面的步骤覆盖。
+        """
+        from core.engine import ENGINE
+
+        def _sys_proxy():
+            if self.sys_proxy_mgr.is_applied:
+                self.sys_proxy_mgr.emergency_restore()
+
+        def _local():
+            if self.server:
+                self.server.stop()
+
+        def _engine():
+            ENGINE.stop()
+
+        def _timers():
+            if self._auto_save_id:
+                try:
+                    self.root.after_cancel(self._auto_save_id)
+                except Exception:
+                    pass
+                self._auto_save_id = None
+
+        def _session():
+            self._flush_session()
+
+        def _store():
+            store.save_proxies(self.proxies)
+
+        def _instance():
+            # 留着会让「下一次启动」把已退出的进程号当成活实例
+            try:
+                from config import DATA_DIR
+                os.remove(os.path.join(DATA_DIR, "instance.json"))
+            except Exception:
+                pass
+
+        return [
+            ("系统代理", _sys_proxy),
+            ("本地代理", _local),
+            ("内核", _engine),
+            ("看门狗", self._stop_watchdog),
+            ("热键", self._stop_hotkey),
+            ("托盘", self._stop_tray),
+            ("定时器", _timers),
+            ("会话", _session),
+            ("节点池", _store),
+            ("实例登记", _instance),
+        ]
+
+    def _stop_hotkey(self):
+        hk = getattr(self, "_hotkey", None)
+        if hk is not None:
+            try:
+                hk.stop()
+            finally:
+                self._hotkey = None
+
+    def _stop_tray(self):
+        tray = getattr(self, "_tray", None)
+        if tray is not None:
+            try:
+                tray.stop()
+            finally:
+                self._tray = None
+
     def quit_app(self):
-        """真正退出：先停看门狗与代理（含恢复系统代理），再销毁窗口。"""
+        """真正退出：分步撤、每步兜底、最后一定销毁窗口并让进程真的结束。
+
+        为什么不再写成一条直线：以前只要中间任何一步抛异常（还原系统代理失败、
+        存盘失败），后面的 `root.destroy()` 就再也走不到——窗口僵着，用户以为
+        「退了」，进程还在，安装目录被锁住。现在每一步单独接住异常、记进
+        `data/last_exit.json`，窗口的销毁放在 finally 里，谁也拦不住。
+        """
+        if getattr(self, "_quitting", False):
+            return
+        self._quitting = True
         self._really_quit = True
-        if getattr(self, "_hotkey", None) is not None:
-            self._hotkey.stop()
-            self._hotkey = None
-        if getattr(self, "_tray", None) is not None:
-            self._tray.stop()
-            self._tray = None
-        self._stop_watchdog()
-        # 退出前必须把系统代理还回去：否则本地端口没了，全机流量还指着死端口 → 断网。
-        # 以前这行只在 docstring 里写着，代码里没有，属于「文档说有、实现没有」。
-        if self.sys_proxy_mgr.is_applied:
-            self.sys_proxy_mgr.emergency_restore()
-        if self.server:
-            self.server.stop()
-        if self._auto_save_id:
-            self.root.after_cancel(self._auto_save_id)
-            self._auto_save_id = None
-        self._flush_session()          # 窗口在哪、停在哪一页，先记住再关
-        store.save_proxies(self.proxies)
-        # 退出时清掉实例登记：留着会让「下一次启动」把已退出的进程号当成活实例。
         try:
-            from config import DATA_DIR
-            os.remove(os.path.join(DATA_DIR, "instance.json"))
+            self.status.set("keepalive", "正在退出：还原代理、停内核…")
+            self.root.update_idletasks()
         except Exception:
             pass
-        self.root.destroy()
+
+        from core import exitclean, proc as proc_mod
+        rows = []
+        for name, step in self._shutdown_steps():
+            t0 = time.time()
+            try:
+                step()
+                rows.append({"step": name, "ok": True,
+                             "ms": round((time.time() - t0) * 1000)})
+            except Exception as exc:  # 单步失败不许挡住退出
+                rows.append({"step": name, "ok": False,
+                             "ms": round((time.time() - t0) * 1000),
+                             "error": f"{type(exc).__name__}: {exc}"})
+
+        # 最后一道：本安装目录里不许留下我们起的 sing-box。
+        # 前面 ENGINE.stop 已经停过，这里再扫一遍是因为「停不掉」也是真实可能
+        # （进程卡在 I/O、权限被拦），残留一个就足以让目录删不掉。
+        killed, leftover = [], []
+        try:
+            base = app_base()
+            killed = proc_mod.kill_strays(name="sing-box", prefix=base)
+            leftover = [s["pid"] for s in proc_mod.strays(name="sing-box", prefix=base)]
+        except Exception:
+            pass
+        exitclean.write(rows, killed=killed, leftover=leftover)
+
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
 
     def restore_window(self):
         """从托盘/后台把窗口提上来：依次还原、短暂置顶、抢焦点，最后取消置顶。"""

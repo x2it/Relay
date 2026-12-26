@@ -393,21 +393,36 @@ class SingBoxEngine:
             backoff = 1.0
         self._status.last_error = self._status.last_error or "多次重启失败，已停止"
 
-    def stop(self) -> None:
+    def stop(self, timeout: float = 3.0) -> bool:
+        """停内核：先礼后兵，最后必须**确认进程消失**。
+
+        返回 True 表示确认没有内核进程留在本机。
+
+        为什么不能只 terminate 了事：sing-box 是 Go 程序，带本地套接字与日志
+        管道时 terminate 可能只是关掉窗口、进程还在；它一旦活过 app 退出，
+        `bin/sing-box.exe` 就锁住了整个安装目录——用户删不掉、覆盖安装失败，
+        反馈回来的话是「点了退出，文件夹正在使用」。这里 terminate → kill →
+        taskkill /T 三级，每一级都等它真的消失。
+        """
         with self._lock:
             self._stopping = True
-            proc, self._proc = self._proc, None
-            if proc is not None:
+            p, self._proc = self._proc, None
+            pid = int(getattr(p, "pid", 0) or 0)
+            if p is not None:
                 try:
-                    proc.terminate()
-                    proc.wait(timeout=3)
+                    p.terminate()
+                    p.wait(timeout=timeout)
                 except Exception:
                     try:
-                        proc.kill()
+                        p.kill()
+                        p.wait(timeout=timeout)
                     except Exception:
                         pass
+                if pid and proc.is_alive(pid):
+                    proc.kill_tree(pid, timeout=5.0)
             self._status.running = False
             self._status.pid = 0
+            return not (pid and proc.is_alive(pid))
 
     def status(self) -> EngineStatus:
         if self.binary and not self._status.version:

@@ -370,6 +370,29 @@ def main():
                 pass
         return
 
+    # `Relay.exe --cleanup`：一键清理「上次没退干净」留下的内核进程。
+    # 现场是：点过退出，窗口没了，但 bin\sing-box.exe 还在跑，安装目录删不掉
+    # （「文件夹正在使用」）。清理范围只两种，别的客户端正在用的那份不碰：
+    #   ① 孤儿内核：父进程已经不在了（上次是被强杀/断电）；
+    #   ② 住在 Relay 目录里的内核：路径里带 relay，一眼是我们自己的安装。
+    if "--cleanup" in sys.argv:
+        from core import exitclean, proc as _proc
+        hits = {}
+        for it in _proc.strays(name="sing-box"):
+            if it["orphan"] or "relay" in os.path.normcase(it["path"] or ""):
+                hits[it["pid"]] = it
+        killed = [pid for pid in hits if _proc.kill_tree(pid)]
+        for pid, it in hits.items():
+            mark = "已结束" if pid in killed else "结束失败"
+            print(f"[cleanup] {it['path'] or it['name']} (pid {pid}) {mark}")
+        if not hits:
+            print("[cleanup] 没有残留内核进程：上次是干净退出")
+        else:
+            print(f"[cleanup] 共 {len(killed)}/{len(hits)} 个已结束，安装目录现在可以删除")
+        exitclean.write([{"step": "cleanup", "ok": len(killed) == len(hits), "ms": 0}],
+                        killed=killed, note="--cleanup")
+        return
+
     # `Relay.exe --version`：不用打开界面就能确认「手上这个 exe 是哪一版」。
     # 覆盖安装后「界面没变」的疑问，最后都落在这句上。
     if "--version" in sys.argv or "-V" in sys.argv:
@@ -518,6 +541,16 @@ def main():
                      "exe": os.path.abspath(sys.executable),
                      "started": time.strftime("%Y-%m-%d %H:%M:%S")})
 
+    # 上一次如果是被强杀 / 断电 / 蓝屏，我们起的内核可能还活着，继续锁着 bin 目录：
+    # 于是「装了新版却删不掉旧目录」。开局先把自己这份程序目录里的残留内核清掉。
+    try:
+        from core import proc as _proc
+        _gone = _proc.kill_strays(name="sing-box", prefix=_base_dir())
+        if _gone:
+            print(f"[Relay] 启动前清掉上次残留的内核进程：{_gone}")
+    except Exception:
+        pass
+
     # 数据迁移先于界面：老版本数据升级到当前结构，失败也不阻塞启动
     try:
         from core import migrations
@@ -578,16 +611,65 @@ def main():
     root.report_callback_exception = _tk_exception
     root.protocol("WM_DELETE_WINDOW", app.on_close)
     _spawn_show_listener(app)
-    # 全局异常捕获：任何未处理异常都恢复系统代理
     import atexit
-    def _global_cleanup():
+    atexit.register(lambda: _global_cleanup(app))
+    root.mainloop()
+    # 主循环结束 = 用户要退出（或界面崩了）。走到这里必须确保进程真的结束：
+    # 否则残留的 exe / 内核进程会把安装目录锁住，用户删不掉、覆盖安装失败。
+    _finalize(app)
+
+
+def _base_dir() -> str:
+    """这份程序所在的目录（打包后 = exe 同级）。"""
+    return os.path.dirname(os.path.abspath(sys.executable))
+
+
+def _global_cleanup(app=None) -> None:
+    """所有退出路径共用的收尾（正常退出、异常退出、atexit）。
+
+    只做「不依赖窗口」的三件事：系统代理还原、内核停止、本目录残留内核清理。
+    每件事单独兜底，任何一步失败都不影响其它步——退出路径上不许再抛异常。
+    """
+    try:
+        mgr = getattr(app, "sys_proxy_mgr", None)
+        if mgr is not None and mgr.is_applied:
+            mgr.emergency_restore()
+    except Exception:
+        pass
+    try:
+        from core.engine import ENGINE
+        ENGINE.stop()
+    except Exception:
+        pass
+    try:
+        from core import proc as _proc
+        _proc.kill_strays(name="sing-box", prefix=_base_dir())
+    except Exception:
+        pass
+
+
+def _finalize(app=None) -> None:
+    """主循环之后的最后一环：做完该做的，然后确定性地结束进程。
+
+    为什么必须 `os._exit`：Tk 主循环退出后，解释器还要等所有非 daemon 线程、
+    还要跑 atexit。托盘后端线程、控制台连接线程、内核监督线程里任何一个卡住，
+    Relay.exe 就会「窗口没了、进程还在」，把安装目录锁死——用户看到的就是
+    「点了退出，文件夹正在使用，删不掉」。这里先把清理做完（还原代理、停内核、
+    关日志、刷输出），再硬退出，不给任何线程拖住进程的机会。
+    """
+    _global_cleanup(app)
+    try:
+        import logging
+        logging.shutdown()
+    except Exception:
+        pass
+    for stream in (sys.stdout, sys.stderr):
         try:
-            if hasattr(app, 'sys_proxy_mgr') and app.sys_proxy_mgr.is_applied:
-                app.sys_proxy_mgr.emergency_restore()
+            if stream is not None:
+                stream.flush()
         except Exception:
             pass
-    atexit.register(_global_cleanup)
-    root.mainloop()
+    os._exit(0)
 
 
 def _entry():
