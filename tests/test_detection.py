@@ -207,3 +207,40 @@ def test_cli_accepts_full_quick_scan():
     src = _read("main.py")
     assert '"--sample"' in src
     assert "detection.SAMPLE_DEFAULT" in src
+
+
+# ------------------------------------------------------------ 快速开始的范围
+
+def test_oneshot_reuses_fresh_owned_nodes():
+    """刚测过、还有可用节点：快速开始不该把几十条订阅节点再全量重测一遍。"""
+    owned = [_node(ip="1.1.1.1", minutes_ago=1), _node(ip="2.2.2.2", minutes_ago=3)]
+    targets, mode = D.oneshot_plan(owned, {"check_scope": "pending"}, store.usable)
+    assert targets == [] and mode == D.ONESHOT_REUSE
+
+
+def test_oneshot_checks_only_stale_owned_nodes():
+    fresh, old = _node(ip="1.1.1.1", minutes_ago=1), _node(ip="2.2.2.2", minutes_ago=40)
+    targets, mode = D.oneshot_plan([fresh, old], {"check_scope": "pending"}, store.usable)
+    assert targets == [old] and mode == D.ONESHOT_CHECK
+
+
+def test_oneshot_honors_full_retest_setting():
+    owned = [_node(ip="1.1.1.1", minutes_ago=1), _node(ip="2.2.2.2", minutes_ago=1)]
+    targets, mode = D.oneshot_plan(owned, {"check_scope": "all"}, store.usable)
+    assert len(targets) == 2 and mode == D.ONESHOT_CHECK
+
+
+def test_oneshot_retries_when_fresh_results_are_all_dead():
+    dead = [_node(ip="1.1.1.1", minutes_ago=1, alive=False, https_ok=False)]
+    targets, mode = D.oneshot_plan(dead, {"check_scope": "pending"}, store.usable)
+    assert targets == dead and mode == D.ONESHOT_CHECK
+
+
+def test_oneshot_without_owned_nodes_is_empty():
+    assert D.oneshot_plan([], {}, store.usable) == ([], D.ONESHOT_EMPTY)
+
+
+def test_desktop_quick_start_uses_oneshot_plan():
+    win = _read("ui", "main_window.py")
+    assert "DETECTION.oneshot_plan(owned, self.settings, store.usable)" in win
+    assert "DETECTION.ONESHOT_REUSE" in win

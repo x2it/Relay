@@ -1974,10 +1974,17 @@ class MainWindow:
             return
         owned = self._owned()
         if owned:
-            # 有自己的订阅就先验自己的：几十条秒级出结果，不等公共池
+            # 自己的订阅优先，但走「检测范围」同一口径：只测待测，刚测过就直接用
             self._oneshot_phase = "owned"
-            self.prog_lbl.configure(text=f"验证自己导入的 {len(owned)} 个节点…")
-            self._check_with_callback(self._oneshot_after_check, targets=owned)
+            targets, mode = DETECTION.oneshot_plan(owned, self.settings, store.usable)
+            if mode == DETECTION.ONESHOT_REUSE:
+                alive = sum(1 for p in owned if store.usable(p))
+                self.prog_lbl.configure(
+                    text=f"订阅节点 {alive} 个 10 分钟内已验证，直接用")
+                self._oneshot_after_check()
+                return
+            self.prog_lbl.configure(text=f"验证自己导入的 {len(targets)} 个节点…")
+            self._check_with_callback(self._oneshot_after_check, targets=targets)
             return
         snap = [] if force else store.load_snapshot()
         if snap:

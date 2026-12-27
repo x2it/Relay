@@ -16,7 +16,7 @@
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core import state as runtime_state
 
@@ -97,3 +97,31 @@ def idle_hint(todo: int, total: int) -> str:
     if not todo:
         return f"全部 {total} 个都是新的（10 分钟内测过）；要重测请点「全部重测」"
     return f"待测 {todo} / 共 {total}；「全部重测」会忽略新鲜度，一条不留地重测"
+
+
+ONESHOT_CHECK = "check"     # 验证一批待测节点
+ONESHOT_REUSE = "reuse"     # 刚测过且仍有可用节点，不必重验
+ONESHOT_EMPTY = "empty"     # 没有自己的订阅节点
+
+
+def oneshot_plan(owned: List[Dict], settings: Optional[Dict] = None,
+                 usable: Optional[Callable[[Dict], bool]] = None) -> Tuple[List[Dict], str]:
+    """「快速开始」面对自备订阅节点时，这一轮到底要做什么。
+
+    以前这里不看「检测范围」，每次点快速开始都把几十条订阅节点全部重测一遍，
+    等于把最省时间的一条路走成了最慢的一条。现在与验证按钮同一口径：
+    只测待测，刚测过且仍有可用节点就直接复用。
+
+    返回 (targets, mode)：mode 为 check 时按 targets 验证；reuse 时跳过验证。
+    """
+    items = list(owned or [])
+    if not items:
+        return [], ONESHOT_EMPTY
+    targets, _label = plan(items, settings)
+    if not targets:
+        ok = usable or (lambda p: bool(p.get("alive")))
+        if any(ok(p) for p in items):
+            return [], ONESHOT_REUSE
+        # 全部刚测过、且没有一条可用：这时候必须重来一遍，否则等于放弃
+        return items, ONESHOT_CHECK
+    return targets, ONESHOT_CHECK
