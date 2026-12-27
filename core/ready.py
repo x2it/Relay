@@ -41,6 +41,10 @@ DEFAULT_MAX_LATENCY_MS = 1500
 DEFAULT_MIN_KBPS = 200.0
 # 需要几个达标节点：默认 2 个，留一个冗余，失效时可直接切换不必重新搜寻。
 DEFAULT_NEED = 2
+# 起步样本：一键找可用先测这么多条，达标即停；找不到就翻倍扩样，直到候选全量。
+FIRST_SAMPLE = 480
+# 扩样倍率：窗口不够就翻倍，避免一轮加几十条地磨。
+SAMPLE_GROWTH = 2
 
 
 @dataclass
@@ -266,7 +270,8 @@ def find_ready(bar_in: ReadyBar,
                proxies: Optional[List[Dict]] = None,
                workers: int = 16,
                timeout: int = 5,
-               max_probe: int = 480,
+               max_probe: int = FIRST_SAMPLE,
+               escalate: bool = True,
                speed_workers: int = 2,
                on_progress: Optional[Callable[[str, int, int], None]] = None,
                cancel_event: Optional[threading.Event] = None,
@@ -301,7 +306,9 @@ def find_ready(bar_in: ReadyBar,
         0 if p.get("alive") else 1,
         int(p.get("latency_ms") or 99999),
     ))
-    candidates = candidates[:max_probe]
+    # 不截断：候选全量留在手里，覆盖范围由「起步样本 → 扩样 → 全量」推进。
+    # 截断到 480 会让用户把「本次总量」调到 3000 却只测 480，
+    # 然后被告知「没有可用节点」，这是错误结论。
 
     if not candidates:
         msg = ("没有可探测的候选节点，请先抓取或导入节点"
@@ -320,16 +327,31 @@ def find_ready(bar_in: ReadyBar,
     def _cancelled() -> bool:
         return cancel_event is not None and cancel_event.is_set()
 
+    # 起步样本：先测这么多条，够用就停；不够就翻倍扩样，直到候选全量。
     batch = max(1, min(workers, 32))
     # 测速并发上限：吞吐是「抢占式」指标，多路同时下载会互相拉低，
     # 让本可达标的节点被误判为速度不达标。实测 6 路并发会把 5MB/s 的节点
     # 压到不足 200KB/s，所以测速阶段必须限流。
     speed_workers = max(1, min(speed_workers, 4))
 
-    for i in range(0, total, batch):
+    window = min(max(1, int(max_probe or FIRST_SAMPLE)), total)
+    rounds = 1
+    cursor = 0
+    while cursor < total:
         if _cancelled():
             break
-        chunk = candidates[i:i + batch]
+        if cursor >= window:
+            if not escalate or window >= total:
+                break
+            window = min(total, max(window * SAMPLE_GROWTH, cursor + batch))
+            rounds += 1
+            if on_progress:
+                on_progress(
+                    f"起步 {max_probe} 条没找到够用的，扩样到 {window} 条（候选 {total}）",
+                    int(cursor * 100 / max(total, 1)), len(ready))
+            continue
+        chunk = candidates[cursor:min(window, cursor + batch)]
+        cursor += len(chunk)
 
         # 阶段一：并发判可达 + 量延迟（不测速，避免带宽互抢）
         with ThreadPoolExecutor(max_workers=batch) as ex:
@@ -362,8 +384,9 @@ def find_ready(bar_in: ReadyBar,
                 ready.append(p)
         if on_progress:
             on_progress(
-                f"探测中 {probed}/{total} · 可用 {len(ready)}/{bar.need}（{bar.site}）",
-                int(probed * 100 / max(total, 1)), len(ready))
+                f"探测中 {probed}/{window}（候选 {total}，第 {rounds} 轮）· "
+                f"可用 {len(ready)}/{bar.need}（{bar.site}）",
+                int(cursor * 100 / max(total, 1)), len(ready))
         if len(ready) >= bar.need:
             stopped = True
             break
@@ -382,7 +405,10 @@ def find_ready(bar_in: ReadyBar,
     elif picked:
         msg = f"找到 {len(picked)} 个可用节点（不足 {bar.need} 个），已全部保留"
     else:
-        msg = (f"探测 {probed} 条后仍无节点满足「{bar.describe()}」，"
+        covered = (f"候选 {total} 条已全部测完（{rounds} 轮）"
+                   if probed >= total else
+                   f"已测 {probed} 条（候选 {total} 条，共 {rounds} 轮）后停止")
+        msg = (f"{covered}，仍无节点满足「{bar.describe()}」；"
                "可放宽延迟/速度门槛或更换目标站点")
     return {"ready": picked, "probed": probed, "reused": len(reused),
             "stopped_early": stopped, "message": msg, "bar": bar}

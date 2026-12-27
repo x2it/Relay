@@ -172,3 +172,34 @@ def test_custom_target_url_is_first_class():
     assert "example.org" in bar.describe()
     node = _p(site="custom:example.org", latency=500, kbps=300)
     assert ready.meets_bar(node, bar)
+
+
+def test_find_ready_escalates_sample_until_candidates_exhausted(monkeypatch):
+    """起步样本没找到就扩样，一直测到候选全量，而不是 480 条封顶。"""
+    seen = []
+
+    def fake_tunnel(p, host, port, timeout=5):
+        seen.append(p["ip"])
+        return (False, 0)
+
+    monkeypatch.setattr(ready.checker, "_test_connect_tunnel", fake_tunnel)
+    pool = [_p(ip=f"n{i}", alive=False, https_ok=False, site="", latency=0, kbps=0.0)
+            for i in range(40)]
+    steps = []
+    out = ready.find_ready(ready.ReadyBar(site="google", need=2), proxies=pool,
+                           workers=4, max_probe=8,
+                           on_progress=lambda msg, pct, n: steps.append(msg))
+    assert out["probed"] == 40, f"应测到全量，实际 {out['probed']}"
+    assert len(set(seen)) == 40
+    assert any("扩样到" in s for s in steps), steps
+    assert "全部测完" in out["message"]
+
+
+def test_find_ready_can_disable_escalation(monkeypatch):
+    monkeypatch.setattr(ready.checker, "_test_connect_tunnel", lambda *a, **k: (False, 0))
+    pool = [_p(ip=f"n{i}", alive=False, https_ok=False, site="", latency=0, kbps=0.0)
+            for i in range(40)]
+    out = ready.find_ready(ready.ReadyBar(site="google", need=2), proxies=pool,
+                           workers=4, max_probe=8, escalate=False)
+    assert out["probed"] == 8
+    assert "已测 8 条" in out["message"]

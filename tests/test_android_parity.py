@@ -71,3 +71,27 @@ def test_fetch_limits_reach_the_discoverer():
     screen = _read("ui/screens/SettingsScreen.kt")
     for label in ("并发源数", "单源上限", "本次总量"):
         assert label in screen, f"设置页缺「{label}」"
+
+
+def test_ready_finder_escalates_instead_of_truncating():
+    """「找可用」不许把候选截断在固定条数：不够就要扩样，直到候选全量。
+
+    旧实现 `.take(MAX_PROBE)` 让 1500 条节点池只测 480 条就宣布「没有可用节点」，
+    且与「本次总量」毫无关联。这里钉住新口径：
+    - 候选不再 take 截断；
+    - 有起步样本常量与扩样倍率；
+    - 扩样过程有进度文案与「全部测完」的如实结论。
+    """
+    src = _read("net/ReadyFinder.kt")
+    assert "const val FIRST_SAMPLE" in src and "const val SAMPLE_GROWTH" in src
+    body = re.search(r"val merged = .*?\.toList\(\)", src, re.S).group(0)
+    assert ".take(" not in body, "候选列表又被截断了：采样上限必须由扩样推进，而不是截断"
+    assert "扩样到" in src and "候选 $covers" in src
+    assert "已全部测完" in src
+
+
+def test_ready_finder_shares_sample_scope_with_settings_copy():
+    """设置页要把「找可用」的覆盖口径讲清楚，否则用户只能猜数量从哪来。"""
+    src = _read("ui/screens/SettingsScreen.kt")
+    assert "起步样本" in src and "扩样" in src
+    assert "不受并发源数影响" in src

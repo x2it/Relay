@@ -25,8 +25,18 @@ class ReadyFinder(
     private val fleetGuard: suspend (List<ProxyInfo>) -> Boolean = { true },
 ) {
     companion object {
-        /** 单轮最多探测多少条候选（够用即停，通常远用不到） */
-        const val MAX_PROBE = 480
+        /**
+         * 首批样本：先测这么多条，够用就停。
+         *
+         * 以前这里叫 MAX_PROBE 并把候选**截断**在 480 条：1500 条节点池里
+         * 第 481 条之后的节点永远不会被看一眼，界面上却写「探测 480 条后仍无节点」。
+         * 更糟的是它和「本次总量」完全脱钩，用户把总量调到 3000，找可用实际只测 480。
+         * 现在它是**起步窗口**，不够就扩样（×2）直到候选全量，一条不漏。
+         */
+        const val FIRST_SAMPLE = 480
+
+        /** 扩样倍率：窗口不够就翻倍，避免一轮加几十条地磨。 */
+        const val SAMPLE_GROWTH = 2
     }
 
     /** 统一探测层级：L3 按目标网址真实访问（支持预设与自定义网址），不再硬编码站点集合。 */
@@ -97,7 +107,8 @@ class ReadyFinder(
                         .thenBy { it.latencyMs ?: Long.MAX_VALUE }
                         .thenByDescending { it.createdAt }
                 )
-                .take(MAX_PROBE)
+                // 不再截断：候选全量留在这里，探测阶段按「起步样本 → 扩样 → 全量」推进。
+                // 截断会让「本次总量 3000」形同虚设，也让「一条不漏」变成谎话。
                 .toList()
         }
 
@@ -115,7 +126,13 @@ class ReadyFinder(
 
         val ready = reused.toMutableList()
         var probed = 0
-        val total = candidates.size
+        // covers = 这一轮真正可能去测的候选总量（受「本次总量」限制），
+        // window = 当前打算测到第几条。起步只测 FIRST_SAMPLE，不够就翻倍扩样，
+        // 直到 covers 全量。这样「快速」与「不漏」是同一套逻辑的两个阶段，
+        // 不需要用户先去设置里选一个模式。
+        val covers = candidates.size
+        var window = minOf(FIRST_SAMPLE, covers)
+        var rounds = 1
         // 收集每个节点的失败原因，最后按类别汇总给用户看。
         // 39 条一模一样的「unknown」等于没说；「DNS 解析失败 12 条 / 超时 27 条」
         // 才能直接指出问题在哪一层。
@@ -124,8 +141,25 @@ class ReadyFinder(
         // 批次大小 = 内核 fleet 上限：一次把全部候选常驻进同一个内核。
         // 旧实现按并发数（8）分批 → 每批都要 reload 内核 → 反复重启，
         // 既打断用户正在用的 VPN 出口，又把前几批的内核日志抹掉。
-        for (chunk in candidates.chunked(com.freeproxy.app.vpn.SingBoxManager.MAX_FLEET_NODES)) {
+        var cursor = 0
+        while (cursor < covers) {
             scope.ensureActive()
+            if (cursor >= window) {
+                // 窗口用完还没够数：扩样，而不是收工。
+                // 「只测了 480 条就说没有」是错的结论；候选有多少就测到多少。
+                val grown = minOf(covers,
+                    maxOf(window * SAMPLE_GROWTH, cursor + com.freeproxy.app.vpn.SingBoxManager.MAX_FLEET_NODES))
+                if (grown <= window) break
+                window = grown
+                rounds++
+                onProgress(
+                    "起步 $FIRST_SAMPLE 条没找到够用的，扩样到 $window 条（候选 $covers）",
+                    (cursor * 100 / covers).coerceAtMost(99), ready.size,
+                )
+            }
+            val end = minOf(window, cursor + com.freeproxy.app.vpn.SingBoxManager.MAX_FLEET_NODES)
+            val chunk = candidates.subList(cursor, end)
+            cursor = end
             // 一次性把本批节点常驻内核，探测全程不切换、不打断 VPN
             // 只有「本批里有还没进内核的加密节点」才需要重载内核。
             // 连接中该重载会被拦下（重载会重建 TUN，打断当前所有连接），
@@ -171,29 +205,37 @@ class ReadyFinder(
             for (p in refreshed) {
                 if (p.meetsBar(bar) && ready.none { it.id == p.id }) ready.add(p)
             }
-            val pct = (probed * 100 / total).coerceAtMost(99)
+            val pct = (cursor * 100 / covers).coerceAtMost(99)
             onProgress(
-                "探测中 $probed/$total · 可用 ${ready.size}/$need（${bar.site.label}）",
+                "探测中 $probed/$window（候选 $covers，第 $rounds 轮）· " +
+                    "可用 ${ready.size}/$need（${bar.site.label}）",
                 pct, ready.size,
             )
             if (ready.size >= need) {
-                val picked = ready.sortedByDescending { it.readyScore() }.take(need)
+                val top = ready.sortedByDescending { it.readyScore() }.take(need)
                 return ReadyOutcome(
-                    ready = picked, probed = probed, reused = reused.size, stoppedEarly = true,
-                    message = "已找到 ${picked.size} 个可访问 ${bar.site.label} 的节点（探测 $probed 条即够数，停止搜寻）" +
-                        summarizeFailures(failReasons),
+                    ready = top, probed = probed, reused = reused.size, stoppedEarly = true,
+                    message = "已找到 ${top.size} 个可访问 ${bar.site.label} 的节点" +
+                        "（探测 $probed 条即够数，停止搜寻）" + summarizeFailures(failReasons),
                 )
             }
         }
 
         val picked = ready.sortedByDescending { it.readyScore() }
+        val head = if (picked.isEmpty()) {
+            val covered = if (probed < covers) {
+                "已测 $probed 条（候选 $covers 条，共 $rounds 轮）后停止"
+            } else {
+                "候选 $covers 条已全部测完（$rounds 轮）"
+            }
+            "$covered，仍无节点满足「${bar.describe()}」。" +
+                "下一步：在「设置」里放宽延迟上限或更换目标站点，或导入自己的订阅后重新抓取。"
+        } else {
+            "找到 ${picked.size} 个可用节点（不足 $need 个），已全部保留。"
+        }
         return ReadyOutcome(
             ready = picked, probed = probed, reused = reused.size, stoppedEarly = false,
-            message = (if (picked.isEmpty()) {
-                "探测 $probed 条后仍无节点满足「${bar.describe()}」，可放宽延迟/速度门槛或更换目标站点"
-            } else {
-                "找到 ${picked.size} 个可用节点（不足 $need 个），已全部保留"
-            }) + summarizeFailures(failReasons),
+            message = head + summarizeFailures(failReasons),
         )
     }
 
