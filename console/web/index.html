@@ -1523,8 +1523,8 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
           <div class="card">
             <div class="card-head"><h3>浏览器接入方式</h3><span class="hint">三种接入方式，按场景选择</span></div>
             <div class="migrate">
-              <div class="mig-item"><strong>方式一：单页访问</strong><span>填入地址后点「打开」：地址栏仍是原站，页面由浏览器经 Relay 完整取回（样式、脚本、图片都在）；本地代理没跑时会先提示你接通</span></div>
-              <div class="mig-item"><strong>方式二：全局 PAC</strong><span>系统或浏览器代理设为「自动配置」，填入上方 PAC 地址：内网直连，其余经节点</span></div>
+              <div class="mig-item"><strong>方式一：单页访问</strong><span>填入地址后点「打开」：浏览器已经指向本地代理时，直接跳到原站，由浏览器自己完整取回（样式、脚本、图片都在）；没指向时由 Relay 代取正文，给你一页只读内容，并在页头写明原因</span></div>
+              <div class="mig-item"><strong>方式二：PAC 自动配置</strong><span>系统或浏览器的代理设置改成「自动配置脚本」，填入上方 PAC 地址：内网与本机地址直连，其余按分流规则走节点</span></div>
               <div class="mig-item"><strong>方式三：供 Agent 调用</strong><span>接口 <span class="mono">/api/agent/fetch?url=</span> 直接返回正文，调用方无需了解代理细节</span></div>
               <div class="mig-item"><strong>限制</strong><span>「文本模式」只是把 HTML 抓回来重排，样式和脚本会丢，别拿它当正常浏览；登录态沿用浏览器自己的，不会替你携带</span></div>
             </div>
