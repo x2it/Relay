@@ -24,6 +24,20 @@ def is_loopback(host: str) -> bool:
         return False
 
 
+def connect_host(host: str, default: str = "127.0.0.1") -> str:
+    """把「监听地址」换成「本机可连地址」。
+
+    通配地址（0.0.0.0 / :: / * / 空）是给 bind 用的，拿它当 connect 的目标在
+    Windows 上直接是 WinError 10049（该请求的地址无效）。所有从本机发起的自检、
+    看门狗探测、出口验证都必须先过这里，否则「开了局域网访问」就会让自检全部失败，
+    界面上表现为「节点都可用但出口不通」，看门狗还会误判端口没起来去关系统代理。
+    """
+    h = (host or "").strip()
+    if not h or is_wildcard(h) or is_loopback(h):
+        return default
+    return h
+
+
 def is_wildcard(host: str) -> bool:
     h = (host or "").strip()
     return h in ("", "0.0.0.0", "::", "*")

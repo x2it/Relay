@@ -28,7 +28,9 @@ def apply(ctx, config):
         # 只有真的在监听才拿来测：桌面端「已挂控制台但未启动本地代理」时
         # server 对象存在却没 accept 循环，拿它当出口只会得到一串连不上的假失败。
         running = bool(getattr(srv, "_running", False)) if srv else False
-        host = getattr(srv, "host", "") if (srv and running) else ""
+        # 监听在通配地址（开了局域网访问）时，本机自检仍要连 127.0.0.1
+        from core import netinfo
+        host = netinfo.connect_host(getattr(srv, "host", "")) if (srv and running) else ""
         port = getattr(srv, "port", 0) if (srv and running) else 0
         if host and port:
             return egress_mod.proxy_url(host, port,

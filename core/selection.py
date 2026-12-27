@@ -64,7 +64,8 @@ def _confirm(server, timeout: float = PROBE_TIMEOUT) -> Tuple[bool, str]:
     """从本地代理端口做一次浏览器视角的自检：这才等于「能不能打开网站」。"""
     if server is None or not server.is_running():
         return False, "本地代理未运行"
-    return tunnel_check.probe_via_local_proxy(server.host, server.port, timeout=timeout)
+    host = server.client_host() if hasattr(server, "client_host") else server.host
+    return tunnel_check.probe_via_local_proxy(host, server.port, timeout=timeout)
 
 
 def _persist(node: Optional[Dict[str, Any]]) -> None:

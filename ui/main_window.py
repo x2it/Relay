@@ -23,6 +23,7 @@ from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog, ShortcutD
 from core import shortcuts as core_shortcuts
 from core import sorting
 from core import store, fetcher, checker, session, geoip
+from core import netinfo
 from core import detection as DETECTION
 from core import state as runtime_state
 from core.local_proxy import LocalProxyServer, ProxyRotator, SystemProxyManager
@@ -1809,6 +1810,27 @@ class MainWindow:
         except Exception:
             pass
 
+    def _reconcile_listener(self):
+        """监听与设置对不上时重启监听，免得改了地址/端口/口令却还在用旧的。
+
+        真实踩到的：设置里已经写回 127.0.0.1、口令清空，进程里那个监听却还是
+        0.0.0.0 + 旧口令（开了局域网访问之后又改回来），于是本机浏览器被判 407，
+        界面上只说「出口不通」，用户看到的是「节点都在、就是打不开网页」。
+        """
+        if not self.server or not getattr(self.server, "_running", False):
+            return
+        want = (self.settings.get("local_host") or "127.0.0.1",
+                int(self.settings.get("local_port") or 8888),
+                self.settings.get("auth_token", "") or "")
+        live = (getattr(self.server, "host", ""),
+                int(getattr(self.server, "port", 0) or 0),
+                getattr(self.server, "auth_token", "") or "")
+        if live == want:
+            return
+        self.status.set("keepalive", "监听与设置不一致，已按设置重开")
+        self._stop_server()
+        self._start_server()
+
     def _finish_open(self, url: str, retried: bool = False):
         """把出口调到真能打开 url 的状态，再交给默认浏览器。
 
@@ -1884,6 +1906,7 @@ class MainWindow:
         这里按浏览器视角做一次真握手，失败就自动换出口，用户点一下即可用。
         """
         from core import tunnel_check
+        self._reconcile_listener()      # 先保证这个端口上真的是当前设置的监听
         tried = set()
         last = ""
         for _ in range(max(1, attempts)):
@@ -1895,13 +1918,17 @@ class MainWindow:
             ok, detail = False, ""
             for attempt in range(2):
                 ok, detail = tunnel_check.probe_via_local_proxy(
-                    self.server.host, self.server.port, host)
+                    self.server.client_host(), self.server.port, host)
                 if ok:
                     return True, detail
                 if attempt == 0:
                     self._ui_async(self.status.set, "keepalive",
                                    f"自检未通过，正在复测（{detail}）")
             last = detail
+            # 用户亲手锁定的出口不许被自检偷偷换掉：锁定是唯一闸门，换节点等于
+            # 绕开用户的选择（也等于绕开「固定出口」防风控的诉求）。只如实说原因。
+            if runtime_state.get_selection().get("mode") == "locked":
+                return False, detail + " · 出口处于锁定状态，未自动切换"
             nxt = self.server.rotator.lock_best_https(tried)
             if not nxt:
                 break
@@ -2692,7 +2719,10 @@ class MainWindow:
             self.status.set("keepalive", "浏览器已不再经过本地端口")
             return
 
-        host = self.settings["local_host"]
+        # 监听地址可能是 0.0.0.0（开了局域网访问），系统代理必须写本机可连地址，
+        # 否则写进注册表的就是 0.0.0.0:8888，等于把整台机器的网络打断。
+        host = self.server.client_host() if self.server else netinfo.connect_host(
+            self.settings["local_host"])
         port = int(self.settings["local_port"])
 
         # 第一步：端口上必须真的有人听（没有就顺手起来，不弹框问用户）

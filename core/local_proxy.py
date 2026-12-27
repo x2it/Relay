@@ -21,6 +21,7 @@ import time
 import secrets
 import atexit
 import ipaddress
+from core import netinfo as _netinfo
 from collections import deque
 from typing import List, Dict, Optional, Callable, Tuple
 
@@ -1027,8 +1028,20 @@ class LocalProxyServer:
         return True
 
     # ----- 鉴权 -----
-    def _check_auth(self, header_bytes: bytes) -> bool:
+    def _check_auth(self, header_bytes: bytes, peer: str = "") -> bool:
+        """本机来源免口令，外部来源必须带口令。
+
+        局域网访问（绑定 0.0.0.0）要求口令，本意是「别把代理交给整个网段」。
+        但同一个「有口令」的监听，本机浏览器走系统代理时不会带 Proxy-Authorization，
+        以前就变成：一开局域网，本机所有网页 407 打不开，用户以为节点坏了。
+        本机（回环）连接不经过网络，天然可信，免口令；外部来源照旧强制校验。
+        """
         if not self.auth_token:
+            return True
+        # 只监听回环时唯一的来源就是本机，口令没有意义，也不该把本机浏览器挡在外面
+        if _netinfo.is_loopback(getattr(self, "host", "")):
+            return True
+        if peer and _netinfo.is_loopback(peer):
             return True
         # 简单校验 Proxy-Authorization 或自定义 X-Relay-Token
         for line in header_bytes.split(b"\r\n"):
@@ -1068,6 +1081,12 @@ class LocalProxyServer:
     def _handle_inner(self, client: socket.socket, addr):
         ctx = {"start_ts": time.monotonic(), "host": "-", "via": "-",
                "ok": False, "record": False}
+        # 对端地址只在鉴权分档时用（本机免口令，外部强制），不写日志不外传
+        _peer = ""
+        try:
+            _peer = str((addr or ("", 0))[0] or "")
+        except Exception:
+            _peer = ""
 
         def _extract_host_from_target(method_upper: str, target_raw: str) -> str:
             """从 CONNECT host:port 或 http://host/path 或 host:port 中提取 host[:port]。"""
@@ -1100,7 +1119,7 @@ class LocalProxyServer:
             _path0 = (_req_line[1].split("://")[-1].split("?")[0]) if len(_req_line) >= 2 else ""
             _is_sub_req = _path0.rstrip("/").endswith("/sub")
             _is_console = _console_path_of(_req_line[1] if len(_req_line) >= 2 else "", self) is not None
-            if not (_is_sub_req or _is_console) and not self._check_auth(first):
+            if not (_is_sub_req or _is_console) and not self._check_auth(first, _peer):
                 try:
                     client.sendall(b"HTTP/1.1 407 Proxy Authentication Required\r\n"
                                    b"Proxy-Authenticate: Bearer\r\n\r\n")
@@ -1572,11 +1591,15 @@ class LocalProxyServer:
             return False
         try:
             import socket as _s
-            with _s.create_connection((self.host if self.host != "0.0.0.0" else "127.0.0.1",
-                                       self.port), timeout=0.6):
+            with _s.create_connection((_netinfo.connect_host(self.host), self.port),
+                                      timeout=0.6):
                 return True
         except OSError:
             return False
+
+    def client_host(self) -> str:
+        """本机连接本代理时该用的地址：监听在通配地址上时仍然是 127.0.0.1。"""
+        return _netinfo.connect_host(self.host)
 
     def set_engine(self, addr: Optional[Tuple[str, int]]) -> None:
         """把出站切到外接内核的 socks5 口；传 None 回到内置协议栈。"""

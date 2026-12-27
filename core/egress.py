@@ -166,9 +166,14 @@ class Report:
 
 
 def proxy_url(host: str, port: int, token: str = "") -> str:
-    """把监听地址拼成 requests 认识的代理 URL（带访问口令时内联到 URL）。"""
+    """把监听地址拼成 requests 认识的代理 URL（带访问口令时内联到 URL）。
+
+    监听地址可能是通配地址（开了局域网访问就是 0.0.0.0），拿它当代理地址在
+    Windows 上会直接 WinError 10049，所以这里统一换成本机可连地址。
+    """
+    from core import netinfo
     auth = f"{token}@" if token else ""
-    return f"http://{auth}{host}:{port}"
+    return f"http://{auth}{netinfo.connect_host(host)}:{port}"
 
 
 def _probe(session_proxy: str, site: str, url: str, timeout: float,
@@ -332,7 +337,7 @@ def verify_live(server, timeout: float = 20, targets: Optional[Sequence] = None)
     直接读 server 的真实监听地址，测的是「用户此刻的出口」，
     而不是另起一个代理另测一遍，否则测通了自己也说不清和界面是不是一回事。
     """
-    host = getattr(server, "host", "127.0.0.1")
+    host = getattr(server, "client_host", lambda: getattr(server, "host", "127.0.0.1"))()
     port = getattr(server, "port", 0)
     token = getattr(server, "auth_token", "") or ""
     if not port:

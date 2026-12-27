@@ -11,6 +11,24 @@ import json as _json
 # 让打包后能正确找到模块
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+
+def _harden_console_io() -> None:
+    """控制台编码不容纳中文时不要崩。
+
+    Windows 上 --selftest / --version 之类在 cp1252 控制台里打中文会抛
+    UnicodeEncodeError，整个自检直接挂掉，日志里只剩一屏 traceback。
+    这里只把「编码不认识的字」替换掉，输出照旧，不改变任何判断。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if stream is not None and hasattr(stream, "reconfigure"):
+                stream.reconfigure(errors="replace")
+        except Exception:
+            pass
+
+
+_harden_console_io()
+
 import tkinter as tk
 from ui.main_window import MainWindow
 from config import APP_NAME, APP_VERSION, BRAND_NAME

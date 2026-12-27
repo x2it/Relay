@@ -119,7 +119,15 @@ class Watchdog:
         return bool(getattr(srv, "_running", False))
 
     def _host(self) -> str:
-        return getattr(self.server, "host", "127.0.0.1") or "127.0.0.1"
+        """探测与系统代理都用「本机可连地址」：局域网监听时是 0.0.0.0，不能拿它去 connect。"""
+        from core import netinfo
+        srv = self.server
+        if srv is not None and hasattr(srv, "client_host"):
+            try:
+                return srv.client_host()
+            except Exception:
+                pass
+        return netinfo.connect_host(getattr(srv, "host", "127.0.0.1") or "127.0.0.1")
 
     def _port(self) -> int:
         return int(getattr(self.server, "port", 0) or 0)
