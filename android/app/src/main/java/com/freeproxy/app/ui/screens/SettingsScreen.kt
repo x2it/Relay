@@ -247,6 +247,45 @@ fun SettingsScreen(
                 onChange = vm::setAutoReconnect,
             )
 
+            // ==================== 抓取量 ====================
+            GroupHeader("抓取量 · 抓多少条")
+            val fetchWorkers by vm.fetchWorkers.collectAsState(initial = 6)
+            val fetchPerSource by vm.fetchPerSource.collectAsState(initial = 500)
+            val fetchTotal by vm.fetchTotal.collectAsState(initial = 3000)
+            TStepper(
+                label = "并发源数",
+                value = fetchWorkers,
+                unit = " 个源",
+                range = 1..32,
+                step = 1,
+                color = Seed,
+                onChange = vm::setFetchWorkers,
+            )
+            TStepper(
+                label = "单源上限",
+                value = fetchPerSource,
+                unit = " 条",
+                range = 1..20000,
+                step = 100,
+                color = Seed,
+                onChange = vm::setFetchPerSource,
+            )
+            TStepper(
+                label = "本次总量",
+                value = fetchTotal,
+                unit = " 条",
+                range = 1..50000,
+                step = 500,
+                color = Seed,
+                onChange = vm::setFetchTotal,
+            )
+            Text(
+                "抓哪些源由「数据源」页的开关决定；这三个数只决定一次抓多少。单源上限大于总量时，以总量为准。",
+                fontSize = 11.sp,
+                color = OnSurfaceMute,
+                modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
+            )
+
             // ==================== 够用标准 ====================
             GroupHeader("够用标准 · 够数即停")
             val readyMaxLatency by vm.readyMaxLatencyMs.collectAsState(initial = 1500)
@@ -293,7 +332,7 @@ fun SettingsScreen(
                 onClick = { showUrlEdit = true },
             )
             Text(
-                "验证当前列表、找可用、测速都用这一个网址；它同时决定「能不能用」的判定口径",
+                "验证待测、全部重测、找可用、测速都用这一个网址；它同时决定「能不能用」的判定口径",
                 fontSize = 11.sp,
                 color = OnSurfaceMute,
                 modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
@@ -372,7 +411,7 @@ fun SettingsScreen(
             // ==================== help ====================
             GroupHeader("使用引导")
             val helpLines = listOf(
-                "1. 「节点」页点「抓取公开节点」拿节点，再点「验证当前列表」（或直接「找可用」按达标标准自动挑）",
+                "1. 「节点」页点「抓取公开节点」拿节点，再点「验证待测」或「全部重测」，也可以直接「一键找可用」按达标标准自动挑",
                 "2. 有可达标的节点后，回「首页」点「连接」建隧道",
                 "3. 连上却打不开：先看首页「出口自检」，再在「节点」页菜单点「链路自检」",
                 "4. 公开节点存活率低，导入自备订阅后「找可用」会优先用它",

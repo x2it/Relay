@@ -67,8 +67,9 @@ class Tray:
             self._icon = pystray.Icon("relay", _icon_image(), self._tooltip, menu)
             self._icon.run_detached()
             # run_detached 只是起了线程，图标要过一会儿才真的出现在通知区。
-            # 在这里等它自证（最多 1.2 秒），比事后让用户点一次「关闭」才发现没有图标划算。
-            for _ in range(12):
+            # 在这里等它自证，比事后让用户点一次「关闭」才发现没有图标划算。
+            # 3 秒的上限按冷机首帧估算：注册窗口类、建两个隐藏窗口、NIM_ADD 都在这一段。
+            for _ in range(30):
                 time.sleep(0.1)
                 if self.is_up():
                     return True

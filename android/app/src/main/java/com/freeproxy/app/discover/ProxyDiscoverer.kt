@@ -111,6 +111,11 @@ class ProxyDiscoverer(
         sources: List<ProxySource> = emptyList(),
         extraHeaders: Map<String, String> = mapOf("User-Agent" to "Mozilla/5.0 Relay/1.0"),
         onProgress: suspend (Progress) -> Unit = {},
+        // 三个上限与桌面设置里的 fetch_workers / fetch_per_source / fetch_total 同名同义：
+        // 不传则用出厂值，传了就照办，界面上改得动的数这里必须真的读。
+        workers: Int = MAX_CONCURRENCY,
+        perSource: Int = MAX_PER_SOURCE,
+        totalCap: Int = MAX_DISCOVER_RESULTS,
     ): Pair<List<ProxyInfo>, Int> = withContext(Dispatchers.IO) {
         val effective = if (sources.isEmpty()) repo.allSources() else sources
         val enabledSources = effective.filter { it.enabled }
@@ -118,7 +123,8 @@ class ProxyDiscoverer(
         // 并发限流：内置源 + 自定义源可能几十个，一次全开会在收尾阶段叠加大量
         // socket / 回调与写库请求，先按小批并发，保证随时可取消且不撑爆资源。
         val results = mutableListOf<List<ProxyInfo>>()
-        for (group in enabledSources.withIndex().chunked(MAX_CONCURRENCY)) {
+        val perCap = perSource.coerceIn(1, MAX_PER_SOURCE_HARD)
+        for (group in enabledSources.withIndex().chunked(workers.coerceIn(1, MAX_CONCURRENCY_HARD))) {
             ensureActive()
             results += group.map { (idx, src) ->
                 async {
@@ -131,7 +137,7 @@ class ProxyDiscoverer(
                             ensureActive()
                             val text = fetch(url, extraHeaders, src.timeoutMs)
                             if (!text.isNullOrBlank()) {
-                                parsed = parse(text, src).take(MAX_PER_SOURCE)
+                                parsed = parse(text, src).take(perCap)
                                 if (parsed.isNotEmpty()) {
                                     if (i > 0) {
                                         onProgress(
@@ -157,7 +163,7 @@ class ProxyDiscoverer(
             }.awaitAll()
         }
 
-        val (all, truncated) = mergeResults(results)
+        val (all, truncated) = mergeResults(results, totalCap.coerceIn(1, MAX_TOTAL_HARD))
         onProgress(Progress(total, total, buildString {
             append("解析完成，共 ${all.size} 个")
             if (truncated > 0) append("（超出单次上限，已截断 $truncated 个）")
@@ -675,6 +681,10 @@ class ProxyDiscoverer(
     companion object {
         /** 单批并发公开源数，避免几十个源同时拉起 socket 与写库 */
         const val MAX_CONCURRENCY = 8
+        /** 用户可调范围的上界：再高只会把手机的热和内存顶上去，收益为零。 */
+        const val MAX_CONCURRENCY_HARD = 32
+        const val MAX_PER_SOURCE_HARD = 20_000
+        const val MAX_TOTAL_HARD = 50_000
         /** 单次抓取合并入库上限：公开源持续累积时防止收尾阶段内存/数据库峰值 */
         const val MAX_DISCOVER_RESULTS = 3000
         /** 单源限量：个别镜像池可返回上万条，避免单源独占名额、拖慢验证 */

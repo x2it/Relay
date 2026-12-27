@@ -364,6 +364,11 @@ class MainWindow:
         self._tick()
         # 全局唤回热键：只在真的注册成功时存在，界面文案据此决定要不要提它
         self.root.after(300, self._start_hotkey)
+        # 托盘在开机后即建，不等用户点关闭才临时造。原因有两条：
+        # 一是首次建图标要占线程，放在关窗那一瞬间做，1.2 秒的自证窗口在冷机
+        # 上经常不够，结果只剩「最小化到任务栏」一条路；二是这类常驻工具的用户
+        # 预期就是「装好就一直在通知区」，图标该在窗口露面时一并出现。
+        self.root.after(600, self._ensure_tray)
         # 主题变更事件：设置对话框切主题时让主窗口即时重绘
         self.root.bind("<<RelayThemeChanged>>", lambda e: self._reapply_theme())
 
@@ -3343,6 +3348,7 @@ class MainWindow:
             self.quit_app()
             return
         self._flush_session()          # 先记住界面位置，之后被强杀也不丢
+        self._tray_failed = False      # 开机那次没成的话，这时桌面会话已稳定，值得再试一次
         self._ensure_tray()            # 先尽力把托盘建起来，再决定窗口去哪
         tray_ok = False
         try:
@@ -3391,8 +3397,10 @@ class MainWindow:
             pass
 
     def _ensure_tray(self):
-        """首次收起时创建托盘图标；无托盘环境则保持原来的后台行为。"""
+        """创建托盘图标；无托盘环境则保持原来的后台行为。幂等，开机与关窗都会调。"""
         if getattr(self, "_tray", None) is not None:
+            return
+        if getattr(self, "_tray_failed", False):
             return
         from ui.tray import Tray
         self._tray = Tray(
@@ -3401,6 +3409,9 @@ class MainWindow:
         )
         if not self._tray.start():
             self._tray = None
+            # 记下失败：开机那次没成，关窗时再试一次仍有意义（那时桌面会话已稳定），
+            # 但同一时刻不反复重建，避免每点一次「关闭」就多起一个线程。
+            self._tray_failed = True
 
     def show_from_tray(self):
         self.root.deiconify()

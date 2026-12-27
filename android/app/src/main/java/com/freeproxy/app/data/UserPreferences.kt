@@ -35,6 +35,9 @@ class UserPreferences(private val ctx: Context) {
         private val KEY_LOCKED_PROXY_ID = longPreferencesKey("locked_proxy_id")
         private val KEY_RETEST_INTERVAL_MIN = intPreferencesKey("retest_interval_min")
         private val KEY_VALIDATION_CONCURRENCY = intPreferencesKey("validation_concurrency")
+        private val KEY_FETCH_WORKERS = intPreferencesKey("fetch_workers")
+        private val KEY_FETCH_PER_SOURCE = intPreferencesKey("fetch_per_source")
+        private val KEY_FETCH_TOTAL = intPreferencesKey("fetch_total")
         private val KEY_TARGET_SITE = stringPreferencesKey("target_site")
         private val KEY_READY_MAX_LATENCY = intPreferencesKey("ready_max_latency_ms")
         private val KEY_READY_MIN_KBPS = intPreferencesKey("ready_min_kbps")
@@ -126,6 +129,27 @@ class UserPreferences(private val ctx: Context) {
     }
     suspend fun setValidationConcurrency(v: Int) =
         ctx.dataStore.edit { it[KEY_VALIDATION_CONCURRENCY] = v.coerceIn(2, 24) }
+
+    /** 抓取并发源数：默认 6，范围 1..32（与桌面 fetch_workers 同名同义）。 */
+    val fetchWorkers: Flow<Int> = ctx.dataStore.data.map {
+        (it[KEY_FETCH_WORKERS] ?: 6).coerceIn(1, 32)
+    }
+    suspend fun setFetchWorkers(v: Int) =
+        ctx.dataStore.edit { it[KEY_FETCH_WORKERS] = v.coerceIn(1, 32) }
+
+    /** 单源上限：默认 500，范围 1..20000。 */
+    val fetchPerSource: Flow<Int> = ctx.dataStore.data.map {
+        (it[KEY_FETCH_PER_SOURCE] ?: 500).coerceIn(1, 20_000)
+    }
+    suspend fun setFetchPerSource(v: Int) =
+        ctx.dataStore.edit { it[KEY_FETCH_PER_SOURCE] = v.coerceIn(1, 20_000) }
+
+    /** 本次总量上限：默认 3000，范围 1..50000；单源上限大于总量时以总量为准。 */
+    val fetchTotal: Flow<Int> = ctx.dataStore.data.map {
+        (it[KEY_FETCH_TOTAL] ?: 3000).coerceIn(1, 50_000)
+    }
+    suspend fun setFetchTotal(v: Int) =
+        ctx.dataStore.edit { it[KEY_FETCH_TOTAL] = v.coerceIn(1, 50_000) }
 
     /** 自动测试等级（默认 L1+L2+L3） */
     val autoTestLevels: Flow<Set<String>> = ctx.dataStore.data.map {
@@ -226,7 +250,7 @@ class UserPreferences(private val ctx: Context) {
      *
      * 以前这些参数散在各处各自读一遍，界面上又分成两组显示，用户选完不知道自己
      * 改的到底是哪一件事。这里合成一个对象，列表「达标」计数、找可用探测、
-     * 验证当前列表的目标站点全部从它取值，语义只有一份。
+     * 验证待测、全部重测、找可用、测速的目标站点都从它取值，语义只有一份。
      */
     val readyBar: Flow<com.freeproxy.app.net.ReadyBar> =
         combine(targetSite, customTargetUrl, readyMaxLatencyMs) { site, custom, lat ->

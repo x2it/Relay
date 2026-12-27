@@ -360,7 +360,14 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
     fun discover() = launchTask("抓取") {
         progressPct.value = 0
         progressText.value = getStr(com.freeproxy.app.R.string.msg_fetching)
-        discoverer.discover { p ->
+        val workers = readOnce(prefs.fetchWorkers, 6)
+        val perSource = readOnce(prefs.fetchPerSource, 500)
+        val totalCap = readOnce(prefs.fetchTotal, 3000)
+        discoverer.discover(
+            workers = workers,
+            perSource = perSource,
+            totalCap = totalCap,
+        ) { p ->
             ensureActive()
             progressPct.value = (p.fetched * 100f / p.total.coerceAtLeast(1)).toInt()
             progressText.value = p.message
@@ -427,6 +434,11 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
     // ========================================================================
     companion object {
         const val BATCH_LIMIT = 240
+        /** 待测的有效期：10 分钟内测过且仍达标的节点不重测，与桌面 core/detection 同一口径。 */
+        const val ALIVE_TTL_MS = 10 * 60_000L
+        /** 检测范围的两种取值，与桌面 core/detection.py 的 SCOPE_* 同名同义。 */
+        const val SCOPE_PENDING = "pending"
+        const val SCOPE_ALL = "all"
         const val DEFAULT_CONCURRENCY = 8
         const val DEFAULT_TIMEOUT_MS = 5000
         /** 单条节点验证的硬超时上限，防止底层 socket 卡死导致整轮假死 */
@@ -676,12 +688,22 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
     // ========================================================================
     // testCurrentFiltered：只测当前筛选子集（受分页影响，取全部筛选结果）
     // ========================================================================
-    fun testCurrentFiltered() = launchTask("验证当前列表") {
+    fun testCurrentFiltered(scope: String = SCOPE_ALL) =
+        launchTask(if (scope == SCOPE_PENDING) "验证待测" else "全部重测") {
+        val bar0 = currentBar()
+        val nowMs = System.currentTimeMillis()
         val list = withContext(Dispatchers.Default) {
-            state.value.items
+            val items = state.value.items
+            // 待测的口径与桌面一致：按「可用性」有效期算，不看延迟有效期。
+            // 未测过、超过 10 分钟、或已经不达标的都算待测。
+            if (scope == SCOPE_PENDING) {
+                items.filter { it.lastChecked == 0L || nowMs - it.lastChecked > ALIVE_TTL_MS || !it.meetsBar(bar0) }
+            } else {
+                items
+            }
         }
         if (list.isEmpty()) {
-            progressText.value = "当前列表为空"
+            progressText.value = "全部 ${state.value.items.size} 个都在 10 分钟内测过；要重测点「全部重测」"
             return@launchTask
         }
         val timeout = readOnce(prefs.testTimeoutMs, DEFAULT_TIMEOUT_MS)
@@ -694,7 +716,8 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
 
         scanStage.value = "探测"
         progressPct.value = 0
-        progressText.value = "正在验证当前列表 0/${list.size} · ${bar.site.label}"
+        val scopeLabel = if (scope == SCOPE_PENDING) "待测" else "全部"
+        progressText.value = "正在验证$scopeLabel 0/${list.size} · ${bar.site.label}"
 
         var completed = 0
         val progressStep = (list.size * 0.05).toInt().coerceAtLeast(4)
@@ -733,7 +756,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 completed++
                 if (completed % progressStep == 0 || completed == list.size) {
                     progressPct.value = (completed * 100 / list.size.coerceAtLeast(1)).coerceAtMost(100)
-                    progressText.value = "正在验证当前列表 $completed/${list.size} · ${bar.site.label}"
+                    progressText.value = "正在验证$scopeLabel $completed/${list.size} · ${bar.site.label}"
                 }
             }
         }

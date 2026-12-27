@@ -46,6 +46,9 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     val suggestedExcludedChecked: Flow<Boolean> = prefs.suggestedExcludedChecked
     val targetSite: Flow<String> = prefs.targetSite
     val readyMaxLatencyMs: Flow<Int> = prefs.readyMaxLatencyMs
+    val fetchWorkers: Flow<Int> = prefs.fetchWorkers
+    val fetchPerSource: Flow<Int> = prefs.fetchPerSource
+    val fetchTotal: Flow<Int> = prefs.fetchTotal
     val readyMinKbps: Flow<Int> = prefs.readyMinKbps
     val readyNeedCount: Flow<Int> = prefs.readyNeedCount
     val keepReady: Flow<Boolean> = prefs.keepReady
@@ -89,6 +92,9 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun setKeepReady(v: Boolean) = viewModelScope.launch { prefs.setKeepReady(v) }
     fun setKeepReadyIntervalSec(v: Int) = viewModelScope.launch { prefs.setKeepReadyIntervalSec(v) }
     fun setExcludedApps(apps: Set<String>) = viewModelScope.launch { prefs.setExcludedApps(apps) }
+    fun setFetchWorkers(v: Int) = viewModelScope.launch { prefs.setFetchWorkers(v) }
+    fun setFetchPerSource(v: Int) = viewModelScope.launch { prefs.setFetchPerSource(v) }
+    fun setFetchTotal(v: Int) = viewModelScope.launch { prefs.setFetchTotal(v) }
 
     /**
      * 切换「应用建议排除」开关：

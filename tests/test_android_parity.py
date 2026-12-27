@@ -39,3 +39,35 @@ def test_probe_key_of_x_is_persisted():
     src = _read("data/ProxyRepository.kt")
     assert 'if (r.targetKey == "x") add("x")' in src
     assert '"x" in keys' in _read("net/ReadyCriteria.kt")
+
+
+def test_detection_scope_is_two_gears_like_desktop():
+    """检测范围四端同词：安卓也必须有「验证待测 / 全部重测」两档。
+
+    「验证当前列表」这个词只说明测哪些行，不说明测不测测过的，用户没法预判
+    点下去要等多久。桌面与网页都分两档，安卓单列一个动作就出现了第三种说法。
+    """
+    screen = _read("ui/screens/ProxyListScreen.kt")
+    assert "验证待测" in screen and "全部重测" in screen
+    assert "验证当前列表" not in screen
+    vm = _read("ui/ProxyListViewModel.kt")
+    assert 'const val SCOPE_PENDING = "pending"' in vm
+    assert 'const val SCOPE_ALL = "all"' in vm
+    # 待测按可用性有效期判，不看延迟有效期
+    assert "ALIVE_TTL_MS" in vm and "lastChecked" in vm
+
+
+def test_fetch_limits_reach_the_discoverer():
+    """抓取三限量在安卓要真的传到 discover()，而不是只在设置里躺着。"""
+    prefs = _read("data/UserPreferences.kt")
+    for key in ("fetch_workers", "fetch_per_source", "fetch_total"):
+        assert key in prefs, f"UserPreferences 缺 {key}"
+    disco = _read("discover/ProxyDiscoverer.kt")
+    for p in ("workers: Int = MAX_CONCURRENCY", "perSource: Int = MAX_PER_SOURCE",
+              "totalCap: Int = MAX_DISCOVER_RESULTS", "take(perCap)"):
+        assert p in disco, f"discover() 没有消费 {p}"
+    vm = _read("ui/ProxyListViewModel.kt")
+    assert "perSource = perSource" in vm and "totalCap = totalCap" in vm
+    screen = _read("ui/screens/SettingsScreen.kt")
+    for label in ("并发源数", "单源上限", "本次总量"):
+        assert label in screen, f"设置页缺「{label}」"
