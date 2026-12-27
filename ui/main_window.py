@@ -1891,13 +1891,17 @@ class MainWindow:
                 self._ui_async(self._on_check_all)
                 return
             self._pending_open = ""
+            locked = runtime_state.get_selection().get("mode") == "locked"
+            step = ("下一步：出口是锁定的，先在「节点」页右键该节点选「解锁」，"
+                    "再把选路方式改成「延迟最低」，让程序按 HTTPS 自检挑一个。"
+                    if locked else
+                    "下一步：在「配置」里确认订阅源可用后点「抓取节点」，"
+                    "或在「节点」页「补全国家」后只验证你常用的那几个。")
             self._ui_async(
                 ui_notify.warn, "出口不通",
                 f"没有能打开 {_host_of(url)} 的节点。\n\n"
                 f"自检结果：{detail}\n\n"
-                "已自动重新验证过一轮，仍无可用出口。\n"
-                "下一步：在「配置」里确认订阅源可用后点「抓取节点」，"
-                "或在「节点」页「补全国家」后只验证你常用的那几个。")
+                "已自动重新验证过一轮，仍无可用出口。\n" + step)
         finally:
             self._opening = False
 

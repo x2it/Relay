@@ -1056,7 +1056,8 @@ class ShareDialog(tk.Toplevel):
         self.lbl_hint.configure(text=(
             f"地址用的是局域网 IP（{host}:{port}），同一网络里的设备可直接粘贴取用。"
             if lan and not netinfo.is_loopback(host) else
-            "当前只监听 127.0.0.1，外部设备连不上，先在「配置 · 本地代理」改成 0.0.0.0。"))
+            "当前只监听 127.0.0.1，外部设备连不上；先在「配置 · 本地代理」把监听改成 0.0.0.0，"
+            "并填一个访问 Token（对外监听必须带 Token，本机仍免 Token）。"))
 
         st = subserve.stats()
         tail = f"被取用 {st.get('hits', 0)} 次"
@@ -1078,7 +1079,7 @@ class ShareDialog(tk.Toplevel):
         if not lan or host in ("127.0.0.1", "localhost"):
             self.qr_label.configure(image="", text="仅本机")
             self.lbl_qr.configure(text="现在是 127.0.0.1，手机扫了也连不上；"
-                                       "先在「配置 · 本地代理」把监听改成 0.0.0.0。")
+                                       "先在「配置 · 本地代理」把监听改成 0.0.0.0 并设访问 Token。")
             return
         if not link or link == "—":
             self.qr_label.configure(image="", text="")
