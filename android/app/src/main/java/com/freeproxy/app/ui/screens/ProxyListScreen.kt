@@ -219,12 +219,12 @@ fun ProxyListScreen(
                         )
                         Text(
                             buildString {
-                                append("${state.dbCount} 条 · 可用 ${state.usable}")
-                                // 达标 ≠ 可用：可用只要求隧道通且证书可信；达标还要过延迟/速度/失败次数门槛
-                                if (state.qualified > 0) append(" · 达标 ${state.qualified}")
-                                if (state.httpOnly > 0) append(" · 仅HTTP ${state.httpOnly}")
+                                // 标题栏只说全库事实：条数与可用数都走 SQL 聚合，
+                                // 不拿「受 1500 条展示上限约束的列表」去数，避免把假数当结论。
+                                append("库内 ${state.dbCount} 条 · 可用 ${state.usableAll}")
+                                if (state.httpOnlyAll > 0) append(" · 仅HTTP ${state.httpOnlyAll}")
                                 if (state.dbCount > com.freeproxy.app.data.ProxyRepository.UI_LIST_LIMIT) {
-                                    append(" · 显示前 ${com.freeproxy.app.data.ProxyRepository.UI_LIST_LIMIT} 条")
+                                    append(" · 列表显示前 ${com.freeproxy.app.data.ProxyRepository.UI_LIST_LIMIT} 条")
                                 }
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -428,8 +428,19 @@ fun ProxyListScreen(
                                 }
                             } else {
                                 Text(
-                                    "共 ${state.total} 个代理 · ${state.usable} 个可用" +
-                                        if (state.httpOnly > 0) " · ${state.httpOnly} 个仅HTTP" else "",
+                                    buildString {
+                                        // 列表底部只说当前筛选结果，并把「筛选后 / 库内」两个分母同时写清，
+                                        // 否则标题的 1500 条和这里的 0 个代理会像两个互不相干的系统。
+                                        if (state.total == state.dbCount) {
+                                            append("共 ${state.total} 个代理")
+                                        } else {
+                                            append("筛选后 ${state.total} 条（库内 ${state.dbCount} 条）")
+                                        }
+                                        append(" · 其中可用 ${state.usable}")
+                                        if (state.httpOnly > 0) append(" · 仅HTTP ${state.httpOnly}")
+                                        // 达标依赖当前够用标准，属于屏幕内口径，放在筛选结果旁边才不会被误读成全库
+                                        if (state.qualified > 0) append(" · 达标 ${state.qualified}")
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = OnSurfaceDim,
                                     modifier = Modifier.padding(vertical = 4.dp),

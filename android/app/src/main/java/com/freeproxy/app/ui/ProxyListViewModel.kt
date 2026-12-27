@@ -91,6 +91,16 @@ data class ProxyListState(
     val sortHint: String? = null,
     /** 库中真实总条数（UI 仅加载前 1500 条轻量投影，避免 CursorWindow 溢出） */
     val dbCount: Int = 0,
+    /**
+     * 当前筛选命中的**全部**节点 id（不只是当前页）。
+     *
+     * 「全部重测 / 验证待测」必须按这个集合去做，不能用 items（items 只是当前页）。
+     * 旧实现拿 items 去测，界面写「全部 N 个」，实际只测了一屏 —— 数字与行为都对不上。
+     */
+    val filteredIds: List<Long> = emptyList(),
+    /** 全库口径的可用/仅HTTP 条数（SQL 聚合，不受 1500 条展示上限影响） */
+    val usableAll: Int = 0,
+    val httpOnlyAll: Int = 0,
     /** 已锁定的节点 id（0 = 未锁定）：锁定期间出口只认它，列表里带锁标记 */
     val lockedId: Long = 0L,
 )
@@ -140,6 +150,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
             sortKey, activeChips, countries,
             scanStage, scanAlive, scanCanCancel, scanHasMore, scanNotice,
             pageSize, repo.observeCount(), lockedId, readyBar,
+            repo.observeUsableCount(), repo.observeHttpOnlyCount(),
         ) { args ->
             val bs = args[0] as Boolean
             val pt = args[1] as String?
@@ -162,6 +173,8 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
             val dbc = args[18] as Int
             val locked = args[19] as Long
             val barNow = args[20] as ReadyBar
+            val usableAllNow = args[21] as Int
+            val httpOnlyAllNow = args[22] as Int
 
             // 过滤 + 排序可能涉及数万条，放到 Default 调度器，避免阻塞主线程造成卡顿/假死；
             // 单次重排异常只记录日志并回退空列表，绝不冒泡到 StateFlow 收集端导致闪退。
@@ -217,6 +230,8 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 stage = stg, alive = alv, canCancel = cancelable,
                 hasMore = more, notice = note,
                 total = filtered.size, usable = usable, httpOnly = httpOnly,
+                filteredIds = filtered.map { it.id },
+                usableAll = usableAllNow, httpOnlyAll = httpOnlyAllNow,
                 qualified = qualified,
                 failLimit = barNow.maxFail,
                 sortHint = hint,
@@ -693,8 +708,13 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         launchTask(if (scope == SCOPE_PENDING) "验证待测" else "全部重测") {
         val bar0 = currentBar()
         val nowMs = System.currentTimeMillis()
+        // 取「筛选命中的全部节点」：state.items 只是当前页，用它会把「全部重测」做成「重测当前页」。
+        val wanted = state.value.filteredIds.toSet()
+        val pool = withContext(Dispatchers.IO) {
+            if (wanted.isEmpty()) emptyList() else repo.getAll().filter { it.id in wanted }
+        }
         val list = withContext(Dispatchers.Default) {
-            val items = state.value.items
+            val items = if (wanted.isEmpty()) state.value.items else pool
             // 待测的口径与桌面一致：按「可用性」有效期算，不看延迟有效期。
             // 未测过、超过 10 分钟、或已经不达标的都算待测。
             if (scope == SCOPE_PENDING) {
@@ -704,7 +724,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         if (list.isEmpty()) {
-            progressText.value = "全部 ${state.value.items.size} 个都在 10 分钟内测过；要重测点「全部重测」"
+            progressText.value = "全部 ${state.value.filteredIds.size} 个都在 10 分钟内测过；要重测点「全部重测」"
             return@launchTask
         }
         val timeout = readOnce(prefs.testTimeoutMs, DEFAULT_TIMEOUT_MS)
@@ -721,6 +741,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         progressText.value = "正在验证$scopeLabel 0/${list.size} · ${bar.site.label}"
 
         var completed = 0
+        var passed = 0
         val progressStep = (list.size * 0.05).toInt().coerceAtLeast(4)
         for (chunk in list.chunked(concurrency)) {
             ensureActive()
@@ -744,16 +765,17 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                                 r = r.copy(okGithub = l4.okGithub, okFb = l4.okFb)
                             }
                             repo.updateValidation(p.id, r)
+                            r.ok
                         } finally {
                             testing.update { it - p.id }
                         }
                     }.onFailure { t ->
                         if (t is CancellationException) throw t
-                    }
+                    }.getOrDefault(false)
                 }
             }
             for (d in defs) {
-                d.await()
+                if (d.await()) passed++
                 completed++
                 if (completed % progressStep == 0 || completed == list.size) {
                     progressPct.value = (completed * 100 / list.size.coerceAtLeast(1)).coerceAtMost(100)
@@ -762,7 +784,10 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         progressPct.value = 100
-        progressText.value = getStr(com.freeproxy.app.R.string.msg_test_done)
+        // 结论必须带真实条数：以前这里写的是一句固定的「已完成验证」，
+        // 测了 3 条和测了 300 条看到的话一样，数字就白测了。
+        progressText.value = "验证完成 · 测了 ${list.size} 条（$scopeLabel），" +
+            "通过 ${passed} 条 · 标准「${bar.site.label}」"
         scanStage.value = "完成"
     }
 
@@ -813,6 +838,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         progressPct.value = 0
         progressText.value = "正在测速 0/${list.size} · 本轮上限 $BATCH_LIMIT 条"
         var done = 0
+        var measured = 0
         val step = (list.size * 0.05).toInt().coerceAtLeast(4)
         for (chunk in list.chunked(concurrency)) {
             ensureActive()
@@ -828,6 +854,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                         }.getOrNull()
                         if (r != null) {
                             repo.updateResult(p.id, r.ok, r.latencyMs, r.downloadKbps)
+                            if ((r.downloadKbps ?: 0) > 0) measured++
                         }
                     } catch (t: Throwable) {
                         if (t is CancellationException) throw t
@@ -846,7 +873,9 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         }
         progressPct.value = 100
         scanStage.value = "完成"
-        progressText.value = getStr(com.freeproxy.app.R.string.msg_test_done)
+        // 同样要说清真实条数：测了几条、几条真的出了数、几条没测出来（而不是永远一句「测速完成」）
+        progressText.value = "测速完成 · 测了 ${done} 条，" +
+            "出数 $measured 条 · 没测出 ${done - measured} 条"
     }
 
     fun testOne(p: ProxyInfo) {

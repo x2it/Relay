@@ -95,3 +95,36 @@ def test_ready_finder_shares_sample_scope_with_settings_copy():
     src = _read("ui/screens/SettingsScreen.kt")
     assert "起步样本" in src and "扩样" in src
     assert "不受并发源数影响" in src
+
+
+def test_node_counts_are_full_db_and_labelled_by_scope():
+    """节点页的数字必须分口径：标题说全库（SQL 聚合），列表底部说当前筛选。
+
+    旧实现两块都用「受 1500 条展示上限约束的列表」去数，库里 3000 条时
+    「可用」只算了前 1500 条；同时标题写库内总数、底部写筛选后总数，
+    两个分母摆在一个屏幕上，用户自然读到「1500 条 · 可用 0 / 共 0 个代理」这种自相矛盾。
+    """
+    dao = _read("data/db/ProxyDao.kt")
+    assert "fun observeUsableCount(): Flow<Int>" in dao
+    assert "fun observeHttpOnlyCount(): Flow<Int>" in dao
+    assert "SELECT COUNT(*) FROM proxies WHERE lastChecked > 0 AND httpsTunnel = 1" in dao
+
+    vm = _read("ui/ProxyListViewModel.kt")
+    assert "repo.observeUsableCount()" in vm and "repo.observeHttpOnlyCount()" in vm
+    assert "usableAll" in vm and "httpOnlyAll" in vm
+
+    screen = _read("ui/screens/ProxyListScreen.kt")
+    assert "库内 ${state.dbCount} 条 · 可用 ${state.usableAll}" in screen
+    assert "筛选后 ${state.total} 条（库内 ${state.dbCount} 条）" in screen
+    assert "其中可用 ${state.usable}" in screen
+    top = screen[: screen.index("actions =")]
+    assert "可用 ${state.usable}" not in top, "标题栏不许用筛选后的可用数冒充全库可用数"
+
+
+def test_byte_units_are_the_same_on_both_ends():
+    """字节单位必须同名：桌面写 GiB，安卓不许写 GB（同一个数差 7% 会变成「两个数字」）。"""
+    home = _read("ui/screens/HomeScreen.kt")
+    assert "KiB" in home and "MiB" in home and "GiB" in home
+    assert '"%.2fGB"' not in home and '"%.1fKB"' not in home
+    feeds = (ROOT / "core/feeds.py").read_text(encoding="utf-8")
+    assert "KiB" in feeds and "GiB" in feeds

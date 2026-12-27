@@ -142,6 +142,24 @@ def _country_text(p):
     return (p.get("country") or "").strip().upper() or "未知"
 
 
+def _traffic_line(st: dict) -> str:
+    """把流量计数写成一行可相加的等式，四个数严格分区。
+
+    旧写法把「请求 / 经代理 / 直连 / 失败」四个数并排放在一起，但它们是各分支
+    分别累加的，同一次请求既进过「经代理」也进过「失败」，用户拿计算器一加
+    就发现 49 + 33 + 10 ≠ 82，于是整块数字都不可信。现在只有 `_tally_outcome`
+    一处记账，等式恒成立；控制台与订阅请求单独成项，因为它们根本没出网。
+    """
+    total = st.get("requests", 0)
+    proxy = st.get("proxy", 0)
+    direct = st.get("direct", 0)
+    fail = st.get("fail", 0)
+    internal = st.get("internal", 0)
+    tail = f" · 控制台 {internal}" if internal else ""
+    return (f"{total} · 经代理 {proxy} · 直连 {direct} · 失败 {fail}{tail}"
+            f"（{proxy}+{direct}+{fail}{'+'+str(internal) if internal else ''}={total}）")
+
+
 def _speed_text(p):
     """三态：没测过/不可用 → 「—」；测过但所有下载源都失败 → 「未测得」；测到就给数。
 
@@ -1351,12 +1369,24 @@ class MainWindow:
             self._syncing_filters = False
 
     def _update_count(self, shown=None):
+        """列表头说「筛选内」，状态栏说「全池」，两个口径各自标清楚。
+
+        以前两处都写「可用」，但列表头那个是全池的数、筛选后的表里却有更少行，
+        于是「筛选 12 / 共 36 · 可用 35」看起来像在骗人；现在表头给筛选内可用，
+        状态栏给全池可用，任何人拿计算器核对都对得上。
+        """
+        rows = self._filter()
         if shown is None:
-            shown = len(self._filter())
-        alive = sum(1 for p in self.proxies if store.usable(p))
-        self.count_lbl.configure(
-            text=f"筛选 {shown} / 共 {len(self.proxies)} · 可用 {alive}")
-        self.status.set("count", f"可用 {alive} / {len(self.proxies)}")
+            shown = len(rows)
+        alive_in_filter = sum(1 for p in rows if store.usable(p))
+        alive_all = sum(1 for p in self.proxies if store.usable(p))
+        total = len(self.proxies)
+        if shown == total:
+            self.count_lbl.configure(text=f"共 {total} 条 · 可用 {alive_in_filter}")
+        else:
+            self.count_lbl.configure(
+                text=f"筛选 {shown} / 共 {total} 条 · 其中可用 {alive_in_filter}")
+        self.status.set("count", f"全池可用 {alive_all} / {total}")
 
     def _turn_page(self, delta):
         self._page = max(0, getattr(self, "_page", 0) + delta)
@@ -2026,7 +2056,11 @@ class MainWindow:
             store.save_sources(self.sources)   # 回写抓取状态
             self._force_save()
             self._refresh_table()
-            self.prog_lbl.configure(text=f"抓取完成 · 新增 {added}")
+            # 三个数各有含义：抓回（源里拿到多少条）、新增（合并进池的）、池内（合并后总量）。
+            # 只写「新增 N」会让用户以为抓到了 N 条，而实际抓回的可能多得多。
+            self.prog_lbl.configure(
+                text=(f"抓取完成 · 抓回 {len(items)} 条 · 新增 {added} 条"
+                      f" · 池内共 {len(self.proxies)} 条"))
             cb()
         except Exception as e:
             self._set_busy(False)
@@ -2452,7 +2486,10 @@ class MainWindow:
                 st = self.server.stats
                 if st["requests"] > 0:
                     ok(f"浏览器到软件：已有 {st['requests']} 个请求进入")
-                    write(f"    经代理 {st.get('proxy',0)} · 直连 {st.get('direct',0)} · 失败 {st['fail']}", "dim")
+                    write("    这与状态栏是同一笔账，可直接相加核对："
+                          f"请求 {st['requests']} = 经代理 {st.get('proxy',0)} + "
+                          f"直连 {st.get('direct',0)} + 失败 {st['fail']} + "
+                          f"控制台 {st.get('internal',0)}", "dim")
                 else:
                     w(f"软件启动后请求数为 0，浏览器代理可能没设到 {host}:{port}")
                     w("  修：Chrome 选项 - 系统 - 代理设置，地址和端口都填对")
@@ -3356,8 +3393,7 @@ class MainWindow:
         alive = sum(1 for p in self.proxies if store.usable(p))
         if self.server:
             st = self.server.stats
-            text = (f"请求 {st['requests']} · 经代理 {st.get('proxy', 0)} · "
-                    f"直连 {st.get('direct', 0)} · 失败 {st['fail']}")
+            text = ("请求 " + _traffic_line(st))
             rows["流量统计"][0].configure(text="●", fg=theme.COLOR_TEXT_MUTED)
         else:
             text = f"节点 {len(self.proxies)} · 可用 {alive} · 本地代理未运行"
@@ -3367,9 +3403,7 @@ class MainWindow:
     def _tick(self):
         if self.server:
             st = self.server.stats
-            self.status.set("stats",
-                            f"请求 {st['requests']} · 经代理 {st.get('proxy', 0)} · "
-                            f"直连 {st.get('direct', 0)} · 失败 {st['fail']}")
+            self.status.set("stats", "请求 " + _traffic_line(st))
             cur = self.rotator.current()
             alive = sum(1 for p in self.proxies if store.usable(p))
             if cur:

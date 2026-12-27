@@ -626,11 +626,20 @@ private fun IconRes(
     )
 }
 
+/**
+ * 字节转人读：按 1024 进位，单位写 KiB / MiB / GiB（不是 KB / MB / GB）。
+ *
+ * 桌面 `core/feeds.fmt_bytes` 就是这么写的：同一条订阅的用量在电脑上是
+ * 「12.4 GiB」、在手机上是「12.4GB」，两个数字差 7%，用户会当成两个数。
+ * 单位陪同一份口径，四端才对得上。
+ */
 fun humanBytes(b: Long): String {
-    if (b < 1024) return "${b}B"
-    val kb = b / 1024.0
-    if (kb < 1024) return "%.1fKB".format(kb)
-    val mb = kb / 1024.0
-    if (mb < 1024) return "%.2fMB".format(mb)
-    return "%.2fGB".format(mb / 1024.0)
+    if (b < 1024) return "${b} B"
+    var v = b / 1024.0
+    if (v < 1024) return "%.1f KiB".format(v)
+    v /= 1024.0
+    if (v < 1024) return "%.1f MiB".format(v)
+    v /= 1024.0
+    if (v < 1024) return "%.2f GiB".format(v)
+    return "%.2f TiB".format(v / 1024.0)
 }

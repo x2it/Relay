@@ -844,8 +844,12 @@ class LocalProxyServer:
         self._sock: Optional[socket.socket] = None
         self._thread: Optional[threading.Thread] = None
         self._running = False
+        # 计数只有一处写入（见 _tally_outcome）：以前在 30 多个分支里各加一次，
+        # 同一次请求既可能被记「经代理」又被记「失败」，状态栏的「请求 / 经代理 /
+        # 直连 / 失败」加不起来，用户自己对一遍就发现矛盾。现在按 ctx 的最终
+        # 结论记一次，四个数严格分区：请求 = 经代理 + 直连 + 失败 + 控制台。
         self.stats = {"requests": 0, "success": 0, "fail": 0,
-                      "direct": 0, "proxy": 0}
+                      "direct": 0, "proxy": 0, "internal": 0}
         # 最近请求记录（看板展示用），保留最多 24 条
         self.recent_requests: deque = deque(maxlen=24)
         self._recent_lock = threading.Lock()
@@ -1194,7 +1198,6 @@ class LocalProxyServer:
                         _resp.send(client)
                     except Exception:
                         pass
-                    self.stats["success"] += 1
                     ctx["via"] = "console"
                     ctx["ok"] = True
                     return
@@ -1222,7 +1225,6 @@ class LocalProxyServer:
                                            b"X-Relay-Sub: 1\r\n\r\n")
                         except Exception:
                             pass
-                        self.stats["fail"] += 1
                         ctx["via"] = "sub"
                         ctx["ok"] = False
                         return
@@ -1238,7 +1240,6 @@ class LocalProxyServer:
                             _ss.record(_ua, (_pq(sub_query).get("target") or ["clash"])[0])
                         except Exception:
                             pass
-                        self.stats["success"] += 1
                         ctx["via"] = "sub"
                         ctx["ok"] = True
                         return
@@ -1282,8 +1283,6 @@ class LocalProxyServer:
                             pass
                         panel_served = True
             if panel_served:
-                self.stats["success"] += 1
-                self.stats["direct"] += 1
                 ctx["via"] = "panel"
                 ctx["ok"] = True
                 return
@@ -1305,8 +1304,6 @@ class LocalProxyServer:
                                 client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                             except Exception:
                                 pass
-                            self.stats["success"] += 1
-                            self.stats["proxy"] += 1
                             ctx["via"] = "proxy-fallback"
                             ctx["ok"] = True
                             _pipe(client, up_sock)
@@ -1316,7 +1313,6 @@ class LocalProxyServer:
                             client.sendall(b"HTTP/1.1 502 Direct Connect Failed\r\n\r\n")
                         except Exception:
                             pass
-                        self.stats["fail"] += 1
                         ctx["via"] = "direct"
                         ctx["ok"] = False
                         return
@@ -1324,8 +1320,6 @@ class LocalProxyServer:
                         client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                     except Exception:
                         pass
-                    self.stats["success"] += 1
-                    self.stats["direct"] += 1
                     ctx["via"] = "direct"
                     ctx["ok"] = True
                     _pipe(client, up_sock)
@@ -1338,8 +1332,6 @@ class LocalProxyServer:
                             client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                         except Exception:
                             pass
-                        self.stats["success"] += 1
-                        self.stats["proxy"] += 1
                         ctx["via"] = "engine"
                         ctx["ok"] = True
                         _pipe(client, eng)
@@ -1351,7 +1343,6 @@ class LocalProxyServer:
                         client.sendall(b"HTTP/1.1 502 No Available Upstream\r\n\r\n")
                     except Exception:
                         pass
-                    self.stats["fail"] += 1
                     ctx["via"] = "proxy"
                     ctx["ok"] = False
                     return
@@ -1381,7 +1372,6 @@ class LocalProxyServer:
                         client.sendall(b"HTTP/1.1 502 No Encrypted Upstream\r\n\r\n")
                     except Exception:
                         pass
-                    self.stats["fail"] += 1
                     ctx["via"] = "proxy"
                     ctx["ok"] = False
                     return
@@ -1395,8 +1385,6 @@ class LocalProxyServer:
                             client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                         except Exception:
                             pass
-                        self.stats["success"] += 1
-                        self.stats["direct"] += 1
                         ctx["via"] = "direct-fallback"
                         ctx["ok"] = True
                         header_end = first.find(b"\r\n\r\n") + 4
@@ -1412,7 +1400,6 @@ class LocalProxyServer:
                         client.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
                     except Exception:
                         pass
-                    self.stats["fail"] += 1
                     ctx["via"] = "proxy"
                     ctx["ok"] = False
                     return
@@ -1420,8 +1407,6 @@ class LocalProxyServer:
                     client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 except Exception:
                     pass
-                self.stats["success"] += 1
-                self.stats["proxy"] += 1
                 ctx["via"] = "proxy"
                 ctx["ok"] = True
                 up_sock = ok
@@ -1461,8 +1446,6 @@ class LocalProxyServer:
                                 up_sock.sendall(first)
                             except Exception:
                                 pass
-                            self.stats["success"] += 1
-                            self.stats["proxy"] += 1
                             ctx["via"] = "proxy-fallback"
                             ctx["ok"] = True
                             _pipe(client, up_sock)
@@ -1472,7 +1455,6 @@ class LocalProxyServer:
                         client.sendall(b"HTTP/1.1 502 Direct Connect Failed\r\n\r\n")
                     except Exception:
                         pass
-                    self.stats["fail"] += 1
                     ctx["via"] = "direct"
                     ctx["ok"] = False
                     return
@@ -1481,8 +1463,6 @@ class LocalProxyServer:
                     up_sock.sendall(first)
                 except Exception:
                     pass
-                self.stats["success"] += 1
-                self.stats["direct"] += 1
                 ctx["via"] = "direct"
                 ctx["ok"] = True
                 _pipe(client, up_sock)
@@ -1495,8 +1475,6 @@ class LocalProxyServer:
                         eng.sendall(first)
                     except Exception:
                         pass
-                    self.stats["success"] += 1
-                    self.stats["proxy"] += 1
                     ctx["via"] = "engine"
                     ctx["ok"] = True
                     _pipe(client, eng)
@@ -1527,8 +1505,6 @@ class LocalProxyServer:
                         dsock.sendall(self._to_relative_first(first, head_line, target))
                     except Exception:
                         pass
-                    self.stats["success"] += 1
-                    self.stats["direct"] += 1
                     ctx["via"] = "direct-fallback"
                     ctx["ok"] = True
                     _pipe(client, dsock)
@@ -1538,7 +1514,6 @@ class LocalProxyServer:
                     client.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
                 except Exception:
                     pass
-                self.stats["fail"] += 1
                 ctx["via"] = "proxy"
                 ctx["ok"] = False
                 return
@@ -1546,13 +1521,10 @@ class LocalProxyServer:
                 up_sock.sendall(first)
             except Exception:
                 pass
-            self.stats["success"] += 1
-            self.stats["proxy"] += 1
             ctx["via"] = "proxy"
             ctx["ok"] = True
             _pipe(client, up_sock)
         except Exception:
-            self.stats["fail"] += 1
             try:
                 client.sendall(b"HTTP/1.1 500 Internal Error\r\n\r\n")
             except Exception:
@@ -1563,6 +1535,7 @@ class LocalProxyServer:
             ctx["record"] = True
         finally:
             if ctx["record"]:
+                self._tally_outcome(ctx)
                 ms = int((time.monotonic() - ctx["start_ts"]) * 1000)
                 try:
                     with self._recent_lock:
@@ -1576,6 +1549,36 @@ class LocalProxyServer:
                 client.close()
             except Exception:
                 pass
+
+    def _tally_outcome(self, ctx: Dict) -> None:
+        """按一次请求的最终结论记一次账，四个计数严格分区、可相加。
+
+        分区规则（与 ctx["via"] 的取值一一对应）：
+        - `console` / `sub`：发给本机控制台与订阅接口的请求，记 `internal`，
+          不算「经代理」也不算「直连」，它们根本没出网；
+        - 失败（ok 为假）：记 `fail`，不再同时记 `proxy` 或 `direct`；
+        - 成功且经由节点：`proxy` / `engine` / `proxy-fallback` → `proxy`；
+        - 成功且直连：`direct` / `direct-fallback` / `panel` → `direct`。
+
+        于是 `requests == proxy + direct + fail + internal` 恒成立，
+        界面上四个数字任意相加都对得上，不存在「82 = 49 + 33，又多出 10 个失败」。
+        """
+        via = str(ctx.get("via") or "")
+        ok = bool(ctx.get("ok"))
+        if via in ("console", "sub"):
+            self.stats["internal"] += 1
+            return
+        if not ok:
+            self.stats["fail"] += 1
+            return
+        if via.startswith("proxy") or via == "engine":
+            self.stats["proxy"] += 1
+        elif via.startswith("direct") or via == "panel":
+            self.stats["direct"] += 1
+        else:
+            # 没写 via 就成功的路径：按直连记，避免凭空多出一个「经代理」
+            self.stats["direct"] += 1
+        self.stats["success"] += 1
 
     # ----- 直连目标服务器 -----
     def set_privacy_mode(self, mode: str):

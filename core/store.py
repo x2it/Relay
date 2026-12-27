@@ -291,17 +291,26 @@ def tally(proxies: List[Dict]) -> Dict[str, int]:
     三端统计口径统一在这里定义，界面只做展示，禁止各写一份 sum(alive)。
     """
     total = len(proxies)
-    ok = sum(1 for p in proxies if usable(p))
-    mid = sum(1 for p in proxies if http_only(p))
-    unsafe = sum(1 for p in proxies if cert_bad(p))
-    dead = sum(1 for p in proxies if p.get("alive") is False and p.get("last_check"))
+    ok = mid = unsafe = dead = 0
+    for p in proxies:
+        # 按优先级落一个档：一条节点只进一档，保证各界面的「共 N 个」与分项加总恒等。
+        # 以前四个判定各数一遍，一个「证书异常且连不上」的节点会同时进 unsafe 与 dead，
+        # 分项之和超过总数，unknown 被 max(0, ...) 夹成 0 把矛盾藏了起来。
+        if usable(p):
+            ok += 1
+        elif http_only(p):
+            mid += 1
+        elif cert_bad(p):
+            unsafe += 1
+        elif p.get("alive") is False and p.get("last_check"):
+            dead += 1
     return {
         "total": total,
         "usable": ok,
         "http_only": mid,
         "unsafe": unsafe,
         "dead": dead,
-        "unknown": max(0, total - ok - mid - unsafe - dead),
+        "unknown": total - ok - mid - unsafe - dead,
     }
 
 

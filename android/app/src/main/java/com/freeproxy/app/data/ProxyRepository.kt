@@ -46,6 +46,12 @@ class ProxyRepository(ctx: Context) {
     /** 库中节点真实总数（不受 UI 展示上限影响） */
     fun observeCount(): Flow<Int> = dao.observeCount()
 
+    /** 全库可用条数（SQL 聚合，不受 UI 展示上限影响） */
+    fun observeUsableCount(): Flow<Int> = dao.observeUsableCount()
+
+    /** 全库仅 HTTP 条数（SQL 聚合，不受 UI 展示上限影响） */
+    fun observeHttpOnlyCount(): Flow<Int> = dao.observeHttpOnlyCount()
+
     /** 分页遍历轻量实体（不含 configJson），供去重/验证/测速等内部逻辑使用 */
     suspend fun getAll(): List<ProxyInfo> {
         val out = mutableListOf<ProxyInfo>()

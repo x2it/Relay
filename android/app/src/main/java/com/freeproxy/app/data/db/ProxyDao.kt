@@ -59,6 +59,19 @@ interface ProxyDao {
     @Query("SELECT COUNT(*) FROM proxies")
     fun observeCount(): Flow<Int>
 
+    /**
+     * 全库「可用」条数（= 隧道实测通过：lastChecked>0 且 httpsTunnel 且 workCount>0）。
+     *
+     * 为什么不复用界面那份列表来数：UI 列表有 1500 条展示上限，库里 3000 条时
+     * 按列表数出来的「可用」只算了前 1500 条，是假数。计数必须走 SQL 聚合。
+     */
+    @Query("SELECT COUNT(*) FROM proxies WHERE lastChecked > 0 AND httpsTunnel = 1 AND workCount > 0")
+    fun observeUsableCount(): Flow<Int>
+
+    /** 全库「仅 HTTP」条数（能代理明文、建不了 HTTPS 隧道），同样是 SQL 聚合。 */
+    @Query("SELECT COUNT(*) FROM proxies WHERE lastChecked > 0 AND httpsTunnel = 0 AND workCount > 0")
+    fun observeHttpOnlyCount(): Flow<Int>
+
     @Query("""
         SELECT * FROM proxies WHERE selected = 1
         ORDER BY CASE WHEN latencyMs IS NULL THEN 1 ELSE 0 END,

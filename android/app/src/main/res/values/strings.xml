@@ -20,8 +20,7 @@
     <string name="label_type">协议</string>
     <string name="label_anonymity">匿名度</string>
     <string name="msg_fetching">正在从抓取源抓取节点…</string>
-    <string name="msg_fetch_done">抓取完成，%d 个节点</string>
-    <string name="msg_test_done">测速完成</string>
+    <string name="msg_fetch_done">抓取完成 · 库内共 %d 条</string>
     <string name="msg_import_done">导入 %d 个节点</string>
     <string name="msg_export_done">导出完成</string>
     <string name="msg_no_vpn_prepare">需要系统 VPN 授权</string>

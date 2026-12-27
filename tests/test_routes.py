@@ -9,6 +9,7 @@
 """
 import socket
 import threading
+import time
 
 import pytest
 
@@ -102,7 +103,13 @@ def test_smart_direct_works_without_any_upstream():
             data += chunk
         cli.close()
         assert b"200 OK" in data and data.rstrip().endswith(b"ok"), data[:200]
-        assert proxy.stats["direct"] >= 1
+        # 计数在处理线程的 finally 里记一次（单一记账点），读端可能先看到 EOF，
+        # 所以给记账一点时间，而不是假定它比 socket 关闭先完成。
+        for _ in range(40):
+            if proxy.stats["direct"] >= 1:
+                break
+            time.sleep(0.05)
+        assert proxy.stats["direct"] >= 1, proxy.stats
     finally:
         proxy.stop()
         srv.close()
