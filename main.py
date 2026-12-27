@@ -27,9 +27,22 @@ def _claim_single_instance() -> bool:
     handle 保存在模块全局，防止被 GC 释放导致互斥量失效。
     """
     global _MUTEX_HANDLE
-    kernel32 = ctypes.windll.kernel32
+    if os.name != "nt":
+        return True
+    # 必须用 use_last_error=True 的句柄调，否则 ctypes 不保存错误码，
+    # `GetLastError()` 读到的可能是上一次无关调用的残留值——那会把「就我一个」
+    # 误判成「已经有实例在跑」，接着走去接管别人窗口的路径（历史上这一步
+    # 顺着标题撞车杀掉了 explorer，用户看到的是「第一次运行桌面黑了」）。
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    except Exception:
+        return True
     handle = kernel32.CreateMutexW(None, False, "Local\\Relay_SingleInstance_Mutex")
-    if ctypes.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+    err = ctypes.get_last_error()
+    if not handle:
+        # 创建失败（极少数受限环境）：宁可让它启动，也不要在这里做任何「接管」动作
+        return True
+    if err == 183:  # ERROR_ALREADY_EXISTS
         kernel32.CloseHandle(handle)
         return False
     _MUTEX_HANDLE = handle
@@ -82,6 +95,37 @@ def _process_started_at(pid: int) -> float:
         k32.CloseHandle(h)
 
 
+# 这些进程一旦被结束，用户看到的就是「桌面黑屏、任务栏没了」，只能重启 explorer。
+# 单实例接管在极端情况下会碰到它们的 pid（窗口标题撞车、进程号复用），
+# 所以这里做成硬闸门：不管上层判断错成什么样，都不许对这些镜像动手。
+_SHELL_IMAGES = {
+    "explorer.exe", "winlogon.exe", "csrss.exe", "dwm.exe", "wininit.exe",
+    "services.exe", "lsass.exe", "smss.exe", "sihost.exe", "taskhostw.exe",
+    "ctfmon.exe", "searchhost.exe", "startmenuexperiencehost.exe",
+    "shellexperiencehost.exe", "textinputhost.exe", "runtimebroker.exe",
+}
+
+
+def _is_shell_process(pid: int) -> bool:
+    """这个 pid 是不是「动一下就黑屏」的系统外壳进程。"""
+    img = _process_image(pid)
+    return bool(img) and os.path.basename(img).lower() in _SHELL_IMAGES
+
+
+def _is_our_process(pid: int) -> bool:
+    """这个 pid 是不是「我们自己这一份程序」。
+
+    打包版：镜像名与当前 exe 同名（Relay.exe），且同在一个安装目录下；
+    源码运行：解释器是 python/pythonw，只能按同名判断（标题已在 `_find_app_window`
+    里卡过一道，撞车概率极低，但绝不允许因此去杀非同名进程）。
+    """
+    img = _process_image(pid)
+    if not img:
+        return False
+    # 只比镜像名，不比目录：覆盖升级要接管的正是另一份目录里的旧 exe（Relay.exe）。
+    return os.path.basename(img).lower() == os.path.basename(sys.executable).lower()
+
+
 def _retire_stale_instance() -> bool:
     """占着单实例锁的如果是「已经被替换掉的旧程序」，结束它并接管。
 
@@ -97,6 +141,13 @@ def _retire_stale_instance() -> bool:
         return False
     pid = _window_pid(hwnd)
     if pid <= 0:
+        return False
+    # 第一道闸门：占着这个窗口的必须真的是「Relay 这个程序」。
+    # 只按标题找窗口是不够的——解压出来的文件夹窗口、浏览器标签页都可能叫
+    # 「Relay …」，照着标题去 taskkill 会杀掉 explorer.exe，用户看到的就是
+    # 「第一次运行，桌面黑了，得重启 explorer」。所以这里先验镜像名，
+    # 再验它不在系统外壳名单里，两条都过了才允许往下判断 stale。
+    if _is_shell_process(pid) or not _is_our_process(pid):
         return False
     other = _process_image(pid)
     me = os.path.abspath(sys.executable)
@@ -152,6 +203,8 @@ def _read_instance() -> dict:
 
 def _kill(pid: int) -> bool:
     if pid <= 0 or pid == os.getpid():
+        return False
+    if _is_shell_process(pid):
         return False
     try:
         subprocess.run(["taskkill", "/F", "/PID", str(pid)],
@@ -267,6 +320,10 @@ def _find_app_window() -> int:
         return True
 
     user32.EnumWindows(WNDENUMPROC(_cb), 0)
+    # 标题会撞车（「Relay」文件夹窗口、浏览器标签页都算），所以候选窗必须属于
+    # 我们自己这份程序；否则「叫醒已有实例」会把别人的窗口提上来，接管逻辑更会
+    # 顺着这个 pid 去结束别人（历史事故：杀掉 explorer，桌面黑屏）。
+    hits = [h for h in hits if _is_our_process(_window_pid(h))]
     for h in hits:
         if user32.IsWindowVisible(h):
             return h
@@ -581,14 +638,19 @@ def main():
         from core import errlog
         errlog.record(exc, "main.recover_leftover")
 
+    # 高 DPI 自适应必须在创建第一个窗口之前设：放到 tk.Tk() 之后等于没设，
+    # 已创建的窗口还会在感知切换时被系统重排一次（模糊、控件错位就是这么来的）。
+    try:
+        from ctypes import windll
+        try:
+            windll.shcore.SetProcessDpiAwareness(1)     # 系统级 DPI 感知
+        except Exception:
+            windll.user32.SetProcessDPIAware()          # Win7/8 兜底
+    except Exception:
+        pass
+
     try:
         root = tk.Tk()
-        try:
-            # Windows 高 DPI 自适应
-            from ctypes import windll
-            windll.shcore.SetProcessDpiAwareness(1)
-        except Exception:
-            pass
         _set_window_icon(root)
         app = MainWindow(root)
     except Exception as exc:  # noqa: BLE001 - 启动失败必须留痕 + 别把网络留在坏状态

@@ -6,6 +6,7 @@
 约束：① 开机启动项里要有一次自愈；② 正常退出后要把它清掉；
 ③ 自愈必须能认出「谁的标记都没有、但代理指向死端口」这种老版本残留。
 """
+import re
 from pathlib import Path
 
 from core.local_proxy import SystemProxyManager
@@ -67,3 +68,52 @@ def test_never_kill_by_stale_pid_record():
     assert "_pid_is_relay(pid)" in body
     # 校验必须发生在 _kill 之前
     assert body.index("_pid_is_relay(pid)") < body.index("_kill(pid)")
+
+
+def test_window_match_requires_our_image():
+    """标题撞车不许当真：解压出来的「Relay-win64」文件夹窗口、标题里带 Relay 的
+    浏览器标签页都会命中标题匹配。拿这个 pid 去 taskkill，掉的就是 explorer.exe
+    ——用户看到的就是「第一次运行桌面黑了，重启 explorer 才好」。"""
+    src = _read("main.py")
+    body = src.split("def _find_app_window", 1)[1].split("_SHOW_EVENT_NAME", 1)[0]
+    assert "_is_our_process(_window_pid(h))" in body, \
+        "找到的窗口必须验过属主镜像，不能只按标题"
+    assert "_SHOW_EVENT_NAME" not in body
+
+
+def test_shell_processes_are_never_killed():
+    """系统外壳进程是黑屏的直接原因，做硬闸门：不管上层判断错成什么样都不许动。"""
+    src = _read("main.py")
+    assert "_SHELL_IMAGES" in src
+    for name in ("explorer.exe", "winlogon.exe", "dwm.exe", "sihost.exe"):
+        assert name in src
+    kill = src.split("def _kill(", 1)[1].split("def _pid_is_relay", 1)[0]
+    assert "_is_shell_process(pid)" in kill
+    retire = src.split("def _retire_stale_instance", 1)[1].split("def _instance_file", 1)[0]
+    retire = re.sub(r'"""[\s\S]*?"""', "", retire)
+    # 注释里也会提到 taskkill（讲为什么），只比代码行
+    retire = "\n".join(l for l in retire.splitlines() if not l.strip().startswith("#"))
+    # 两道闸门都要在 taskkill 之前
+    assert "_is_shell_process(pid)" in retire and "_is_our_process(pid)" in retire
+    assert retire.index("_is_shell_process(pid)") < retire.index("taskkill")
+    assert retire.index("_is_our_process(pid)") < retire.index("taskkill")
+
+
+def test_mutex_claim_uses_saved_last_error():
+    """`ctypes.windll` 不保存错误码，`GetLastError()` 可能读到上一次无关调用的残留：
+    「就我一个」被误判成「已有实例」，接着去接管别人的窗口（黑屏事故的上游）。"""
+    src = _read("main.py")
+    body = src.split("def _claim_single_instance", 1)[1].split("def _window_pid", 1)[0]
+    assert 'WinDLL("kernel32", use_last_error=True)' in body
+    assert "ctypes.get_last_error()" in body
+    assert "ctypes.GetLastError()" not in body
+    # 创建失败时不许进入任何「接管」分支
+    assert "if not handle:" in body
+
+
+def test_dpi_awareness_set_before_any_window():
+    """DPI 感知必须在 tk.Tk() 之前：建窗之后再设等于没设，还会触发一次系统重排。"""
+    src = _read("main.py")
+    main = src.split("def main", 1)[1]
+    main = "\n".join(l for l in main.splitlines() if not l.strip().startswith("#"))
+    assert main.index("SetProcessDpiAwareness") < main.index("tk.Tk()")
