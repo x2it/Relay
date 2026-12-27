@@ -132,10 +132,17 @@ def speed_kbps(socks: str, timeout: float = 12.0,
                urls: Optional[List[str]] = None) -> Tuple[float, str]:
     """经 socks 下载一小段数据算速度，返回 (KB/s, 用了哪个源)。
 
-    读到 0 字节就换下一个源；全都不行返回 (0.0, "")，调用方据此写「未测得」。
+    读到 0 字节就换下一个源；第一个源给出偏低的数（跨境链路刚起步常见）
+    也会再试一个，取更高的那个。全都不行返回 (0.0, "")，调用方据此写「未测得」。
     """
+    best, used = 0.0, ""
     for url in (urls or SPEED_URLS):
         res = probe(socks, url, timeout=timeout)
-        if res and res["size"] > 0 and res["bps"] > 0:
-            return res["bps"] / 1024.0, url
-    return 0.0, ""
+        if not res or res["size"] <= 0 or res["bps"] <= 0:
+            continue
+        kbps = res["bps"] / 1024.0
+        if kbps > best:
+            best, used = kbps, url
+        if best >= 100.0:
+            break
+    return best, used

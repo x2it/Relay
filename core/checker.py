@@ -259,7 +259,6 @@ def _check_via_engine(proxy: Dict, timeout: int = CHECK_TIMEOUT) -> Optional[Dic
     ok = False
     latency = 0
     speed = 0.0
-    t0 = time.time()
     with _PROBE_LOCK:
         try:
             if _PROBE_ENGINE is None:
@@ -281,7 +280,10 @@ def _check_via_engine(proxy: Dict, timeout: int = CHECK_TIMEOUT) -> Optional[Dic
                 else:
                     ok = res["code"] in ("200", "204")
                     cert, cert_detail = curlprobe.cert_verdict(res)
-                latency = int((time.time() - t0) * 1000) if ok else 0
+                # 延迟只算这一次访问本身（curl 的 time_total），不含内核启动。
+                # 含启动的话每个节点都会多出拉起内核的两三秒，400ms 的节点被记成
+                # 4000ms，再被「延迟上限」判成不达标，明明能用却显示不达标。
+                latency = int(float(res.get("total") or 0) * 1000) if (ok and res) else 0
                 if cert:
                     # 证书结论跟着节点走，四端读同一份：以前这条路从不写 cert，
                     # 于是加密节点的「证书」列整列是「—」，看起来像没做这件事。
