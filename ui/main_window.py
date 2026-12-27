@@ -1883,8 +1883,11 @@ class MainWindow:
                 self._pending_open = url
                 self._ui_async(self.status.set, "keepalive",
                                f"出口不通，正在重新验证节点（{_host_of(url)}）")
-                self._ui_async(self.prog_lbl.configure, "text",
-                               "出口不通 · 自动重新验证节点…")
+                # configure 只认关键字参数：把 "text" 当位置参数传会抛
+                # TypeError（Misc.configure() takes from 1 to 2 positional …），
+                # 结果就是「出口不通后自动重验」这一步静默失败，用户只看到卡住。
+                self._ui_async(lambda: self.prog_lbl.configure(
+                    text="出口不通 · 自动重新验证节点…"))
                 self._ui_async(self._on_check_all)
                 return
             self._pending_open = ""

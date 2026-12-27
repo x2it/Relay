@@ -680,8 +680,20 @@ def main():
     # 这里统一接住：记一条到 errlog（诊断面板第 7 节能看到），并在状态行说一句。
     def _tk_exception(exc_type, exc, tb):
         from core import errlog
+        # 只记一条摘要不够用：真机上出现过只留
+        # 「Misc.configure() takes from 1 to 2 positional …」而查不到是哪一行，
+        # 所以把出错位置（文件:行）一并带进 detail。
+        spot = ""
         try:
-            errlog.record(exc, "ui.callback")
+            import traceback
+            frames = traceback.extract_tb(tb)
+            if frames:
+                last = frames[-1]
+                spot = f"{os.path.basename(last.filename)}:{last.lineno} {last.name}"
+        except Exception:
+            spot = ""
+        try:
+            errlog.record(exc, "ui.callback", spot)
         except Exception:
             pass
         try:
