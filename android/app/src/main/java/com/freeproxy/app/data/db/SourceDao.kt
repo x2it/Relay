@@ -47,7 +47,13 @@ interface SourceDao {
 
     @Query(
         "UPDATE proxy_sources SET lastStatus = :status, lastCount = :count, " +
-            "lastFetchedAt = :fetchedAt WHERE url = :url"
+            "lastError = :error, lastFetchedAt = :fetchedAt WHERE url = :url"
     )
-    suspend fun setStatus(url: String, status: String, count: Int, fetchedAt: Long)
+    suspend fun setStatus(
+        url: String,
+        status: String,
+        count: Int,
+        error: String,
+        fetchedAt: Long,
+    )
 }

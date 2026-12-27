@@ -76,6 +76,7 @@ private val FMT_SHORT = mapOf(
     ProxySource.Format.PLAIN to "TXT",
     ProxySource.Format.CSV to "CSV",
     ProxySource.Format.HTML to "HTML",
+    ProxySource.Format.CLASH to "YAML",
 )
 
 private val TYPE_SHORT: List<Pair<ProxyType?, String>> = listOf(
@@ -98,6 +99,8 @@ fun SourceManageScreen(
 ) {
     val sources by vm.sources.collectAsStateWithLifecycle()
     val toast by vm.toast.collectAsStateWithLifecycle()
+    val perCap by vm.perSourceCap.collectAsStateWithLifecycle()
+    val testing by vm.testing.collectAsStateWithLifecycle()
     val snack = remember { SnackbarHostState() }
 
     var showEditor by remember { mutableStateOf(false) }
@@ -110,10 +113,14 @@ fun SourceManageScreen(
         vm.consumeToast()
     }
 
+    // 四个状态按「一个源只落一档」统计，正常 + 失败 + 未测 恒等于总数；
+    // 以前只报正常/失败，两个数加起来比总数少，用户在现场就问过「少的那个去哪了」。
     val on = sources.count { it.source.enabled }
     val ok = sources.count { it.entity?.lastStatus == "OK" }
     val err = sources.count { it.entity?.lastStatus == "ERR" }
-    val custom = sources.count { it.entity != null }
+    val untested = sources.size - ok - err
+    val custom = sources.count { it.entity?.category == "CUSTOM" }
+    val builtin = sources.size - custom
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -141,6 +148,19 @@ fun SourceManageScreen(
                     )
                 },
                 actions = {
+                    if (err > 0) {
+                        Text(
+                            "清理失效",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Bad,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { vm.removeFailed() }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
                     // 补齐缺失的内置源（误删恢复）
                     Text(
                         "恢复内置",
@@ -182,7 +202,8 @@ fun SourceManageScreen(
         Column(Modifier.fillMaxSize().padding(inner)) {
             // terminal 统计行
             Text(
-                "源 ${sources.size} · 启用 $on · 正常 $ok · 失败 $err · 自定义 $custom",
+                "源 ${sources.size} · 启用 $on · 正常 $ok · 失败 $err · 未测 $untested" +
+                    " · 内置 $builtin · 自定义 $custom",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 color = OnSurfaceDim,
@@ -208,6 +229,9 @@ fun SourceManageScreen(
                     items(sources, key = { it.source.url }) { item ->
                         SourceRow(
                             item = item,
+                            perCap = perCap,
+                            testing = testing == item.source.url,
+                            onTest = { vm.testOne(item) },
                             onToggle = { onOff -> vm.toggle(item, onOff) },
                             onEdit = {
                                 editingItem = item
@@ -249,7 +273,7 @@ fun SourceManageScreen(
             },
             text = {
                 Text(
-                    "确定删除「${item.source.name}」？\n${item.source.url}",
+                    "只移除这条源的登记，已抓进池子的节点仍保留。\n${item.source.name}\n${item.source.url}",
                     color = OnSurfaceDim,
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
@@ -285,6 +309,9 @@ fun SourceManageScreen(
 @Composable
 private fun SourceRow(
     item: SourceItem,
+    perCap: Int,
+    testing: Boolean,
+    onTest: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -296,11 +323,16 @@ private fun SourceRow(
     val statusColor: Color
     when (ent?.lastStatus) {
         "OK" -> {
-            statusText = "正常 · ${ent.lastCount} 条"
+            // 条数是「源内解析条数」；超过单源上限时另标采用数，解释池子为何比源小
+            statusText = if (perCap > 0 && ent.lastCount > perCap) {
+                "正常 · 源内 ${ent.lastCount} 条 · 采用 $perCap"
+            } else {
+                "正常 · ${ent.lastCount} 条"
+            }
             statusColor = Good
         }
         "ERR" -> {
-            statusText = "失败"
+            statusText = "失败 · " + ent.lastError.ifBlank { "原因未知" }
             statusColor = Bad
         }
         else -> {
@@ -353,6 +385,8 @@ private fun SourceRow(
                         fontSize = 11.sp,
                         color = statusColor,
                         fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Spacer(Modifier.height(2.dp))
@@ -366,7 +400,19 @@ private fun SourceRow(
                 )
             }
             Spacer(Modifier.width(10.dp))
-            // 编辑：内置未入库也可编辑（保存后覆盖为自定义）
+            // 测试：只抓这一条源，真实请求、真实解析
+            Text(
+                if (testing) "测试中" else "测试",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (testing) OnSurfaceMute else Seed,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(enabled = !testing, onClick = onTest)
+                    .padding(6.dp),
+            )
+            // 编辑：内置未入库也可编辑（保存后在内置定义上覆盖，分类保持内置）
             Text(
                 "编辑",
                 fontFamily = FontFamily.Monospace,
@@ -378,18 +424,20 @@ private fun SourceRow(
                     .clickable(onClick = onEdit)
                     .padding(6.dp),
             )
-            // 删除：仅入库源可删（内置条目置灰）
-            Text(
-                "删除",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (ent != null) Bad else OnSurfaceMute.copy(alpha = 0.35f),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable(enabled = ent != null, onClick = onDelete)
-                    .padding(6.dp),
-            )
+            // 删除：只有自定义源可删；内置源删掉会被内置清单补回来，所以不给这个按钮
+            if (item.deletable) {
+                Text(
+                    "删除",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Bad,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onDelete)
+                        .padding(6.dp),
+                )
+            }
         }
         Box(
             Modifier
@@ -413,6 +461,10 @@ private fun SourceEditorDialog(
     var format by remember { mutableStateOf(editing?.format ?: ProxySource.Format.AUTO) }
     var schemeHint by remember { mutableStateOf(editing?.schemeHint) }
     var enabled by remember { mutableStateOf(editing?.enabled ?: true) }
+    var timeoutMs by remember {
+        mutableStateOf(item?.entity?.timeoutMs ?: editing?.timeoutMs ?: 15_000)
+    }
+    var mirrors by remember { mutableStateOf(item?.entity?.mirrors ?: "") }
     var err by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -509,6 +561,39 @@ private fun SourceEditorDialog(
                         TChip(label, schemeHint == t) { schemeHint = t }
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "超时",
+                    color = OnSurfaceDim,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+                Spacer(Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    listOf(10_000, 15_000, 20_000, 30_000).forEach { ms ->
+                        TChip("${ms / 1000} 秒", timeoutMs == ms) { timeoutMs = ms }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = mirrors,
+                    onValueChange = { mirrors = it },
+                    label = {
+                        Text(
+                            "镜像（可选，逗号分隔）",
+                            color = OnSurfaceDim,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    },
+                    placeholder = { Text("主地址不通时按顺序尝试", color = OnSurfaceMute) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Seed,
+                        unfocusedBorderColor = Outline,
+                    ),
+                )
                 Spacer(Modifier.height(12.dp))
                 Text(
                     if (enabled) "已启用" else "已停用",
@@ -529,19 +614,39 @@ private fun SourceEditorDialog(
                 when {
                     n.isEmpty() -> err = "请填写名称"
                     u.isEmpty() -> err = "请填写网址"
-                    else -> onSave(
-                        ProxySourceEntity(
-                            id = item?.entity?.id ?: 0,
-                            name = n,
-                            url = u,
-                            format = format.name,
-                            schemeHint = schemeHint?.name,
-                            timeoutMs = item?.entity?.timeoutMs ?: 15_000,
-                            enabled = enabled,
-                            mirrors = item?.entity?.mirrors ?: "",
-                            category = item?.entity?.category ?: "CUSTOM",
+                    !u.lowercase().startsWith("http") -> err = "网址必须以 http:// 或 https:// 开头"
+                    else -> {
+                        val cleanMirrors = mirrors.split(",")
+                            .map { it.trim() }.filter { it.isNotBlank() }.joinToString(",")
+                        val cur = item?.entity
+                        onSave(
+                            if (cur != null) {
+                                // copy() 保留 lastStatus / lastCount / lastError，
+                                // 否则改个名字就把这行的抓取状态清成「未测」。
+                                cur.copy(
+                                    name = n,
+                                    url = u,
+                                    format = format.name,
+                                    schemeHint = schemeHint?.name,
+                                    timeoutMs = timeoutMs,
+                                    enabled = enabled,
+                                    mirrors = cleanMirrors,
+                                    category = cur.category,
+                                )
+                            } else {
+                                ProxySourceEntity(
+                                    name = n,
+                                    url = u,
+                                    format = format.name,
+                                    schemeHint = schemeHint?.name,
+                                    timeoutMs = timeoutMs,
+                                    enabled = enabled,
+                                    mirrors = cleanMirrors,
+                                    category = item?.source?.category?.name ?: "CUSTOM",
+                                )
+                            }
                         )
-                    )
+                    }
                 }
             }) {
                 Text(

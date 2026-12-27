@@ -9,6 +9,7 @@ from config import (FONT_FAMILY, FONT_SIZE, PROTOCOL_LABELS,
                     theme, APP_NAME)
 from core import detection as DETECTION
 from core import fetcher
+from core import store as core_store
 from ui.style import RoundedButton, RelayEntry, DialogTitle, Select
 from ui import theme_service
 
@@ -280,6 +281,7 @@ class SourcesDialog(tk.Toplevel):
             d.setdefault("last_count", 0)
             d.setdefault("last_fetched_at", 0)
             d.setdefault("mirrors", [])
+            d.setdefault("last_error", "")
             self.sources.append(d)
         self.transient(master)
         self.grab_set()
@@ -303,8 +305,8 @@ class SourcesDialog(tk.Toplevel):
             ("url", "URL", 420, "w"),
             ("parser", "解析器", 88, "w"),
             ("proto", "协议", 68, "w"),
-            ("status", "状态", 56, "center"),
-            ("count", "数量", 72, "e"),
+            ("status", "状态 / 失败原因", 150, "w"),
+            ("count", "源内条数", 76, "e"),
         ]:
             if c == "enabled":
                 tree.heading(c, text=h, command=lambda: self._toggle_all())
@@ -349,6 +351,8 @@ class SourcesDialog(tk.Toplevel):
         RoundedButton(row2, "+ 添加", command=self._add, kind="soft").pack(side="left", padx=6)
         RoundedButton(row2, "编辑选中", command=self._edit_selected, kind="soft").pack(side="left", padx=6)
         RoundedButton(row2, "删除选中", command=self._del, kind="danger").pack(side="left", padx=6)
+        RoundedButton(row2, "测试选中", command=self._test_selected, kind="soft").pack(side="left", padx=6)
+        RoundedButton(row2, "清理失效", command=self._clean_failed, kind="ghost").pack(side="left", padx=6)
 
         # 状态回显行
         status_row = tk.Frame(body, bg=theme.COLOR_BG)
@@ -382,21 +386,44 @@ class SourcesDialog(tk.Toplevel):
 
     def _render(self):
         self.tree.delete(*self.tree.get_children())
-        n_ok = sum(1 for s in self.sources if s.get("last_status") == "OK")
-        n_err = sum(1 for s in self.sources if s.get("last_status") == "ERR")
+        st = core_store.source_stats(self.sources)
+        cap = self._per_source_cap()
         for i, s in enumerate(self.sources):
             chk = "●" if s.get("enabled", True) else "○"
             dot, color = self._status_meta(s)
             proto = s.get("protocol", "http")
+            status = s.get("last_status", "N")
+            if status == "ERR":
+                status_txt = "○ 失败 · " + (s.get("last_error") or "原因未知")
+            elif status == "OK":
+                status_txt = "● 正常"
+            else:
+                status_txt = "- 未测"
+            n = int(s.get("last_count") or 0)
+            count_txt = ""
+            if status == "OK":
+                count_txt = str(n)
+                # 源内条数超过单源上限时给出「采用」数，解释池子为何比源小
+                if 0 < cap < n:
+                    count_txt = f"{n} 条 / 采用 {cap}"
             self.tree.insert("", "end", values=(
                 i + 1, chk, s.get("name", ""),
                 s.get("url", ""), s.get("parser", "plain"),
                 PROTOCOL_LABELS.get(proto, proto),
-                dot, s.get("last_count", 0) if s.get("last_status") != "N" else "",
+                status_txt, count_txt,
             ))
         self.status_lbl.configure(
-            text=f"状态：OK {n_ok} 源 · ERR {n_err} 源 · 未抓取 {len(self.sources)-n_ok-n_err} 源"
-                 f"（点「抓取节点」后回显）")
+            text=f"状态：正常 {st['ok']} 源 · 失败 {st['err']} 源 · 未测 {st['untested']} 源"
+                 f"（合计 {st['total']} 源，点「抓取节点」后回显）")
+
+    def _per_source_cap(self) -> int:
+        """单源上限取「配置 · 抓取」里用户设的值，取不到用出厂值。"""
+        try:
+            from core import store as _st
+            cfg = _st.load_settings()
+            return int(cfg.get("fetch_per_source") or 500)
+        except Exception:
+            return 500
 
     def _on_tree_click(self, event):
         region = self.tree.identify("region", event.x, event.y)
@@ -453,11 +480,73 @@ class SourcesDialog(tk.Toplevel):
 
     def _del(self):
         idx = self._selected_idx()
-        if idx is None:
+        if idx is None or not (0 <= idx < len(self.sources)):
             return
-        if messagebox.askyesno("确认", "删除该公开源？", parent=self):
+        s = self.sources[idx]
+        if core_store.is_default_source(s.get("url", "")):
+            messagebox.showinfo(
+                "内置源",
+                "内置源不可删除（删掉下次启动会被内置清单补回来），\n"
+                "改用它前面的开关停用即可。",
+                parent=self,
+            )
+            return
+        if messagebox.askyesno(
+            "确认",
+            f"删除「{s.get('name', '')}」？\n只移除这条源的登记，已经抓进池子的节点仍保留。",
+            parent=self,
+        ):
             self.sources.pop(idx)
             self._render()
+
+    def _test_selected(self):
+        """只抓选中的这一条源：真实请求、真实解析，结果回写该行。"""
+        idx = self._selected_idx()
+        if idx is None or not (0 <= idx < len(self.sources)):
+            messagebox.showinfo("提示", "请先选中要测试的公开源", parent=self)
+            return
+        s = self.sources[idx]
+        name = s.get("name", "")
+        self.status_lbl.configure(text=f"测试中：{name}（最多等 {int((s.get('timeout') or 20000)/1000)} 秒）")
+
+        def work():
+            try:
+                items = fetcher.fetch_source(s)
+                line = (f"{name}：正常，{len(items)} 条" if items
+                        else f"{name}：失败，{s.get('last_error') or '解析 0 条'}")
+            except Exception:
+                line = f"{name}：失败，{s.get('last_error') or '连不上'}"
+
+            def done():
+                self._render()
+                self.status_lbl.configure(text=line)
+
+            self.after(0, done)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _clean_failed(self):
+        """清理失效源：自定义源删除，内置源停用（内置删了会被补回来，那是假动作）。"""
+        failed = [s for s in self.sources if s.get("last_status") == "ERR"]
+        if not failed:
+            messagebox.showinfo("提示", "没有处于「失败」状态的源", parent=self)
+            return
+        custom = [s for s in failed if not core_store.is_default_source(s.get("url", ""))]
+        builtin = [s for s in failed if core_store.is_default_source(s.get("url", ""))]
+        msg = f"删除 {len(custom)} 个自定义失效源，停用 {len(builtin)} 个内置失效源？"
+        if not messagebox.askyesno("清理失效源", msg, parent=self):
+            return
+        custom_urls = {s.get("url") for s in custom}
+        self.sources = [s for s in self.sources if s.get("url") not in custom_urls]
+        for s in self.sources:
+            if s.get("last_status") == "ERR" and core_store.is_default_source(s.get("url", "")):
+                s["enabled"] = False
+        self._render()
+        messagebox.showinfo(
+            "已清理",
+            f"删除 {len(custom)} 个自定义失效源，停用 {len(builtin)} 个内置失效源",
+            parent=self,
+        )
 
     def _clear_form(self):
         self.e_name.delete(0, "end"); self.e_name.insert(0, "名称")

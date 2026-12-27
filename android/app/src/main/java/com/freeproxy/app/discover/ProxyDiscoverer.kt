@@ -133,29 +133,52 @@ class ProxyDiscoverer(
 
                         val urls = listOf(src.url) + src.mirrors
                         var parsed: List<ProxyInfo> = emptyList()
+                        var body: String? = null
+                        var usedMirror = 0
+                        val errors = mutableListOf<String>()
                         for ((i, url) in urls.withIndex()) {
                             ensureActive()
-                            val text = fetch(url, extraHeaders, src.timeoutMs)
-                            if (!text.isNullOrBlank()) {
-                                parsed = parse(text, src).take(perCap)
-                                if (parsed.isNotEmpty()) {
-                                    if (i > 0) {
-                                        onProgress(
-                                            Progress(
-                                                idx,
-                                                total,
-                                                "fallback: ${src.name} 使用镜像 #$i 成功，解析 ${parsed.size} 个"
-                                            )
-                                        )
-                                    }
-                                    break
-                                }
+                            val r = fetch(url, extraHeaders, src.timeoutMs)
+                            if (r.text != null) {
+                                body = r.text
+                                usedMirror = i
+                                break
+                            }
+                            errors.add(r.error)
+                        }
+                        // 先按「源内全量」统计条数，再按单源上限截断入库，
+                        // 这样数据源页的「N 条」说的是这个源到底有多少，而不是被上限砍剩的数。
+                        val fetched: String? = body
+                        var rawCount = 0
+                        var failReason = ""
+                        if (fetched == null) {
+                            failReason = if (urls.size > 1) {
+                                "主源与 ${urls.size - 1} 个镜像均失败：" + errors.distinct().joinToString("/")
+                            } else {
+                                errors.firstOrNull() ?: "连不上"
+                            }
+                        } else {
+                            val (all, label) = parseDetailed(fetched, src)
+                            rawCount = all.size
+                            parsed = all.take(perCap)
+                            if (rawCount == 0) failReason = "解析 0 条（识别为 $label）"
+                            if (usedMirror > 0) {
+                                onProgress(
+                                    Progress(
+                                        idx,
+                                        total,
+                                        "${src.name} 主源不通，改用镜像 #$usedMirror，解析 $rawCount 个"
+                                    )
+                                )
                             }
                         }
-                        // 回写抓取状态（数据源页可视化 ok/err + 条数）
+                        // 回写抓取状态：条数是源内真实条数，失败原因一并落库供数据源页展示
                         runCatching {
-                            if (parsed.isEmpty()) repo.setSourceStatus(src.url, false, 0)
-                            else repo.setSourceStatus(src.url, true, parsed.size)
+                            if (rawCount == 0) {
+                                repo.setSourceStatus(src.url, false, 0, failReason)
+                            } else {
+                                repo.setSourceStatus(src.url, true, rawCount)
+                            }
                         }
                         parsed
                     }.getOrDefault(emptyList())
@@ -174,33 +197,91 @@ class ProxyDiscoverer(
         all to added
     }
 
-    private fun fetch(url: String, headers: Map<String, String>, timeoutMs: Int): String? {
+    /** 单次抓取结果：text 非空即成功；失败时 error 是可展示的中文原因，不是异常类名 */
+    private class FetchOutcome(val text: String?, val error: String)
+
+    private fun fetch(url: String, headers: Map<String, String>, timeoutMs: Int): FetchOutcome {
         val req = Request.Builder().url(url).apply {
             headers.forEach { (k, v) -> header(k, v) }
         }.get().build()
         val perCallClient = OkHttpFactory.perCall(client, timeoutMs)
         return runCatching {
-            perCallClient.newCall(req).execute().use {
-                if (it.isSuccessful) it.body?.string() else null
+            perCallClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    FetchOutcome(null, "HTTP ${resp.code}")
+                } else {
+                    val body = resp.body?.string()
+                    if (body.isNullOrBlank()) FetchOutcome(null, "内容为空")
+                    else FetchOutcome(body, "")
+                }
             }
-        }.getOrNull()
+        }.getOrElse { t ->
+            val msg = (t.message ?: "").lowercase()
+            val reason = when {
+                msg.contains("timeout") || t is java.net.SocketTimeoutException -> "超时"
+                t is java.net.UnknownHostException -> "域名解析失败"
+                t is javax.net.ssl.SSLException -> "TLS 握手失败"
+                t is java.net.ConnectException -> "连接被拒绝"
+                else -> "连不上"
+            }
+            FetchOutcome(null, reason)
+        }
     }
 
-    fun parse(text: String, src: ProxySource): List<ProxyInfo> {
+    fun parse(text: String, src: ProxySource): List<ProxyInfo> = parseDetailed(text, src).first
+
+    /**
+     * 解析并给出「识别到什么格式」，第二个返回值用于失败原因文案。
+     *
+     * AUTO 不再是「一律当明文」：Clash YAML / sing-box JSON / 整段 Base64 / 分享链接
+     * 先交给 SubscriptionParser 判定，判不出来才回落到明文字段解析。
+     * 历史 bug：内置源里有 sub/haiwanai（sub.yaml）与 sub/anaer（clash.yaml），
+     * 两者内容都是合法 Clash YAML，却被当明文解析成 0 条，界面上永远显示「失败」。
+     */
+    fun parseDetailed(text: String, src: ProxySource): Pair<List<ProxyInfo>, String> {
         // 0) 订阅整体 Base64：无明文 "://" 时先尝试整体解码再走常规解析
         var body = text
         if (!body.contains("://")) decodeBase64Body(body)?.let { body = it }
-        val format = if (src.format == ProxySource.Format.AUTO) detectFormat(body) else src.format
         val fallbackType = src.schemeHint ?: inferTypeFromName(src.name)
+        val explicit = src.format != ProxySource.Format.AUTO
+
+        val subscription = if (explicit) {
+            src.format == ProxySource.Format.CLASH
+        } else {
+            SubscriptionParser.detect(body) in setOf("clash", "singbox", "base64", "links")
+        }
+
+        if (subscription) {
+            val r = SubscriptionParser.parse(body, src.name)
+            if (r.count > 0) return r.proxies to r.format
+            // 订阅形态识别到了却没有节点：如实报告格式与跳过原因，不再假装是明文源
+            if (r.format == "html") return emptyList<ProxyInfo>() to "网页"
+            return emptyList<ProxyInfo>() to r.format
+        }
+
+        val format = when {
+            explicit -> src.format
+            SubscriptionParser.detect(body) == "html" -> ProxySource.Format.HTML
+            else -> detectFormat(body)
+        }
         val raw = when (format) {
             ProxySource.Format.JSON -> parseJson(body, src.name, fallbackType)
             ProxySource.Format.CSV -> parseCsv(body, src.name, fallbackType)
             ProxySource.Format.PLAIN -> parsePlain(body, src.name, fallbackType)
             ProxySource.Format.HTML -> parseHtml(body, src.name, fallbackType)
+            ProxySource.Format.CLASH -> SubscriptionParser.parse(body, src.name).proxies
             ProxySource.Format.AUTO -> parsePlain(body, src.name, fallbackType)
         }
+        val label = when (format) {
+            ProxySource.Format.JSON -> "JSON"
+            ProxySource.Format.CSV -> "CSV"
+            ProxySource.Format.PLAIN -> "明文"
+            ProxySource.Format.HTML -> "网页"
+            ProxySource.Format.CLASH -> "Clash"
+            ProxySource.Format.AUTO -> "明文"
+        }
         // 加密节点 host 常为域名，跳过 bogon(IP) 过滤；明文代理仍过滤内网/保留地址
-        return raw.filter { it.type.isEncryptedNode || !IpFilter.isBogon(it.host) }
+        return raw.filter { it.type.isEncryptedNode || !IpFilter.isBogon(it.host) } to label
     }
 
     /**

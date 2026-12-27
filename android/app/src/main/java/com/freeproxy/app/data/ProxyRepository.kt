@@ -253,14 +253,37 @@ class ProxyRepository(ctx: Context) {
     suspend fun deleteSourceEntity(e: ProxySourceEntity) = sourceDao.delete(e)
     suspend fun setSourceEnabled(id: Long, enabled: Boolean) = sourceDao.setEnabled(id, enabled)
 
-    /** 抓取后回写源状态（OK/ERR + 条数），数据源页可视化 */
-    suspend fun setSourceStatus(url: String, ok: Boolean, count: Int) {
+    /**
+     * 抓取后回写源状态。count 是「源内解析条数」（限量前），error 是失败原因。
+     * 成功时 error 必须清空，否则失败过的源会一直挂着旧原因。
+     */
+    suspend fun setSourceStatus(url: String, ok: Boolean, count: Int, error: String = "") {
         sourceDao.setStatus(
             url = url,
             status = if (ok) "OK" else "ERR",
             count = count,
+            error = if (ok) "" else error.ifBlank { "原因未知" },
             fetchedAt = System.currentTimeMillis(),
         )
+    }
+
+    /** 内置源未入库时先落库再测试/停用，避免「测了但状态存不住」的假动作 */
+    suspend fun ensureSourceEntity(src: ProxySource): ProxySourceEntity {
+        sourceDao.getByUrl(src.url)?.let { return it }
+        val id = sourceDao.insert(ProxySourceEntity.fromSource(src))
+        return sourceDao.getById(id) ?: ProxySourceEntity.fromSource(src, id)
+    }
+
+    /** 按 url 批量删除入库源（清理失效只动自定义源，内置源由内置清单兜底重新落库） */
+    suspend fun deleteSourcesByUrls(urls: List<String>): Int {
+        var n = 0
+        for (u in urls) {
+            sourceDao.getByUrl(u)?.let {
+                sourceDao.delete(it)
+                n++
+            }
+        }
+        return n
     }
 
     /** 补齐缺失的内置源（保留用户已改/已停用项，仅恢复被删的） */

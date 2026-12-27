@@ -162,6 +162,35 @@ def _merge_default_sources(items: List[Dict]) -> List[Dict]:
     return items
 
 
+def source_stats(items: List[Dict]) -> Dict[str, int]:
+    """公开源四态统计：正常 / 失败 / 未测 三档相加恒等于总数。
+
+    桌面「公开源管理」、Web 控制台、Agent 能力卡都从这里取数，避免三处各算一遍
+    之后互相打脸（历史问题是只报正常与失败，两个数加起来比总数少）。
+    """
+    ok = err = 0
+    for s in items:
+        st = s.get("last_status") or "N"
+        if st == "OK":
+            ok += 1
+        elif st == "ERR":
+            err += 1
+    total = len(items)
+    return {
+        "total": total,
+        "enabled": sum(1 for s in items if s.get("enabled", True)),
+        "ok": ok,
+        "err": err,
+        "untested": total - ok - err,
+    }
+
+
+def is_default_source(url: str) -> bool:
+    """这条地址是否属于出厂内置源。内置源只可停用、不可删除：
+    删除后会被 load_sources 按 url 补回来，那个「删除」就是假动作。"""
+    return any((d.get("url") or "") == url for d in DEFAULT_SOURCES)
+
+
 def load_sources() -> List[Dict]:
     if not os.path.exists(SOURCES_FILE):
         save_sources(DEFAULT_SOURCES)

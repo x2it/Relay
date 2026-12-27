@@ -92,9 +92,12 @@ fun SubscriptionsScreen(
         vm.consumeToast()
     }
 
+    // 正常 + 失败 + 未刷新 恒等于总数：只报前两项时，三个数之和会比总数少，
+    // 用户在页面上核对能直接看出来。
     val enabled = subs.count { it.enabled }
     val ok = subs.count { it.lastStatus == "OK" }
     val err = subs.count { it.lastStatus == "ERR" }
+    val untested = subs.size - ok - err
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -135,7 +138,7 @@ fun SubscriptionsScreen(
     ) { inner ->
         Column(Modifier.fillMaxSize().padding(inner)) {
             Text(
-                "订阅 ${subs.size} · 启用 $enabled · 正常 $ok · 失败 $err",
+                "订阅 ${subs.size} · 启用 $enabled · 正常 $ok · 失败 $err · 未刷新 $untested",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 color = OnSurfaceDim,

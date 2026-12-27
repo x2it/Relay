@@ -197,22 +197,47 @@ def fetch_source(source: Dict) -> List[Dict]:
         except Exception as e:
             last_err = e
     if text is None:
-        _write_status(source, "ERR", 0)
+        _write_status(source, "ERR", 0, _err_text(last_err))
         raise last_err if last_err else RuntimeError(f"{name} 抓取失败")
     fn = _PARSERS.get(parser, _parse_plain)
     try:
         items = fn(text, protocol, name)
     except Exception as e:
-        _write_status(source, "ERR", 0)
+        _write_status(source, "ERR", 0, f"解析异常：{type(e).__name__}")
         raise e
+    if not items:
+        # 抓到了内容却解析不出节点：这不是「成功 0 条」，要如实算失败并说明原因，
+        # 否则界面上这个源永远显示「正常 · 0 条」，用户抓不到节点也不知道怪谁。
+        _write_status(source, "ERR", 0, "解析 0 条")
+        return []
     _write_status(source, "OK", len(items))
     return items
 
 
-def _write_status(source: Dict, status: str, count: int):
-    """回写单源抓取状态（供 UI 回显）。"""
+def _err_text(exc) -> str:
+    """异常转成中文原因，界面不出现英文异常类名。"""
+    if exc is None:
+        return "抓取失败"
+    msg = str(exc).lower()
+    name = type(exc).__name__
+    if "timed out" in msg or "timeout" in msg or name in ("timeout", "TimeoutError"):
+        return "超时"
+    if "getaddrinfo" in msg or "name or service not known" in msg or "nodename" in msg:
+        return "域名解析失败"
+    if "certificate" in msg or "ssl" in msg:
+        return "TLS 握手失败"
+    if "connection refused" in msg:
+        return "连接被拒绝"
+    if "404" in msg:
+        return "HTTP 404"
+    return "连不上"
+
+
+def _write_status(source: Dict, status: str, count: int, error: str = ""):
+    """回写单源抓取状态（供 UI 回显）。count 是源内解析条数（全局限量前）。"""
     source["last_status"] = status
     source["last_count"] = count
+    source["last_error"] = "" if status == "OK" else (error or "原因未知")
     source["last_fetched_at"] = int(time.time())
 
 

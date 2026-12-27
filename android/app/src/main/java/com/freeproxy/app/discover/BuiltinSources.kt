@@ -15,7 +15,7 @@ data class ProxySource(
     val mirrors: List<String> = emptyList(),
     val category: Category = Category.B, // A=JSON原生API, B=GitHub RAW, C=HTML表, D=TXT/CSV镜像池, E=订阅(share-link/Base64)
 ) {
-    enum class Format { AUTO, JSON, PLAIN, CSV, HTML }
+    enum class Format { AUTO, JSON, PLAIN, CSV, HTML, CLASH }
     enum class Category { A, B, C, D, E, CUSTOM }
 }
 

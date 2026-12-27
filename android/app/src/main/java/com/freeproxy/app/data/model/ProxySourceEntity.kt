@@ -24,7 +24,8 @@ data class ProxySourceEntity(
     val mirrors: String = "",           // 逗号分隔镜像
     val category: String = "CUSTOM",    // ProxySource.Category.name
     val lastStatus: String = "N",       // 上次抓取结果：N=未抓取 / OK / ERR
-    val lastCount: Int = 0,             // 上次抓取解析条数
+    val lastCount: Int = 0,             // 上次抓取「源内解析」条数（限量前，界面可据此算采用数）
+    val lastError: String = "",         // 上次失败原因（超时/HTTP 404/解析 0 条…），成功时清空
     val lastFetchedAt: Long = 0,
     val createdAt: Long = System.currentTimeMillis(),
 ) {

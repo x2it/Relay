@@ -57,7 +57,9 @@ def _public(s: dict, idx: int) -> dict:
         "mirrors": len(s.get("mirrors") or []),
         "last_status": s.get("last_status") or "N",
         "last_count": int(s.get("last_count") or 0),
+        "last_error": s.get("last_error") or "",
         "last_fetched_at": s.get("last_fetched_at") or 0,
+        "deletable": not core_store.is_default_source(s.get("url") or ""),
     }
 
 
@@ -96,9 +98,10 @@ def apply(ctx, config):
 
     def list_route(c):
         items = _list()
+        st = core_store.source_stats(items)
         return json_res({"items": [_public(s, i) for i, s in enumerate(items)],
-                         "total": len(items),
-                         "enabled": sum(1 for s in items if s.get("enabled", True)),
+                         "total": st["total"], "enabled": st["enabled"],
+                         "ok": st["ok"], "err": st["err"], "untested": st["untested"],
                          "parsers": list(PARSERS), "protocols": list(PROTOCOLS)})
 
     def add_route(c):
@@ -168,6 +171,12 @@ def apply(ctx, config):
         items = _list()
         if not (0 <= idx < len(items)):
             return error_res("not_found", "没有这一条公开源", status=404)
+        if core_store.is_default_source(items[idx].get("url") or ""):
+            return error_res(
+                "builtin_source",
+                "内置源不可删除（删掉会被内置清单补回），请改用停用",
+                status=409,
+            )
         gone = items.pop(idx)
         _save(items)
         return json_res({"ok": True, "removed": gone.get("name"), "total": len(items)}, 200)
@@ -175,26 +184,29 @@ def apply(ctx, config):
     # ---------------- 能力（给 Agent / CLI / MCP 用） ----------------
     def cap_sources(args, c):
         items = _list()
-        return {"total": len(items),
-                "enabled": sum(1 for s in items if s.get("enabled", True)),
-                "items": [_public(s, i) for i, s in enumerate(items)]}
+        st = core_store.source_stats(items)
+        return {**st, "items": [_public(s, i) for i, s in enumerate(items)]}
 
     _add(caps.Capability(
         id="relay.sources", title="公开源",
-        desc="公开节点来源清单：名称、地址（脱敏）、解析器、协议、启用状态与上次抓取结果",
+        desc="公开节点来源清单：名称、地址（脱敏）、解析器、协议、启用状态、上次抓取结果与失败原因",
         kind="query", handler=cap_sources, surfaces=("http", "cli", "mcp", "ui"),
         annotations={"readOnlyHint": True, "openWorldHint": False},
         schema={"type": "object", "properties": {}},
         ui=[{"type": "stats", "fields": [
                 {"key": "total", "label": "来源总数"},
-                {"key": "enabled", "label": "启用"}]},
+                {"key": "enabled", "label": "启用"},
+                {"key": "ok", "label": "正常"},
+                {"key": "err", "label": "失败"},
+                {"key": "untested", "label": "未测"}]},
             {"type": "table", "source": "items", "columns": [
                 {"key": "name", "label": "名称"},
                 {"key": "url", "label": "地址", "mono": True},
                 {"key": "parser", "label": "解析器"},
                 {"key": "enabled", "label": "启用"},
                 {"key": "last_status", "label": "上次"},
-                {"key": "last_count", "label": "节点数"}]}],
+                {"key": "last_error", "label": "失败原因"},
+                {"key": "last_count", "label": "源内条数"}]}],
     ))
 
     ctx.effect(lambda: router.add("GET", "/api/sources", list_route), lambda _=None: None)

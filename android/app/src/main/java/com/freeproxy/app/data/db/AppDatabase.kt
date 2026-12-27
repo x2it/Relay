@@ -28,7 +28,7 @@ class Converters {
 
 @Database(
     entities = [ProxyInfo::class, ProxySourceEntity::class, SubscriptionEntity::class],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -55,6 +55,17 @@ abstract class AppDatabase : RoomDatabase() {
                 }
                 runCatching {
                     db.execSQL("ALTER TABLE subscriptions ADD COLUMN usageAt INTEGER NOT NULL DEFAULT 0")
+                }
+            }
+        }
+
+        /** v7 -> v8：proxy_sources 追加 lastError（失败原因），成功时为空串 */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                runCatching {
+                    db.execSQL(
+                        "ALTER TABLE proxy_sources ADD COLUMN lastError TEXT NOT NULL DEFAULT ''"
+                    )
                 }
             }
         }
@@ -172,7 +183,7 @@ abstract class AppDatabase : RoomDatabase() {
             )
                 .addMigrations(
                     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-                    MIGRATION_6_7
+                    MIGRATION_6_7, MIGRATION_7_8
                 )
                 .fallbackToDestructiveMigration() // 兜底：版本不匹配时清库重建，绝不 crash
                 .build().also { INSTANCE = it }
