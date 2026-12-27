@@ -367,11 +367,12 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
             workers = workers,
             perSource = perSource,
             totalCap = totalCap,
-        ) { p ->
-            ensureActive()
-            progressPct.value = (p.fetched * 100f / p.total.coerceAtLeast(1)).toInt()
-            progressText.value = p.message
-        }
+            onProgress = { p ->
+                ensureActive()
+                progressPct.value = (p.fetched * 100f / p.total.coerceAtLeast(1)).toInt()
+                progressText.value = p.message
+            },
+        )
         val trimmed = repo.trimPool()
         val kept = repo.count()
         progressText.value = getStr(com.freeproxy.app.R.string.msg_fetch_done, kept) +
