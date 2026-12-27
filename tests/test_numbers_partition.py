@@ -75,7 +75,11 @@ def test_traffic_counters_are_a_partition():
         # 2) 一次打到控制台内部接口的请求（不该算进经代理/直连）
         _request(proxy.port, "http://127.0.0.1:%d/api/status" % proxy.port,
                  "127.0.0.1:%d" % proxy.port)
-        _wait(lambda: proxy.stats["requests"] >= 2)
+        def _settled():
+            x = proxy.stats
+            return x["requests"] == (x["proxy"] + x["direct"] + x["fail"] + x["internal"])
+
+        _wait(_settled)          # 结案需要一点时间：允许在途请求存在
         st = proxy.stats
         assert st["requests"] == (st["proxy"] + st["direct"] + st["fail"] + st["internal"]), st
         assert st["direct"] >= 1, st

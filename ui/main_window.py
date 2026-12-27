@@ -150,13 +150,18 @@ def _traffic_line(st: dict) -> str:
     就发现 49 + 33 + 10 ≠ 82，于是整块数字都不可信。现在只有 `_tally_outcome`
     一处记账，等式恒成立；控制台与订阅请求单独成项，因为它们根本没出网。
     """
-    total = st.get("requests", 0)
     proxy = st.get("proxy", 0)
     direct = st.get("direct", 0)
     fail = st.get("fail", 0)
     internal = st.get("internal", 0)
+    # 总数用「已结案」的四项相加，而不是拿入口处就 +1 的 requests 去当分母：
+    # 请求进来时 requests 先加一、结案时才有归宿，那一瞬间两个数必然不等。
+    # 界面按结案数报，等式恒成立；还有几个正在处理就单列「进行中」。
+    total = proxy + direct + fail + internal
+    pending = max(0, int(st.get("requests", 0)) - total)
     tail = f" · 控制台 {internal}" if internal else ""
-    return (f"{total} · 经代理 {proxy} · 直连 {direct} · 失败 {fail}{tail}"
+    moving = f" · 进行中 {pending}" if pending else ""
+    return (f"已结案 {total} · 经代理 {proxy} · 直连 {direct} · 失败 {fail}{tail}{moving}"
             f"（{proxy}+{direct}+{fail}{'+'+str(internal) if internal else ''}={total}）")
 
 
@@ -2486,10 +2491,7 @@ class MainWindow:
                 st = self.server.stats
                 if st["requests"] > 0:
                     ok(f"浏览器到软件：已有 {st['requests']} 个请求进入")
-                    write("    这与状态栏是同一笔账，可直接相加核对："
-                          f"请求 {st['requests']} = 经代理 {st.get('proxy',0)} + "
-                          f"直连 {st.get('direct',0)} + 失败 {st['fail']} + "
-                          f"控制台 {st.get('internal',0)}", "dim")
+                    write("    这与状态栏是同一笔账，可直接相加核对：" + _traffic_line(st), "dim")
                 else:
                     w(f"软件启动后请求数为 0，浏览器代理可能没设到 {host}:{port}")
                     w("  修：Chrome 选项 - 系统 - 代理设置，地址和端口都填对")
