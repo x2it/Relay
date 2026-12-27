@@ -2616,7 +2616,7 @@ class MainWindow:
         if not self.server:
             ui_notify.info("控制台", "先启动本地代理，控制台挂在同一端口上。")
             return
-        host = self.settings["local_host"] if self.settings["local_host"] != "0.0.0.0" else "127.0.0.1"
+        host = netinfo.connect_host(self.settings.get("local_host"), self.server.client_host())
         url = f"http://{host}:{self.server.port}/"
         self.status.set("local", f"控制台 {url}")
         webbrowser.open(url)
