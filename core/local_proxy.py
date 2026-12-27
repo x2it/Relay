@@ -1159,6 +1159,10 @@ class LocalProxyServer:
                         if b":" in ln:
                             _k, _v = ln.split(b":", 1)
                             _hdrs[_k.decode("latin-1").lower()] = _v.decode("latin-1").strip()
+                    # 请求行是绝对地址（http://host:port/path）说明浏览器确实把这台
+                    # 机器当代理在用；控制台的 /go 要靠这个事实决定能不能把浏览器
+                    # 直接放回原站，否则会把没走代理的浏览器 302 到一个打不开的域名。
+                    _hdrs["x-relay-via"] = "proxy" if "://" in target else "direct"
                     try:
                         _peer = client.getpeername()[0]
                     except Exception:

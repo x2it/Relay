@@ -229,7 +229,10 @@ def _dedup(items: List[Dict]) -> List[Dict]:
 
 def fetch_all(sources: List[Dict],
               on_progress: Optional[Callable] = None,
-              cancel_event=None) -> List[Dict]:
+              cancel_event=None,
+              workers: Optional[int] = None,
+              per_source: Optional[int] = None,
+              total: Optional[int] = None) -> List[Dict]:
     """并发抓取所有源（仅抓 enabled=True 的）。
 
     on_progress(done, total, name, count, ok)
@@ -237,6 +240,10 @@ def fetch_all(sources: List[Dict],
 
     cancel_event 一旦被 set 就尽快返回「已经抓到的部分」，不丢成果、也不让用户
     只能等它自己跑完（各源超时叠加起来能到几十秒，看起来就是点了没反应）。
+
+    workers / per_source / total 是「配置 · 抓取」里的三个可调项：并发源数、
+    单源最多留多少条、本次最多留多少条。传 None 用出厂默认，界面改了就按界面的
+    来，不传的地方（CLI / 云侧）行为不变。
     """
     fetched: List[tuple] = []
     # 过滤掉被禁用的源
@@ -245,7 +252,10 @@ def fetch_all(sources: List[Dict],
     done = 0
 
     from core.concurrency import BUDGETS, bounded_workers, isolated
-    workers = bounded_workers(min(FETCH_WORKERS, total or 1), FETCH_WORKERS, 1, 32)
+    per_cap = MAX_PER_SOURCE if per_source is None else max(1, int(per_source))
+    all_cap = MAX_FETCH_RESULTS if total is None else max(1, int(total))
+    want = FETCH_WORKERS if workers is None else max(1, min(32, int(workers)))
+    workers = bounded_workers(min(want, total or 1), want, 1, 32)
     fetch_budget = BUDGETS("fetch")
 
     def _fetch(src):
@@ -281,5 +291,5 @@ def fetch_all(sources: List[Dict],
     # 保证池子规模可控、验证耗时稳定；不再依赖无实际意义的源分级标签。
     picked: List[Dict] = []
     for _src, items in fetched:
-        picked.extend(items[:MAX_PER_SOURCE])
-    return _dedup(picked)[:MAX_FETCH_RESULTS]
+        picked.extend(items[:per_cap])
+    return _dedup(picked)[:all_cap]

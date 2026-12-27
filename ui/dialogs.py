@@ -8,6 +8,7 @@ from tkinter import ttk, messagebox
 from config import (FONT_FAMILY, FONT_SIZE, PROTOCOL_LABELS,
                     theme, APP_NAME)
 from core import detection as DETECTION
+from core import fetcher
 from ui.style import RoundedButton, RelayEntry, DialogTitle, Select
 from ui import theme_service
 
@@ -137,20 +138,30 @@ class RoutingDialog(_PrefsDialog):
     """验证与选路：测哪些、什么样的节点算合格、失效后换不换。"""
 
     TITLE = "验证与选路"
-    SUBTITLE = "决定哪些节点要重测、哪些算合格、失效后是否自动换"
+    SUBTITLE = "抓多少、测哪些、什么样的算合格、失效后换不换"
     TIP = NL.join([
+        "抓取范围由「公开源」里逐条开关决定；这里管一次抓取的量与并发。",
+        "并发源数：同时抓几个源。免费源多数会超时，开太多反而互相抢占带宽。",
+        "单源上限 / 本次总量：单个源最多留多少条、一轮最多留多少条，超出按来源顺序截断。",
         "检测范围：「只测待测」只测没测过或 10 分钟内没测过的；「全部重测」不看新鲜度，一条不留。",
         "快筛样本：抓完先抽这么多个试开隧道，填 0 就是不抽样、全部试一遍（更慢，结论更硬）。",
         "延迟上限与速度下限是准入门槛：超过上限或低于下限的节点不会被选为出口。",
-        "改完对下一次检测与选路即生效，不需要重启代理。",
+        "改完对下一次抓取、检测与选路即生效，不需要重启代理。",
     ])
-    SIZE = "600x486"
+    SIZE = "600x700"
 
     ROLE_LABELS = {DETECTION.SCOPE_PENDING: DETECTION.LABELS[DETECTION.SCOPE_PENDING],
                    DETECTION.SCOPE_ALL: DETECTION.LABELS[DETECTION.SCOPE_ALL]}
     LABEL_ROLES = {v: k for k, v in ROLE_LABELS.items()}
 
     def _build(self, g, s):
+        self.workers_var = tk.StringVar(value=str(s.get("fetch_workers") or fetcher.FETCH_WORKERS))
+        self.per_src_var = tk.StringVar(value=str(s.get("fetch_per_source") or fetcher.MAX_PER_SOURCE))
+        self.total_var = tk.StringVar(value=str(s.get("fetch_total") or fetcher.MAX_FETCH_RESULTS))
+        self._field("并发源数 (1-32)", self.workers_var)
+        self._field("单源上限 (条)", self.per_src_var)
+        self._field("本次总量 (条)", self.total_var)
+
         scope_row = self._row_index
         tk.Label(g, text="检测范围", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
                  font=(FONT_FAMILY, FONT_SIZE)).grid(
@@ -181,14 +192,28 @@ class RoutingDialog(_PrefsDialog):
             max_lat = int(self.max_lat_var.get())
             min_spd = float(self.min_spd_var.get())
             sample = int(self.sample_var.get())
+            workers = int(self.workers_var.get())
+            per_src = int(self.per_src_var.get())
+            total = int(self.total_var.get())
         except ValueError:
-            raise ValueError("延迟上限需为整数毫秒，速度下限与快筛样本需为数字")
+            raise ValueError("延迟上限需为整数毫秒，速度下限与各抓取量需为数字")
         if max_lat <= 0 or min_spd < 0:
             raise ValueError("延迟上限需大于 0，速度下限不能为负")
+        if not (1 <= workers <= 32):
+            raise ValueError("并发源数需在 1-32 之间")
+        if not (1 <= per_src <= 20000):
+            raise ValueError("单源上限需在 1-20000 条之间")
+        if not (1 <= total <= 50000):
+            raise ValueError("本次总量需在 1-50000 条之间")
+        if per_src > total:
+            raise ValueError("单源上限不能大于本次总量")
         if sample < 0 or sample > DETECTION.SAMPLE_MAX:
             raise ValueError(f"快筛样本需在 0（不限）到 {DETECTION.SAMPLE_MAX} 之间")
         scope = self.LABEL_ROLES.get(self.scope_var.get(), DETECTION.SCOPE_PENDING)
         return {
+            "fetch_workers": workers,
+            "fetch_per_source": per_src,
+            "fetch_total": total,
             "check_scope": scope,
             "quick_sample": DETECTION.normalize_sample(sample),
             "max_latency_ms": max_lat,
@@ -1375,7 +1400,7 @@ class HelpDialog(tk.Toplevel):
          "第 1 步  拿到节点：点「快速开始」抓取并验证（推荐新手直接按这个）\n"
          "第 2 步  启动本地代理：应用启动已自动监听 127.0.0.1:8888（状态栏绿灯即就绪）\n"
          "第 3 步  让浏览器走它，二选一：\n"
-         "        省心：点顶栏「全机代理」，接管 Windows 系统代理，全机程序立即生效\n"
+         "        省心：点顶栏「系统代理」，接管 Windows 系统代理，所有程序立即生效\n"
          "        精细：装 SwitchyOmega，新建情景模式 = HTTP / 127.0.0.1 / 8888"),
         ("四、顶栏「分流」三档的区别",
          "「智能」（默认推荐）国内直连 + 海外走代理 + 本机/局域网永远直连\n"
@@ -1385,8 +1410,8 @@ class HelpDialog(tk.Toplevel):
          "· 某个节点特别快：节点表双击那一行（或右键「锁定」），先测这座节点\n"
          "  真能不能打开网站，能才切过去；不行会告诉你原因并退回原来的出口\n"
          "· 网速变慢：右键「解锁」，让它自动挑延迟最低的\n"
-         "· 本地代理 / 全机代理：前者只开 127.0.0.1:8888 这个口，只有手动指向它的程序走；\n"
-         "  后者改 Windows 系统代理，所有程序都走。关掉全机代理不影响本地端口\n"
+         "· 本地代理 / 系统代理：前者只开 127.0.0.1:8888 这个口，只有手动指向它的程序走；\n"
+         "  后者改 Windows 系统代理，所有程序都走。关掉系统代理不影响本地端口\n"
          "· 「延迟」= 建 HTTPS 隧道的耗时（含 DNS 与握手），「速度」= 经该节点下载\n"
          "  256 KB 的实测速度。两个指标、两种测法，不互相换算\n"
          "· 「可用」列写「是」= 这座节点能对 www.google.com:443 建起 HTTPS 隧道；\n"
@@ -1399,7 +1424,7 @@ class HelpDialog(tk.Toplevel):
 双击托盘图标或按 Ctrl+Alt+R 唤回；系统里建不出托盘图标时自动退到任务栏，\
 点任务栏一样回来。顶栏「退出」才是真退出\n"
          "· 两种落点都由程序自己判断，不会出现「点了关闭、窗口没了、还找不回来」\n"
-         "· 关闭应用：全机代理会自动还原，进程崩溃也不会让你断网\n"
+         "· 关闭应用：系统代理会自动还原，进程崩溃也不会让你断网\n"
          "· 顶栏「退出」是完全退出：内核与后台线程一起停，不留进程、不占安装目录\n"
          "  升级前要删旧目录却提示「文件夹正在使用」，在旧版目录里跑一次\n"
          "  `Relay.exe --cleanup` 清掉残留内核，再删\n"

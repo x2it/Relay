@@ -4,7 +4,7 @@
 ![Version](https://img.shields.io/github/v/release/x2it/Relay)
 ![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)
 
-**山高水长，总有去处。** 抓取公开节点、分层验证、经本地代理或全机代理转发。Windows 桌面（Python + tkinter）、Web 控制台、Android（Kotlin + Compose）三端共用一份引擎与配置模型。知行工作室出品。
+**山高水长，总有去处。** 抓取公开节点、分层验证、经本地代理或系统代理转发。Windows 桌面（Python + tkinter）、Web 控制台、Android（Kotlin + Compose）三端共用一份引擎与配置模型。知行工作室出品。
 
 **Relay** is a free proxy toolbox: fetch from open sources, validate in layers, forward through a local HTTP proxy or a VPN tunnel. Windows desktop, Web console and Android share one engine.
 
@@ -38,8 +38,8 @@
 
 | 目标 | 平台 | 源码位置 | 版本 |
 |------|------|----------|------|
-| Relay Desktop | Windows 桌面 | 根目录（`main.py`） | v3.12.1 |
-| Relay Android | Android | `android/` | v3.12.1（versionCode 70） |
+| Relay Desktop | Windows 桌面 | 根目录（`main.py`） | v3.12.2 |
+| Relay Android | Android | `android/` | v3.12.2（versionCode 71） |
 | Relay Console | Web 控制台 / HTTP API / CLI / MCP | `console/`、`relayctl/` | 与桌面端同一版本号 |
 
 安装包见上节「下载」；逐版改动见 [`CHANGELOG.md`](CHANGELOG.md)。
@@ -58,7 +58,7 @@
 | 节点列表筛选 / 排序 / 分页 / 批量验证 | 有 | 有 | 有 |
 | 选路方式（自动 / 延迟最低 / 锁定） | 有 | 有 | 有 |
 | 分流（智能 / 全局 / 直连） | 有 | 有 | 有 |
-| 全机代理 | 有（接管 Windows 系统代理） | — | 等价物是系统 VPN 服务 |
+| 系统代理 | 有（接管 Windows 系统代理） | — | 等价物是系统 VPN 服务 |
 
 「分发」与订阅导出只在桌面与 Web 出现。这两件事的前提是一台地址固定、长期在线的机器；
 手机走移动网络、地址随网络变化、进程随时可能被系统回收，把手机当订阅源会得到一个能生成、但连不上的地址。
@@ -71,7 +71,7 @@ Android 端因此只做订阅的取用方。
 | 叫法 | 指什么 | 不要叫 |
 | --- | --- | --- |
 | 本地代理 | 本机供其它程序使用的入口 `127.0.0.1:8888` | 本机代理、监听端口 |
-| 全机代理 | 本机所有程序都经 Relay 转发（Windows 上即接管系统代理） | 系统代理（作功能名）、整机代理、全局代理 |
+| 系统代理 | 本机所有程序都经 Relay 转发（改 Windows 的系统代理设置） | 全机代理、整机代理、全局代理 |
 | 出口 | 实际转发流量的那台节点 | 上游 |
 | 节点池 | 所有节点的集合 | 代理池 |
 | 选路方式 | 自动 / 延迟最低 / 锁定 | 策略、调度、最快（该档只按延迟挑，不看吞吐） |
@@ -90,7 +90,7 @@ Python + tkinter。抓取、验证、转发、订阅导出、Web 控制台在同
 解压 `Relay-win64.zip` 后运行 `Relay.exe`。包内已带 `bin\sing-box.exe`，无需另装 Python 或依赖。
 
 首次启动会监听 `127.0.0.1:8888`。点「快速开始」抓取并验证节点后，把浏览器代理指向该地址即可使用；
-点顶栏「全机代理」则整机生效。
+点顶栏「系统代理」则整机生效。
 
 从源码运行：
 
@@ -107,7 +107,7 @@ python main.py
 - **节点验证**：TCP 连通、CONNECT 隧道、TLS 证书校验、测速；判定「可用」需在隧道内读到目标站 TLS 响应
 - **本地代理**：默认 `127.0.0.1:8888`，出口失效自动切换，可锁定出口
 - **分流**：智能 / 全局 / 直连三档，国内直连、海外走代理
-- **全机代理**：接管 Windows 系统代理，两阶段提交、必达恢复、异常崩溃前自动还原
+- **系统代理**：接管 Windows 系统代理，两阶段提交、必达恢复、异常崩溃前自动还原
 - **导入导出**：JSON / CSV / TXT，加密节点导出为分享链接
 - **订阅导出**：`/sub?target=` 生成 Clash(mihomo) / Surge / Surfboard / Quantumult X / Shadowrocket / v2rayN / Hiddify(sing-box) / 分享链接八种格式，只导出已验证节点并按评分排序
 - **分发**：把本机节点池作为订阅提供给同一网络的设备，独立钥匙（`sub_key`）、开关与轮换，与控制台口令互不复用
@@ -158,10 +158,11 @@ python -m console --port 8765       # 独立起控制台，读本地数据目录
 
 ### 最近三版
 
-当前桌面版 **v3.12.1**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前桌面版 **v3.12.2**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 | 版本 | 主要变化 |
 |---|---|
+| v3.12.2 | 修「打开」链接指向 `/ui/go` 后落空、404 白页；浏览器没走本地代理时不再 302 到打不开的域名；Web 端打开记录可清除；主题图标换掉日月形；抓取量三项可配并接线；「全机代理」统一改称「系统代理」 |
 | v3.12.1 | 修启动时可能结束非本程序进程导致桌面消失：窗口标题命中后必须核对属主镜像；系统外壳进程列入禁止名单；单实例互斥量改用保存的错误码；DPI 感知移到建窗之前 |
 | v3.12.0 | 文案与实现对齐：桌面「分发」补二维码；选路方式「最快」改名「延迟最低」；关窗落点文案与实际行为一致；Android「建议直连应用」只报本机已安装数量，读不到时说明原因与出路；Web 订阅表补用量列 |
 | v3.11.0 | 设置项全部接线：连接超时、延迟与速度门槛、最大失败次数同时作用于验证与选路；「慢不等于不通」两端统一判据；Web 错误提示与移动端布局修正 |

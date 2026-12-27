@@ -148,6 +148,23 @@ def test_prefs_dialog_offers_scope_and_sample():
     block = src.split("class RoutingDialog", 1)[1].split("class AppearanceDialog", 1)[0]
     assert "检测范围" in block and "快筛样本" in block
     assert "check_scope" in block and "quick_sample" in block
+    # 抓取量也是这一域：抓多少、单源留多少、一次最多留多少
+    for label in ("并发源数", "单源上限", "本次总量"):
+        assert label in block, f"验证与选路缺「{label}」"
+    for key in ("fetch_workers", "fetch_per_source", "fetch_total"):
+        assert key in block, f"验证与选路没有写回 {key}"
+
+
+def test_fetch_limits_are_consumed():
+    """对话框里改的三个数必须真的传给抓取器，否则就是假设置。"""
+    win = _read("ui", "main_window.py")
+    assert "def _fetch_limits" in win
+    assert "**self._fetch_limits()" in win
+    fsrc = _read("core", "fetcher.py")
+    assert "workers: Optional[int] = None" in fsrc
+    assert "per_source: Optional[int] = None" in fsrc
+    assert "total: Optional[int] = None" in fsrc
+    assert "items[:per_cap]" in fsrc and "_dedup(picked)[:all_cap]" in fsrc
 
 
 def test_desktop_has_one_click_full_retest():

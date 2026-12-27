@@ -72,9 +72,13 @@ def test_web_uses_ui_prefix_for_all_assets_and_apis():
     html = _read(WEB, "index.html")
     js = _read(WEB, "app.js")
     for token in ('href="/style.css"', 'src="/app.js"', 'href="/pac"',
-                  'href="/api/', "('/api/", '"/api/', '`/api/', "'/go", '"/go'):
+                  'href="/api/', "('/api/", '"/api/', '`/api/'):
         assert token not in html, f"index.html 仍含根路径 {token}"
         assert token not in js, f"app.js 仍含根路径 {token}"
+    # /go 是代理侧的真实路由（不挂在控制台目录下），必须用根路径；
+    # 旧写法 /ui/go 只是靠服务端剥前缀才认，书签与外部链接都会显得像 404。
+    assert "/ui/go" not in js, "app.js 不该再生成 /ui/go 链接"
+    assert "/ui/go" not in html, "index.html 不该再写 /ui/go 链接"
     # 仍走网络的脚本必须带 /ui 前缀
     assert "'/ui/app.js'" in html or '"/ui/app.js"' in html
     # 样式与图标必须内联，不许外链

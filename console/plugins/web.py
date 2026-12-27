@@ -63,7 +63,7 @@ p{{margin:8px 0;color:#b9bfd0}}
 
 
 
-def _shell_page(url: str, inner: str) -> str:
+def _shell_page(url: str, inner: str, hint: str = "") -> str:
     """只读模式的外壳：一条自己的横幅 + 一个 iframe 装站点内容。
 
     这样做的好处是三方互不打扰：横幅不受站点 CSS 影响，站点也拿不到我们的样式，
@@ -103,7 +103,8 @@ def _shell_page(url: str, inner: str) -> str:
         "<span class=who title='" + _esc(url) + "'>" + _esc(host) + "</span>"
         "<span class=note><span class=note-long>只读模式：样式与脚本已简化</span>"
         "<span class=note-short>只读模式</span></span>"
-        "<a class=sp href='" + _esc(url) + "' target=_blank rel=noreferrer>打开原站</a>"
+        + (f"<span class=note>{_esc(hint)}</span>" if hint else "")
+        + "<a class=sp href='" + _esc(url) + "' target=_blank rel=noreferrer>打开原站</a>"
         "<a href='/ui/'>控制台</a></header>"
         "<iframe src='" + _esc(inner) + "' referrerpolicy=no-referrer "
         "sandbox='allow-same-origin allow-popups'></iframe>"
@@ -129,13 +130,28 @@ def apply(ctx, config):
     def _url(c):
         return (c["query"].get("url") or "").strip()
 
-    def _ready() -> bool:
-        """本地代理在跑、且已经选定了出口，只有这样直连跳转才有意义。"""
+    def _ready(via_proxy: bool = False) -> bool:
+        """能不能把浏览器直接放回原站。
+
+        三个条件缺一不可：本地代理在跑、已经选定出口、而且浏览器确实会走
+        这个出口。第三个条件以前漏了，于是「系统代理关着、只开了本地端口」
+        时点开链接会 302 到目标站，浏览器自己直连去打不开的域名，落在运营商
+        或站点自己的错误页上，看起来像链接写错了。判断依据两条任一成立：
+        请求本身是经代理到达的，或者系统代理正被接管。
+        """
         srv = getattr(app, "proxy_server", None)
         if srv is None or not getattr(srv, "_running", False):
             return False
         rot = getattr(srv, "rotator", None)
-        return bool(getattr(rot, "current", None) or getattr(rot, "locked", None))
+        if not (getattr(rot, "current", None) or getattr(rot, "locked", None)):
+            return False
+        if via_proxy:
+            return True
+        mgr = getattr(app, "system_proxy", None)
+        try:
+            return bool(mgr is not None and mgr.is_applied())
+        except Exception:
+            return False
 
     def _home_page(url: str) -> Response:
         """还不能直连打开时，说清楚缺什么，并给出可点的下一步。"""
@@ -188,7 +204,8 @@ p{{margin:8px 0;color:#b9bfd0}}</style>
 
         # 默认：不代管页面。改写 HTML 只能拿到一个没有样式和脚本的骨架，
         # 现代站点全是 JS + 相对路径资源，越改越乱；正确做法是让浏览器直连。
-        if _ready():
+        via_proxy = str(c["headers"].get("x-relay-via") or "").lower() == "proxy"
+        if _ready(via_proxy):
             return Response(b"", 302, "text/plain; charset=utf-8",
                             [("Location", url), ("X-Relay-Webproxy", "redirect"),
                              ("Cache-Control", "no-store")])
@@ -201,12 +218,12 @@ p{{margin:8px 0;color:#b9bfd0}}</style>
             return _error_page(
                 r.error or "取不到内容", url,
                 "这个页面需要经节点取回：先在控制台「节点」里验证出一批可用节点，"
-                "或在桌面端接上全机代理后再打开。")
+                "或在桌面端接上系统代理后再打开。")
         if 300 <= r.status < 400 and r.headers.get("location"):
             from urllib.parse import quote as _q, urljoin
             target = urljoin(url, r.headers["location"])
             return Response(b"", 302, "text/plain; charset=utf-8",
-                            [("Location", "/ui/go?url=" + _q(target, safe=""),
+                            [("Location", "/go?url=" + _q(target, safe=""),
                               ("Cache-Control", "no-store"))])
         if core_web._is_html(r.content_type):
             frame = (c["query"].get("frame") or [""])[0] == "1"
@@ -221,7 +238,12 @@ p{{margin:8px 0;color:#b9bfd0}}</style>
             # 一类全局规则套成一张居中的白卡，跑到正文中间（example.com 就是），
             # 换自定义标签、加 !important 都只是和对方的 CSS 打架，不划算。
             from urllib.parse import quote as _quote
-            shell = _shell_page(url, "/ui/go?url=" + _quote(url, safe="") + "&frame=1")
+            hint = ""
+            if _ready(False):
+                # 代理在跑也有出口，但请求是直连来的：浏览器大概没指向本地代理。
+                # 这时把完整页面的条件写在页面上，比让用户以为「只用能读」要清楚。
+                hint = "浏览器代理指向本地代理后，点「打开原站」即完整页面"
+            shell = _shell_page(url, "/go?url=" + _quote(url, safe="") + "&frame=1", hint)
             return Response(shell.encode("utf-8"), 200, "text/html; charset=utf-8",
                             [("X-Relay-Webproxy", "rewrite-readonly")])
         ctype = r.content_type or "application/octet-stream"

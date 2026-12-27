@@ -599,7 +599,7 @@ class MainWindow:
         RoundedButton(row2, "诊断", command=self._open_diagnostic, kind="ghost", padx=10).pack(side="left", padx=6)
         self.btn_console = RoundedButton(row2, "控制台", command=self._open_console, kind="ghost", padx=10)
         self.btn_console.pack(side="left", padx=6)
-        self.btn_sys_proxy = RoundedButton(row2, "全机代理：关", command=self._on_toggle_system_proxy, kind="soft")
+        self.btn_sys_proxy = RoundedButton(row2, "系统代理：关", command=self._on_toggle_system_proxy, kind="soft")
         self.btn_sys_proxy.pack(side="right", padx=(6, 0))
 
         # 进程可视化行
@@ -644,7 +644,7 @@ class MainWindow:
         self.home_upstream_lbl = self._over_rows["当前出口"][1]
         self.home_stats_lbl = self._over_rows["流量统计"][1]
 
-        self.home_tip = tk.Label(oi, text="本地代理只管 127.0.0.1 这个端口；全机代理才让所有程序都走它",
+        self.home_tip = tk.Label(oi, text="本地代理只管 127.0.0.1 这个端口；系统代理才让所有程序都走它",
                                  bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
                                  font=(FONT_FAMILY, FONT_SIZE - 1))
         self.home_tip.pack(anchor="w", pady=(14, 0))
@@ -1013,7 +1013,7 @@ class MainWindow:
         items = [
             ("本地代理", "监听地址 / 端口 / 访问 Token · 保存后立即重启监听",
              lambda: self._open_prefs(ListenDialog, restart_listener=True)),
-            ("验证与选路", "检测范围 / 快筛样本 / 延迟与速度门槛 / 失效自动切换 · 下次检测即生效",
+            ("验证与选路", "抓取并发与上限 / 检测范围 / 快筛样本 / 延迟与速度门槛 / 失效自动切换 · 下次即生效",
              lambda: self._open_prefs(RoutingDialog)),
             ("订阅源", "订阅地址 / 上次刷新结果 · 刷新后立即合并并生效",
              self._open_subscriptions),
@@ -1528,7 +1528,8 @@ class MainWindow:
                     except Exception:
                         pass
                 items = fetcher.fetch_all(self.sources, on_progress=on_progress,
-                                          cancel_event=self._check_cancel)
+                                          cancel_event=self._check_cancel,
+                                          **self._fetch_limits())
                 try:
                     self.root.after(0, lambda: self._fetch_done(items))
                 except Exception:
@@ -1763,9 +1764,9 @@ class MainWindow:
             m.add_command(label=label, command=lambda u=url: self._open_site(u))
         m.add_command(label="编辑快捷站点…", command=self._edit_shortcuts)
         m.add_separator()
-        # 「接管全机代理」留在这里（它同时会起本地端口），「还原直连」与顶栏「恢复」
+        # 「接管系统代理」留在这里（它同时会起本地端口），「还原直连」与顶栏「恢复」
         # 是同一个动作，只保留顶栏那一个入口，避免同一件事两处按钮。
-        m.add_command(label="全机代理：接管", command=self._on_quick_config)
+        m.add_command(label="系统代理：接管", command=self._on_quick_config)
         try:
             x = self.btn_oneshot.winfo_rootx()
             y = self.btn_oneshot.winfo_rooty() + self.btn_oneshot.winfo_height() + 4
@@ -1826,7 +1827,7 @@ class MainWindow:
             if self.sys_proxy_mgr.is_applied:
                 host, port = self.settings["local_host"], self.settings["local_port"]
                 self.status.set("keepalive",
-                                f"已开启全机代理（Windows 系统代理指向 {host}:{port}），用完点「一键恢复」还原")
+                                f"已开启系统代理（Windows 设置指向 {host}:{port}），用完点「一键恢复」还原")
         except Exception:
             pass
         threading.Thread(target=self._finish_open_worker,
@@ -1911,14 +1912,14 @@ class MainWindow:
             self._on_toggle_server()
         if not self.sys_proxy_mgr.is_applied:
             self._on_toggle_system_proxy()
-        self.status.set("keepalive", "已配置：本地代理 + 全机代理，浏览器直接可用")
+        self.status.set("keepalive", "已配置：本地代理 + 系统代理，浏览器直接可用")
 
     def _on_quick_restore(self):
         """一键恢复：关掉系统代理，回到不影响系统的状态。"""
         if self.sys_proxy_mgr.is_applied:
             self.sys_proxy_mgr.emergency_restore()
         self._update_sys_proxy_btn()
-        self.status.set("keepalive", "已恢复：全机代理已关闭，流量回到直连")
+        self.status.set("keepalive", "已恢复：系统代理已关闭，流量回到直连")
 
     def _owned(self):
         """自己导入的节点（订阅导入进来的）。快速开始优先只验证这批。
@@ -1976,7 +1977,8 @@ class MainWindow:
                     except Exception:
                         pass
                 items = fetcher.fetch_all(self.sources, on_progress=on_progress,
-                                          cancel_event=self._check_cancel)
+                                          cancel_event=self._check_cancel,
+                                          **self._fetch_limits())
                 try:
                     self.root.after(0, lambda: self._fetch_done_cb(items, cb))
                 except Exception:
@@ -2540,13 +2542,15 @@ class MainWindow:
                 hooks={
                     "fetch": lambda sources, on_progress=None: __import__(
                         "core.fetcher", fromlist=["fetch_all"]).fetch_all(
-                        sources, on_progress=on_progress),
+                        sources, on_progress=on_progress, **self._fetch_limits()),
                     "sources": lambda: self.sources,
                     "check": lambda proxies, on_done=None: __import__(
                         "core.checker", fromlist=["check_batch"]).check_batch(
                         proxies, on_done=on_done),
                 },
             )
+            # /go 决定要不要把浏览器放回原站，需要知道系统代理是否被接管
+            self.console_app.system_proxy = self.sys_proxy_mgr
             self.server.console = self.console_app
         except Exception as e:  # 控制台坏掉不影响代理主功能
             self.console_app = None
@@ -2665,21 +2669,21 @@ class MainWindow:
         self.status.set("local", f"本地代理 {self.settings['local_host']}:{self.settings['local_port']} 未运行")
 
     def _on_toggle_system_proxy(self):
-        """全机代理开关：一个按钮做完两步，用户不需要知道"端口上得先有人听"。
+        """系统代理开关：一个按钮做完两步，用户不需要知道"端口上得先有人听"。
 
-        为什么会有顺序：全机代理干的事就是把 Windows 系统代理指向
+        为什么会有顺序：系统代理干的事就是把 Windows 系统代理指向
         `127.0.0.1:port`。这个端口要是没人监听，所有程序的请求就会打到死端口、
         直接被拒，全机断网。所以「先有本地代理，再改系统代理」不是多余的规矩，
         而是这件事本身的物理前提（Clash / v2rayN 内部也是这个顺序）。
 
-        但前提归前提，**不该让用户自己去凑**：点「全机代理」时先自动起监听、
+        但前提归前提，**不该让用户自己去凑**：点「系统代理」时先自动起监听、
         确认端口真的能收连接，再接系统代理；任何一步不成就停在这一步、
         在状态行说清楚原因，并且保证系统代理没被改动（不会留下指向死端口的状态）。
         """
         if self.sys_proxy_mgr.is_applied:
             self.sys_proxy_mgr.restore()
             self._update_sys_proxy_btn()
-            self.status.set("local", "全机代理：关 · 流量直连")
+            self.status.set("local", "系统代理：关 · 流量直连")
             self.status.set("keepalive", "浏览器已不再经过本地端口")
             return
 
@@ -2691,20 +2695,20 @@ class MainWindow:
             self.status.set("keepalive", "正在启动本地代理…")
             self._start_server()
             if not self.server or not getattr(self.server, "_running", False):
-                self.status.set("keepalive", f"本地代理没起来（{host}:{port}），全机代理未改动")
-                self.status.set("local", "全机代理：关 · 本地代理未运行")
+                self.status.set("keepalive", f"本地代理没起来（{host}:{port}），系统代理未改动")
+                self.status.set("local", "系统代理：关 · 本地代理未运行")
                 return
 
         # 第二步：没有可用出口时全机也等于断网，如实拦下
         alive = sum(1 for p in self.proxies if store.usable(p))
         if alive == 0:
-            self.status.set("keepalive", "没有可用出口：先抓取节点并验证，再开全机代理")
+            self.status.set("keepalive", "没有可用出口：先抓取节点并验证，再开系统代理")
             return
 
         # 第三步：接系统代理（内部会用 host:port 真连一次做握手确认）
         if self.sys_proxy_mgr.enable(host, port):
             self._update_sys_proxy_btn()
-            self.status.set("local", f"全机代理：开 · 全机程序走 {host}:{port}")
+            self.status.set("local", f"系统代理：开 · 所有程序走 {host}:{port}")
             self.status.set("keepalive", "浏览器零配置即可用，点「恢复」随时还原")
         else:
             self.status.set("keepalive", f"接管失败：{host}:{port} 连不上，系统代理保持原样")
@@ -2713,19 +2717,37 @@ class MainWindow:
     def _on_emergency_restore(self):
         """紧急恢复网络：关闭系统代理 + 恢复原值 + 重置所有相关状态。"""
         if messagebox.askyesno("紧急恢复网络",
-            "将立即关闭全机代理并还原原值，所有流量直连。\n\n"
+            "将立即关闭系统代理并还原原值，所有流量直连。\n\n"
             "是否继续？"):
             self.sys_proxy_mgr.emergency_restore()
             self._update_sys_proxy_btn()
             self.status.set("local", "代理已关闭 · 网络已恢复直连")
-            ui_notify.info("已恢复", "全机代理已关闭，网络已恢复直连。\n如仍有问题请手动检查。")
+            ui_notify.info("已恢复", "系统代理已关闭，网络已恢复直连。\n如仍有问题请手动检查。")
 
     def _update_sys_proxy_btn(self):
         """系统代理按钮：配色全部来自 token，只按状态换 kind。"""
         if self.sys_proxy_mgr.is_applied:
-            self.btn_sys_proxy.rebuild("全机代理：开", kind="danger")
+            self.btn_sys_proxy.rebuild("系统代理：开", kind="danger")
         else:
-            self.btn_sys_proxy.rebuild("全机代理：关", kind="soft")
+            self.btn_sys_proxy.rebuild("系统代理：关", kind="soft")
+
+    def _fetch_limits(self) -> dict:
+        """抓取三限量：并发源数、单源上限、本次总量。
+
+        以前写死在 core/fetcher.py 里，界面上看不见也改不了；现在读「配置 ·
+        抓取」里的值，没配就用出厂默认，传给抓取器的永远是这三个数。
+        """
+        def _pick(key, default):
+            try:
+                v = int(self.settings.get(key) or default)
+            except (TypeError, ValueError):
+                return default
+            return v if v > 0 else default
+        return {
+            "workers": _pick("fetch_workers", fetcher.FETCH_WORKERS),
+            "per_source": _pick("fetch_per_source", fetcher.MAX_PER_SOURCE),
+            "total": _pick("fetch_total", fetcher.MAX_FETCH_RESULTS),
+        }
 
     def _open_prefs(self, dialog_cls, restart_listener: bool = False):
         """打开一个配置域对话框并应用结果。

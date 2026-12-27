@@ -785,10 +785,23 @@ input[type="checkbox"]:checked::after {
 .go-foot { display: flex; align-items: center; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 .go-history { display: flex; flex-direction: column; gap: 2px; }
 .go-row {
-  display: flex; flex-direction: column; gap: 2px; padding: 9px 10px; border-radius: 10px;
-  text-decoration: none; color: inherit;
+  display: flex; align-items: center; gap: 6px; border-radius: 10px;
 }
 .go-row:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.go-main {
+  display: flex; flex-direction: column; gap: 2px; padding: 9px 10px;
+  flex: 1; min-width: 0; text-decoration: none; color: inherit;
+}
+.go-del {
+  flex: none; width: 26px; height: 26px; margin-right: 6px;
+  display: grid; place-items: center; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text-faint); cursor: pointer;
+  opacity: 0; transition: opacity .12s ease, background .12s ease, color .12s ease;
+}
+.go-row:hover .go-del, .go-del:focus-visible { opacity: 1; }
+.go-del:hover { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
+.go-del .ico { width: 13px; height: 13px; }
+@media (hover: none) { .go-del { opacity: .55; } }
 .go-host { font-size: 12.5px; font-weight: 550; color: var(--text); }
 .go-url { font-size: 11px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

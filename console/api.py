@@ -108,6 +108,41 @@ class StreamResponse(Response):
             pass
 
 
+def _not_found_page(path: str) -> "Response":
+    """找不到的路径给人话，而不是一行 `404 not found` 白页。
+
+    这行白页以前会被误读成「Relay 出 bug 了」：带旧前缀的链接（/ui/go 这类
+    多套一层目录的书签）只是路径不对，功能本身是好的。这里说清路径、给回
+    控制台与打开 Web 端两件事，用户自己就能判断是链接过期还是真没这个页面。
+    """
+    from html import escape as _esc
+    shown = _esc(path or "/")
+    html = (
+        "<!doctype html><html lang=zh-CN><head><meta charset=utf-8>"
+        "<meta name=viewport content='width=device-width,initial-scale=1'>"
+        "<title>没有这个页面 · Relay</title><style>"
+        "body{margin:0;min-height:100vh;display:grid;place-items:center;padding:22px;"
+        "background:#0C0E12;color:#EDEFF2;font:14px/1.7 -apple-system,Segoe UI,Roboto,"
+        "'PingFang SC','Microsoft YaHei',sans-serif}"
+        ".card{max-width:520px;padding:26px 28px;border:1px solid rgba(255,255,255,.1);"
+        "border-radius:16px;background:rgba(255,255,255,.03)}"
+        "h1{font-size:16px;margin:0 0 10px}"
+        "code{color:#a596ff;word-break:break-all}"
+        "p{margin:8px 0;color:#b9bfd0}a{color:#8ab4ff;text-decoration:none}"
+        ".row{margin-top:16px;display:flex;gap:16px}"
+        "@media (prefers-color-scheme:light){body{background:#F5F6F8;color:#1B1E24}"
+        ".card{background:#fff;border-color:rgba(0,0,0,.08)}p{color:#5A6068}}"
+        "</style></head><body><div class=card><h1>没有这个页面</h1>"
+        f"<p><code>{shown}</code></p>"
+        "<p>地址里多一层目录、书签过期，或者这个接口只在别的入口提供，都会是这一页。"
+        "功能本身没坏：回控制台看一眼，或从 Web 页重新填网址打开。</p>"
+        "<div class=row><a href='/ui/'>回控制台</a><a href='/ui/#web'>打开 Web 端</a></div>"
+        "</div></body></html>"
+    )
+    return Response(html.encode("utf-8"), 404, "text/html; charset=utf-8",
+                    [("Cache-Control", "no-store")])
+
+
 def _reason(code: int) -> str:
     return {200: "OK", 201: "Created", 204: "No Content", 400: "Bad Request",
             401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
@@ -655,7 +690,7 @@ class ConsoleApp:
         except ValueError:
             inside = False
         if not inside or not os.path.isfile(full):
-            return Response(b"404 not found", 404, "text/plain; charset=utf-8")
+            return _not_found_page(path)
         ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
             ctype += "; charset=utf-8"

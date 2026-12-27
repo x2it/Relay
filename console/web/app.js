@@ -1354,11 +1354,31 @@ function renderHistory() {
   const list = goHistory();
   const box = $('#goHistory');
   if (!box) return;
+  const clear = $('#goClear');
+  if (clear) clear.hidden = !list.length;
   box.innerHTML = list.length ? list.map(u => `
-    <a class="go-row" href="/ui/go?url=${encodeURIComponent(u)}" target="_blank" rel="noreferrer">
-      <span class="go-host">${esc(u.replace(/^https?:\/\//, '').split('/')[0])}</span>
-      <span class="go-url">${esc(u)}</span>
-    </a>`).join('') : '<div class="empty">还没有记录</div>';
+    <div class="go-row">
+      <a class="go-main" href="/go?url=${encodeURIComponent(u)}" target="_blank" rel="noreferrer">
+        <span class="go-host">${esc(u.replace(/^https?:\/\//, '').split('/')[0])}</span>
+        <span class="go-url">${esc(u)}</span>
+      </a>
+      <button class="go-del" type="button" data-url="${esc(u)}"
+              title="从记录里删掉这一条" aria-label="删除这条记录">
+        <svg class="ico xs" aria-hidden="true"><use href="#i-close"></use></svg>
+      </button>
+    </div>`).join('') : '<div class="empty">还没有记录</div>';
+  $$('.go-del').forEach(b => {
+    b.onclick = () => { dropHistory(b.dataset.url); };
+  });
+}
+function dropHistory(url) {
+  const list = goHistory().filter(u => u !== url);
+  try { localStorage.setItem(GO_KEY, JSON.stringify(list)); } catch (e) {}
+  renderHistory();
+}
+function clearHistory() {
+  try { localStorage.removeItem(GO_KEY); } catch (e) {}
+  renderHistory();
 }
 function normalizeUrl(v) {
   v = (v || '').trim();
@@ -1370,12 +1390,22 @@ function openGo(textMode) {
   const url = normalizeUrl($('#goInput').value);
   if (!url) { toast('先填一个网址', 'bad'); return; }
   pushHistory(url);
-  const base = '/ui/go?url=';
+  const base = '/go?url=';
   const suffix = textMode ? '&mode=text' : '';
   window.open(base + encodeURIComponent(url) + suffix, '_blank', 'noopener');
 }
 async function loadWeb() {
   renderHistory();
+  const clr = $('#goClear');
+  if (clr && !clr.dataset.wired) {
+    clr.dataset.wired = '1';
+    clr.onclick = () => {
+      if (!goHistory().length) return;
+      dlg({ title: '清除打开记录', desc: '只清本机浏览器里这份记录，不影响节点与订阅。',
+            icon: 'trash', danger: true, confirmText: '清除记录' })
+        .then(v => { if (v === true) clearHistory(); });
+    };
+  }
   try {
     const d = await api('/ui/api/webproxy/presets');
     const box = $('#presetChips');

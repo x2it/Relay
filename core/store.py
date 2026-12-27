@@ -194,6 +194,11 @@ def load_settings() -> Dict:
         "check_scope": "pending",
         # 快筛样本上限（个）；0 = 不限，全量快筛
         "quick_sample": 160,
+        # 抓取三限量：并发源数 / 单源上限 / 本次总量。
+        # 出厂值与 core/fetcher.py 的常量一致，界面改了就按界面的来。
+        "fetch_workers": 6,
+        "fetch_per_source": 500,
+        "fetch_total": 3000,
         "direct_domains": list(DIRECT_DOMAINS_CN),   # 直连域名清单
         "proxy_domains": list(PROXY_DOMAINS),         # 强制代理清单
     }
