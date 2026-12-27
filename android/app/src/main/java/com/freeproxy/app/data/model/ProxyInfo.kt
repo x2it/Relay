@@ -128,6 +128,20 @@ data class ProxyInfo(
     val configJson: String? = null,
 ) : Parcelable {
     fun display(): String = nodeName?.takeIf { it.isNotBlank() } ?: "$host:$port"
+
+    /**
+     * 真正用来显示的两位地区码，三处（列表、国家筛选、国家选择器）共用这一个。
+     *
+     * 库里很多老节点是「地区字段为空、名字里写着 香港 / US」的状态：导入路径后来才加了
+     * 名称推断，但已入库的旧行不会被重写，于是列表整片显示「地区未知」，而国家筛选里
+     * 那些国家一个都点不出来。显示时按名称兜一次底，数字与可选项才对得上。
+     */
+    fun regionCode(): String? {
+        countryCode?.trim()?.uppercase()?.takeIf { it.length == 2 }?.let { return it }
+        country?.trim()?.uppercase()?.takeIf { it.length == 2 }?.let { return it }
+        nodeName?.let { com.freeproxy.app.discover.CountryInfer.infer(it) }?.let { return it.code }
+        return null
+    }
     fun successRate(): Double =
         if (workCount + failCount == 0) 0.0
         else workCount.toDouble() / (workCount + failCount)

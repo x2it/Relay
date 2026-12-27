@@ -579,6 +579,7 @@ fun ProxyListScreen(
 
     if (showCountryDialog) {
         CountryPickerDialog(
+            available = state.availableCountries,
             selected = state.countries,
             onDismiss = { showCountryDialog = false },
             onConfirm = { codes -> onSetCountries(codes); showCountryDialog = false },
@@ -916,6 +917,7 @@ private fun SpeedChip(speed: SpeedLevel?, onSpeed: (SpeedLevel?) -> Unit) {
 // ========================================================================
 @Composable
 private fun CountryPickerDialog(
+    available: List<String> = emptyList(),
     selected: Set<String>,
     onDismiss: () -> Unit,
     onConfirm: (List<String>) -> Unit,
@@ -936,8 +938,11 @@ private fun CountryPickerDialog(
         },
         title = { Text("选择国家") },
         text = {
+            // 只列库内真实存在的地区（含名称推断）：以前固定列 8 个常见国家，
+            // 库里的香港、台湾点不到，而这些国家的按钮点下去又必然是 0 条。
+            val codes = if (available.isEmpty()) COMMON_COUNTRIES else available
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                COMMON_COUNTRIES.chunked(3).forEach { row ->
+                codes.chunked(3).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         row.forEach { code ->
                             val sel = code in tempSel.value
@@ -1049,10 +1054,8 @@ private fun ProxyRow(
                 Spacer(Modifier.height(4.dp))
                 // 行 2：延迟 + 速度等级（精简到两个）
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val region = p.countryCode?.uppercase()
-                        ?: p.country?.takeIf { c ->
-                            c.length == 2 && c.all { ch -> ch in 'A'..'Z' || ch in 'a'..'z' }
-                        }?.uppercase()
+                    // 与筛选同源：都走 regionCode()，否则列表显示「未知」而筛选里却有这个国家
+                    val region = p.regionCode()
                     Text(
                         region ?: "地区未知",
                         color = OnSurfaceDim,

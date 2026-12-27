@@ -37,6 +37,9 @@ class ProxyRepository(ctx: Context) {
         const val PAGE_SIZE = 500
         /** 列表实时流展示上限：按「已选中/已验证/低延迟」优先取前 1500 条 */
         const val UI_LIST_LIMIT = 1500
+
+        /** 池保留硬上限：与「本次总量」取小，防止误设成几十万条把手机撑爆。 */
+        const val SAFE_POOL_CAP = 50_000
     }
 
     /** UI 列表流：轻量投影 + 限量，杜绝 CursorWindow 2MB 溢出闪退 */
@@ -186,7 +189,7 @@ class ProxyRepository(ctx: Context) {
      * 造成列表卡顿与验证耗时失控。已选中、已验证可用、自备订阅节点始终保留，
      * 其余按「测过且延迟低 → 新抓取」保留前 cap 条，返回淘汰数量。
      */
-    suspend fun trimPool(cap: Int = 1500): Int {
+    suspend fun trimPool(cap: Int = 3000): Int {
         val all = getAll()
         if (all.size <= cap) return 0
         val protected = all.filter {

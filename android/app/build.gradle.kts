@@ -26,8 +26,8 @@ android {
         applicationId = "com.freeproxy.app"
         minSdk = 24
         targetSdk = 33
-        versionCode = 76
-        versionName = "3.12.7"
+        versionCode = 77
+        versionName = "3.12.8"
         vectorDrawables { useSupportLibrary = true }
 
         // sing-box 原生库只保留 arm64（现代安卓手机），APK 体积大幅下降

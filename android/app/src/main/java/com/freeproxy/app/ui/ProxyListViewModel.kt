@@ -67,6 +67,8 @@ data class ProxyListState(
     val sortKey: SortKey = SortKey.COMPOSITE,
     val activeChips: Set<QuickChip> = emptySet(),
     val countries: Set<String> = emptySet(),
+    /** 库内实际存在的地区码（含名称推断），国家选择器只列这些，避免点一个空结果 */
+    val availableCountries: List<String> = emptyList(),
     /** 验证管线阶段：筛选 / 探测 / 发布（与 docs/05 三端口径一致） */
     val stage: String = "",
     val alive: Int = 0,
@@ -194,7 +196,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                         .applyChips(chips)
                         .filter { p ->
                             cntrs.isEmpty() ||
-                                (p.countryCode?.uppercase() ?: "") in cntrsUpper
+                                (p.regionCode() ?: "") in cntrsUpper
                         }
                         .sortedWith(comparatorFor(sk))
                         .toList()
@@ -237,6 +239,11 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 sortHint = hint,
                 shown = visible.size, hasMoreItems = filtered.size > visible.size,
                 dbCount = dbc,
+                availableCountries = all.asSequence()
+                    .mapNotNull { it.regionCode() }
+                    .distinct()
+                    .sorted()
+                    .toList(),
                 lockedId = locked,
             )
         }.catch { t ->
@@ -388,7 +395,11 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 progressText.value = p.message
             },
         )
-        val trimmed = repo.trimPool()
+        // 池上限与「本次总量」同源：用户选抓 3000 条，池里就该留 3000 条。
+        // 以前这里写死 1500，抓 3000 立刻被砍回 1500，界面上的「库内 1500 条」
+        // 既不是抓到的全量，也不是用户设置的数。
+        val trimCap = readOnce(prefs.fetchTotal, 3000).coerceIn(1, ProxyRepository.SAFE_POOL_CAP)
+        val trimmed = repo.trimPool(cap = trimCap)
         val kept = repo.count()
         progressText.value = getStr(com.freeproxy.app.R.string.msg_fetch_done, kept) +
             if (trimmed > 0) " · 已去重清理 $trimmed 条" else ""

@@ -128,3 +128,41 @@ def test_byte_units_are_the_same_on_both_ends():
     assert '"%.2fGB"' not in home and '"%.1fKB"' not in home
     feeds = (ROOT / "core/feeds.py").read_text(encoding="utf-8")
     assert "KiB" in feeds and "GiB" in feeds
+
+
+def test_pool_cap_comes_from_the_total_setting():
+    """「库内 N 条」必须是真实条数：池上限跟着「本次总量」，不再写死 1500。
+
+    旧实现 `trimPool(cap = 1500)` 让「本次总量 3000」形同虚设：抓 3000 条当场被砍回 1500，
+    节点页那行「库内 1500 条」既不是抓到的全量，也不是用户设的数。
+    """
+    repo = _read("data/ProxyRepository.kt")
+    assert "suspend fun trimPool(cap: Int = 3000)" in repo
+    assert "const val SAFE_POOL_CAP" in repo
+    vm = _read("ui/ProxyListViewModel.kt")
+    assert "readOnce(prefs.fetchTotal, 3000).coerceIn(1, ProxyRepository.SAFE_POOL_CAP)" in vm
+    assert "repo.trimPool()" not in vm, "还有没传 cap 的调用，上限又回到默认值"
+
+    settings = _read("ui/screens/SettingsScreen.kt")
+    assert "本次总量同时是节点池的保留上限" in settings
+
+
+def test_region_code_has_one_definition_for_list_and_filter():
+    """「地区未知」与「国家筛选点不出来」是同一个根因：列表与筛选各读一个字段。
+
+    库里旧行的 countryCode 为空、名字里写着「香港 / US」，列表读 countryCode 显示未知，
+    筛选取 countryCode 又筛不到；现在两处都走 ProxyInfo.regionCode()（带名称兜底）。
+    """
+    info = _read("data/model/ProxyInfo.kt")
+    assert "fun regionCode(): String?" in info
+    assert "CountryInfer.infer(it)" in info
+
+    screen = _read("ui/screens/ProxyListScreen.kt")
+    assert "val region = p.regionCode()" in screen
+    assert "selected = state.countries" in screen
+    assert "available = state.availableCountries" in screen
+    assert "if (available.isEmpty()) COMMON_COUNTRIES else available" in screen
+
+    vm = _read("ui/ProxyListViewModel.kt")
+    assert "(p.regionCode() ?: \"\") in cntrsUpper" in vm
+    assert "val availableCountries: List<String> = emptyList()" in vm

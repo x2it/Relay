@@ -286,6 +286,13 @@ fun SettingsScreen(
                 modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
             )
             Text(
+                "本次总量同时是节点池的保留上限：抓完超出这个数的部分会被清理掉，节点页「库内」" +
+                    "报的就是清理后的真实条数。",
+                fontSize = 11.sp,
+                color = OnSurfaceMute,
+                modifier = Modifier.padding(start = 4.dp, top = 0.dp, bottom = 0.dp),
+            )
+            Text(
                 "「找可用」不按固定条数取样：先测 480 条起步样本，够数即停；不够就翻倍扩样，" +
                     "直到把候选测完。所以它受这里抓进来的节点数量限制，不受并发源数影响。",
                 fontSize = 11.sp,
