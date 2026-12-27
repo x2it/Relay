@@ -86,7 +86,7 @@ def atomic_write_json(path: str, obj: Any, indent: int = 2,
 def read_json(path: str, default: Any = None) -> Any:
     """读 JSON；文件不存在或已损坏时返回 default，并把损坏文件留档。
 
-    留档（`<name>.corrupt-<时间戳>`）是为了：用户报「设置丢了」时还能找回原文件，
+    留档（`<name>.corrupt-<时间戳>`）是为了：设置丢失时还能找回原文件，
     而不是被下一轮保存直接覆盖掉现场。
     """
     try:

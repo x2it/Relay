@@ -2423,7 +2423,7 @@ class MainWindow:
         write("")
         write("7/8 内部失败记录（被兜底吞掉的错误）", "h")
         # 为什么要给用户看这个：界面上「数字不动」「整列未测得」这类现象，
-        # 原因全在兜底里被吞掉了。这里把最近的记录原样贴出来，用户反馈时不用猜。
+        # 原因全在兜底里被吞掉了。这里把最近的记录原样贴出来，报问题的时候不用猜。
         from core import errlog
         _items = errlog.recent(6)
         if not _items:

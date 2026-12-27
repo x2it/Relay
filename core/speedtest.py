@@ -204,7 +204,7 @@ def _socks5_connect(socks: Tuple[str, int], host: str, port: int,
 
         这里以前直接 `s.recv(2) != b"\x05\x00"`、`head = s.recv(4)`，
         握手回复被拆成两个报文时就会误判成「SOCKS 拒绝」，
-        于是每个节点测速都失败、速度列恒为「未测得」——正是用户报的那个现场。
+        于是每个节点测速都失败、速度列恒为「未测得」——这正是当初的现象。
         """
         buf = b""
         while len(buf) < n:
