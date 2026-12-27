@@ -2,7 +2,7 @@
 """/go 的行为：默认让浏览器直连渲染，改写只作"文本模式"兜底。
 
 旧版无条件改写 HTML，现代站点（Hugging Face / OKX / Etherscan）的样式与
-脚本全是相对路径，经 /go 打开就是一堆没有样式的裸 HTML —— 用户看到的是
+脚本全是相对路径，经 /go 打开就是一堆没有样式的裸 HTML，用户看到的是
 "页面错乱"，而不是"打不开"。
 """
 from __future__ import annotations

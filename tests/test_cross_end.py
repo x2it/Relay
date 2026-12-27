@@ -267,7 +267,7 @@ def test_subscription_fetch_has_single_implementation():
 def test_usable_means_https_tunnel_not_merely_alive():
     """「可用」= 能建 HTTPS 隧道（docs/05 §5 判定标准）。
 
-    公开源里大量节点 TCP 通、http:// 通，但 CONNECT 被拒——浏览器打开 Google 必然失败。
+    公开源里大量节点 TCP 通、http:// 通，但 CONNECT 被拒，浏览器打开 Google 必然失败。
     2026-12-23 实测：3000 条抽样里 alive 261、https_ok 0。把 alive 当「可用」对用户
     宣称，就是假承诺。三端统计口径统一由 core.store.usable / tally 定义。
     """
@@ -320,7 +320,7 @@ def test_android_has_no_ascii_pseudo_icons():
     """安卓端不得再用「> 」这类 ASCII 伪图标前缀。
 
     桌面端 v1 图标规范（ui/style.py、docs/01）只允许 ● ○ ✓ › ▾ ↑ ↓ · ©，
-    并明确禁止 [x]/[ ] 与 "> " 这类伪图标——它们跨字体错位，是"界面像拼凑"的根因。
+    并明确禁止 [x]/[ ] 与 "> " 这类伪图标，它们跨字体错位，是"界面像拼凑"的根因。
     安卓历史上把 "> " 当行首装饰，等于同一能力在两套视觉语言里长成两个样。
     """
     java = os.path.join(ANDROID, "java", "com", "freeproxy", "app", "ui")

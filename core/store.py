@@ -53,7 +53,7 @@ def load_proxies() -> List[Dict]:
         _DISK_STAMP["keys"] = frozenset()
         return []
     # 用 fileio.read_json：文件损坏时它会把原文件改名留档再返回空，
-    # 而不是像裸 open 那样静默返回 [] —— 那会让池子在界面上凭空清零。
+    # 而不是像裸 open 那样静默返回 []，那会让池子在界面上凭空清零。
     data = fileio.read_json(PROXY_DB, default=[])
     items = data if isinstance(data, list) else []
     try:
@@ -68,11 +68,11 @@ def save_proxies(proxies: List[Dict]) -> None:
     """落盘，但不允许"内存里的旧状态"把盘上更新的节点抹掉。
 
     真实故障：界面一直在跑、内存里 0 个节点，另一个入口（导入/CLI/另一实例）
-    刚写进 35 个可用节点，界面下一次自动保存就把文件覆盖成 []——用户看到的是
+    刚写进 35 个可用节点，界面下一次自动保存就把文件覆盖成 []，用户看到的是
     "导入了但一会儿就没了、数字对不上"。这里写盘前先对一次盘：盘上有、内存里没有
     的节点按原样补回来，只让内存里更新的状态覆盖同名节点。
 
-    并发：整段在 `_DB_LOCK` 里，且用 `fileio` 的唯一临时名原子替换——两个线程
+    并发：整段在 `_DB_LOCK` 里，且用 `fileio` 的唯一临时名原子替换，两个线程
     同时保存不会共用一个 `.tmp` 互相截断。
     """
     if not isinstance(proxies, list):
@@ -253,7 +253,7 @@ def cert_bad(p: Dict) -> bool:
 
     免费池里这类节点很常见：隧道能建、字节也有，但中间人换掉了证书。
     浏览器打开就是「你的连接不是专用连接」。它不是慢、不是仅 HTTP，
-    而是**不安全**——单独成一类，既不进可用，也不该被当成「仅 HTTP」。
+    而是**不安全**，单独成一类，既不进可用，也不该被当成「仅 HTTP」。
     """
     return p.get("cert") == "bad"
 
@@ -273,7 +273,7 @@ def usable(p: Dict) -> bool:
 
 
 def http_only(p: Dict) -> bool:
-    """能连上、能代理 http，但建不了 HTTPS 隧道 —— 浏览器用不了，单独计数。
+    """能连上、能代理 http，但建不了 HTTPS 隧道，浏览器用不了，单独计数。
 
     证书被换掉的节点不算「仅 HTTP」：它连隧道都建起来了，问题在证书。
     """

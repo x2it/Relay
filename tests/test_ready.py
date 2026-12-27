@@ -75,7 +75,7 @@ def test_find_ready_verifies_reuse_before_locking(monkeypatch):
 
 
 def test_find_ready_drops_stale_reuse_and_keeps_reporting_honestly(monkeypatch):
-    """标着可用其实已死的节点绝不能被锁定——「导入订阅后仍打不开 Google」的根因。"""
+    """标着可用其实已死的节点绝不能被锁定，「导入订阅后仍打不开 Google」的根因。"""
     monkeypatch.setattr(ready.checker, "_test_connect_tunnel", lambda *a, **k: (False, 0))
     pool = [_p(ip="stale")]
     out = ready.find_ready(ready.ReadyBar(site="google", need=1), proxies=pool)
@@ -137,7 +137,7 @@ def test_verify_still_ready_updates_status(monkeypatch):
 
 
 def test_verify_still_ready_rejects_slow_node(monkeypatch):
-    """连通但速度不达标的节点不算可用 —— 这是硬门槛。"""
+    """连通但速度不达标的节点不算可用，这是硬门槛。"""
     monkeypatch.setattr(ready.checker, "_test_connect_tunnel",
                         lambda *a, **k: (True, 250))
     monkeypatch.setattr(ready, "_measure_speed", lambda p, timeout: 20.0)

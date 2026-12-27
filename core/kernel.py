@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""极简插件内核 —— 借鉴 Cordis / DeepSeek Harness 的两个核心思想：
+"""极简插件内核，借鉴 Cordis / DeepSeek Harness 的两个核心思想：
 
 1. **可回滚的副作用（reversible effect）**
    `ctx.effect(acquire, release)` 把「做了什么」和「怎么撤销」成对入栈，

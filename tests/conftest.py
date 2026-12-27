@@ -19,7 +19,7 @@ def _fresh_capability_registry():
     """每个用例一份干净的能力注册表。
 
     注册表是进程级单例：同一次 pytest 里第二个测试再建 console app 时，
-    插件会因为「能力 xxx 已存在」挂不上去，接口全变 404——那是测试互相污染，
+    插件会因为「能力 xxx 已存在」挂不上去，接口全变 404，那是测试互相污染，
     不是产品的问题，所以在这里统一隔离。
     """
     from core import capabilities as caps
@@ -32,7 +32,7 @@ def _fresh_capability_registry():
 def _isolated_data(tmp_path, monkeypatch):
     """把配置/统计落在临时目录。
 
-    对外供应会写 settings.json 的 `sub_key` 和 subserve.json 的用量——
+    对外供应会写 settings.json 的 `sub_key` 和 subserve.json 的用量，
     不隔离的话，跑一次测试就把开发机的钥匙换了。
     """
     import core.store as store

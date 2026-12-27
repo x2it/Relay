@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """默认配置（唯一真源）：一处定义，HTTP / CLI / MCP / UI / 移动端读同一份。
 
-为什么要单独一层
-----------------
 默认值散落在各处时，最典型的事故是"界面默认加密、CLI 默认明文"，
 或者用户改乱了以后没有任何一条路径能回到出厂状态。这里把"出厂长什么样"
 收敛成一个可读的 profile，并给所有面提供同一套 query / reset 语义：
@@ -37,7 +35,7 @@ DEFAULT_PROFILE: Dict[str, Any] = {
     "prefer": "score",
 }
 
-# 每项默认值的人话说明（UI/CLI 都会展示，避免界面出现"看不懂的开关"）
+# 每项默认值的白话说明（UI/CLI 都会展示，避免界面出现"看不懂的开关"）
 EXPLAIN: Dict[str, str] = {
     "privacy_mode": "加密全部流量：域名在落地侧解析，本地链路看不到你访问了什么",
     "selection_mode": "自动选路：按可用性与延迟自动挑一个当前最好的节点",
@@ -109,7 +107,7 @@ def reset(scope: str = "all") -> Dict[str, Any]:
 
 
 def summary() -> Tuple[str, bool]:
-    """(一句话描述, 是否默认) —— 供状态栏/CLI banner 用。"""
+    """(一句话描述, 是否默认)，供状态栏/CLI banner 用。"""
     p = profile()
     cur = p["current"]
     mode = MODE_LABEL.get(cur["selection_mode"], cur["selection_mode"])

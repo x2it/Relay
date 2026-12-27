@@ -143,7 +143,7 @@ def main():
     stop = threading.Event()
     threading.Thread(target=dns_server, args=(5354, stop), daemon=True).start()
     time.sleep(0.5)
-    print("[假 DNS] 127.0.0.1:5354 —— 污染名单:", ", ".join(POLLUTED[:5]), "…")
+    print("[假 DNS] 127.0.0.1:5354，污染名单:", ", ".join(POLLUTED[:5]), "…")
     try:
         run_case("A_现状_目标域名走本地DNS", cfg_current(2092, 5354), 2092)
         run_case("B_修复_目标域名走隧道远端DNS", cfg_fixed(2093, 5354), 2093)

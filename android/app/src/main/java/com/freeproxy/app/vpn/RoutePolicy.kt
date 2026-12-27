@@ -218,7 +218,7 @@ object RoutePolicy {
             RouteMode.SMART -> {
                 // 与 GLOBAL 同一条路由：全部收进 TUN，由内核规则决定去向。
                 // 旧的近似「境外段」表漏掉了 142.0.0.0/8 这类 Google 常用段，
-                // 表现是「智能模式打不开 Google、国内站正常」——留一个漏段就
+                // 表现是「智能模式打不开 Google、国内站正常」，留一个漏段就
                 // 等于随机打不开某个站，宁可全走节点。
                 builder.addRoute(ALL_V4.first, ALL_V4.second)
                 runCatching { builder.addRoute(ALL_V6.first, ALL_V6.second) }

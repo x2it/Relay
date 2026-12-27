@@ -242,7 +242,7 @@ class ProxyDiscoverer(
         for (rawLine in text.lineSequence()) {
             val line = rawLine.trim().takeIf { it.isNotBlank() && !it.startsWith("#") } ?: continue
 
-            // 0) 加密节点分享链接（vmess/trojan/vless/ss）——订阅源主力形态
+            // 0) 加密节点分享链接（vmess/trojan/vless/ss），订阅源主力形态
             val shareNode = ShareLinkParser.parse(line, source)
             if (shareNode != null) {
                 out.add(shareNode)

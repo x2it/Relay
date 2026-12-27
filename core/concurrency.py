@@ -295,7 +295,7 @@ class Deadline:
 
 
 def bounded_workers(value: Any, default: int, low: int = 1, high: int = 128) -> int:
-    """把任何来源的 worker 数夹到安全区间——配置写错不该把机器打死。"""
+    """把任何来源的 worker 数夹到安全区间，配置写错不该把机器打死。"""
     try:
         n = int(value)
     except (TypeError, ValueError):

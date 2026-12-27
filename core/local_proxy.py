@@ -6,7 +6,7 @@
 - 客户端（浏览器/系统代理）把请求发到本端口。
 - 普通HTTP请求：本地代理解析后通过"上游代理"转发。
 - HTTPS请求：客户端发 CONNECT，本地代理让上游代理建立 TCP 隧道，
-  之后两端双向转发原始字节——流量由目标站点 TLS 端到端加密，
+  之后两端双向转发原始字节，流量由目标站点 TLS 端到端加密，
   上游代理和本地代理都看不到明文，即"加密访问"。
 - 上游代理可选 http / https / socks5 / ss / vmess / vless / trojan；
   其中加密协议（ss/vmess/vless/trojan）通过统一入口 connect_proxy 建立
@@ -190,7 +190,7 @@ class SystemProxyManager:
         """上次异常退出留下的接管标记：认出来就恢复，返回一句给用户看的话。
 
         为什么必须有：进程被强杀（任务管理器结束、断电、蓝屏）时 atexit 不会跑，
-        注册表里留着 `127.0.0.1:8888`，而那个端口已经没人监听 —— 浏览器报
+        注册表里留着 `127.0.0.1:8888`，而那个端口已经没人监听，浏览器报
         「代理服务器拒绝连接」，用户以为整个网络坏了，却找不到是谁改的。
         """
         state = fileio.read_json(self.STATE_FILE, None)
@@ -214,7 +214,7 @@ class SystemProxyManager:
 
         为什么必须有：关机 / 重启时进程是被系统结束的，atexit 不会跑，注册表里
         还留着 `127.0.0.1:8888` 而那个端口没人监听。用户第二天开机就是「上不了网」，
-        还得先把这个程序打开才恢复——这不合理，网络不该依赖某个程序被记得启动。
+        还得先把这个程序打开才恢复，这不合理，网络不该依赖某个程序被记得启动。
         """
         import sys
         import winreg
@@ -289,7 +289,7 @@ class SystemProxyManager:
             return None                      # 端口活着：说明程序在跑，不能动
         except Exception:
             pass
-        # 端口死了而代理还指着它 —— 这就是「重启后上不了网」的现场
+        # 端口死了而代理还指着它，这就是「重启后上不了网」的现场
         state = fileio.read_json(self.STATE_FILE, None)
         if isinstance(state, dict) and isinstance(state.get("backup"), dict):
             self._backup = state["backup"]
@@ -399,7 +399,7 @@ class RuleEngine:
         # 旧逻辑是「未知域名一律走代理」。国内长尾域名（政务/银行/学校/地方门户/
         # 小程序接口）永远列不全，于是开着智能模式访问国内站点也要先出国绕一圈：
         # 上游抖动时逐个白等超时，用户看到的就是「国内网断了」。方向必须是
-        # 默认直连——境外高频站点是有限集，可以维护；国内长尾无法穷举。
+        # 默认直连，境外高频站点是有限集，可以维护；国内长尾无法穷举。
         if self._matches(host, self._direct):
             return "direct"
         if self._matches(host, self._proxy):
@@ -704,7 +704,7 @@ class ProxyRotator:
     def report_fail(self, proxy: Dict):
         """出口建隧道失败。
 
-        以前这里「不修改验证结果、锁定时不切换」——两条加在一起就是死锁：
+        以前这里「不修改验证结果、锁定时不切换」，两条加在一起就是死锁：
         锁定到一个已经死掉的节点后，浏览器每个 HTTPS 请求都 502
         （Chrome/Edge 显示 ERR_TUNNEL_CONNECTION_FAILED），而界面仍然写着
         「可用 6 · 已锁定」，用户完全没有别的路可走。
@@ -862,7 +862,7 @@ class LocalProxyServer:
         # 外接内核（sing-box）：设了它，所有出站走内核 socks 口，协议覆盖交给内核
         self.engine_addr: Optional[Tuple[str, int]] = None
         # 站点级失败上报：某个域名在当前出口上连续打不开时通知上层自动换出口。
-        # 只上报、不在这里做网络动作——代理线程绝不能被一次重选拖住。
+        # 只上报、不在这里做网络动作，代理线程绝不能被一次重选拖住。
         self.on_egress_fail: Optional[Callable[[str], None]] = None
         self._heal_marks: Dict[str, float] = {}
         self._heal_lock = threading.Lock()
@@ -972,7 +972,7 @@ class LocalProxyServer:
 
         这里刻意保持最小：节点池、订阅地址、Top5、自检清单全部归 Web 控制台
         （`/ui`）一处维护。以前这份页面自己又拼了一套订阅链接和推荐列表，
-        端口号写死、结论各写一遍，是第二个真相源——删掉重复，只留指路。
+        端口号写死、结论各写一遍，是第二个真相源，删掉重复，只留指路。
         """
         up = None
         if self.rotator:
@@ -1128,7 +1128,7 @@ class LocalProxyServer:
                 c_url = urlsplit(target)
                 c_path = c_url.path if "://" in target else target.split("?")[0]
                 # 直接输 127.0.0.1:8888 就该见到控制台：根路径、首页与三件静态
-                # 资源同样归控制台。但只认「发给我们的」请求——经我们代理出去的
+                # 资源同样归控制台。但只认「发给我们的」请求，经我们代理出去的
                 # 站点，其 Host 是远端域名，绝不能被截成控制台首页。
                 _is_console_path = _console_path_of(target, self) is not None
                 if c_path == "/console" or c_path.rstrip("/") == "/ui":
@@ -1334,7 +1334,7 @@ class LocalProxyServer:
                     return
                 ok = None
                 # 全局加密模式：多试几个节点（用户要的就是「一定走加密出口」）。
-                # 智能模式：只试一个，失败立刻直连回退——5 个串行超时等于让浏览器
+                # 智能模式：只试一个，失败立刻直连回退，5 个串行超时等于让浏览器
                 # 先超时，用户看到的是「网页打不开」。
                 max_retries = 5 if self.privacy_mode == "encrypt-all" else 1
                 tried_ips = set()

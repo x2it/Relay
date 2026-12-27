@@ -106,7 +106,7 @@ def test_conf_rows_are_domains_not_actions():
     """配置页一级行只放配置域：动作型入口（与首页工具栏同名的命令）只能出现在一处。
 
     v3.3.3 前「订阅导入」同时出现在首页工具栏与配置页第一级，两处都调
-    _on_import_subscription，点进去是同一个对话框 —— 同一动作两个一级入口，
+    _on_import_subscription，点进去是同一个对话框，同一动作两个一级入口，
     违反「配置页每行是一个配置域」的契约。
     """
     src = _read("main_window.py")

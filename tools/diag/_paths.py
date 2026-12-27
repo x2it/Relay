@@ -2,7 +2,7 @@
 """诊断脚本的可移植路径解析。
 
 背景：这些脚本原本硬编码了沙箱绝对路径（/workspace/relay、/root/.codebuddy/...），
-换一台机器就跑不起来——而本项目的交付对象恰恰是「另一个环境里的 PC 端智能体」。
+换一台机器就跑不起来，而本项目的交付对象恰恰是「另一个环境里的 PC 端智能体」。
 所以路径必须自解析：脚本位置 → 项目根 → 订阅/内核二进制。
 
 约定：
@@ -38,7 +38,7 @@ def find_subscription() -> str | None:
     if cand.exists():
         return str(cand)
     # 沙箱兜底：扫 ~/.codebuddy/artifact 下的 e2e 快照（会话目录名是随机 UUID，
-    # 不能硬编码——换一台机器必然失效）。仅取第一个命中项。
+    # 不能硬编码，换一台机器必然失效）。仅取第一个命中项。
     import glob as _glob
     for pat in ("/root/.codebuddy/artifact/*/e2e/sub_clash.yaml",
                 "~/.codebuddy/artifact/*/e2e/sub_clash.yaml"):

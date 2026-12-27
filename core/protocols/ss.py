@@ -193,7 +193,7 @@ class AEADStream(CipherStream):
         """解码「一个」AEAD chunk 并追加到明文缓冲。返回是否成功。
 
         成功含义是「拿到了一个完整 chunk」或「确实没数据了（EOF/超时）」，
-        调用方据此决定是否继续等待——绝不能因为明文不足 n 字节就一直阻塞。
+        调用方据此决定是否继续等待，绝不能因为明文不足 n 字节就一直阻塞。
         """
         if self._dec_key is None:
             salt = self._recv_cipher(self._salt_len)

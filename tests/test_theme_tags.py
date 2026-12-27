@@ -44,7 +44,7 @@ def test_web_light_theme_declares_every_color_token():
 
     颜色令牌的唯一真相是 assets/design/tokens.json（docs/04 §3.1），
     生成的 tokens.css 里深浅两套必须一一对应。所以校验源头，
-    而不是校验某一份生成产物——源头错了，产物必然跟着错。
+    而不是校验某一份生成产物，源头错了，产物必然跟着错。
     """
     import json
     from pathlib import Path

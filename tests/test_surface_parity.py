@@ -150,7 +150,7 @@ def test_console_server_implements_patch():
     """独立控制台必须实现 PATCH / PUT。
 
     BaseHTTPRequestHandler 对没写 do_* 的方法一律 501，而网页「编辑订阅」
-    「编辑公开源」发的正是 PATCH —— 少了它，界面上点保存就是 501，
+    「编辑公开源」发的正是 PATCH，少了它，界面上点保存就是 501，
     桌面端因为走 local_proxy 转发反而看不出问题。
     """
     src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),

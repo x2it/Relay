@@ -14,7 +14,7 @@ import org.junit.Test
  * TUN 组包语义回归。
  *
  * 这里每一条都对应一次真机上的「连上就断网」，断言的是**生成出来的 JSON**，
- * 不是源码里有没有某个字符串——改坏了立刻红，不会等到用户装包才发现。
+ * 不是源码里有没有某个字符串，改坏了立刻红，不会等到用户装包才发现。
  */
 class FleetConfigTest {
 
@@ -144,7 +144,7 @@ class FleetConfigTest {
     }
 
     @Test
-    fun `出口是选择器 —— 换节点不需要重建配置`() {
+    fun `出口是选择器，换节点不需要重建配置`() {
         val o = cfg(count = 3, vpnIndex = 1)
         val outs = o.getJSONArray("outbounds")
         val sel = (0 until outs.length())

@@ -2,7 +2,7 @@
 """智能分流的方向：默认直连，只有境外才出国；两条路互为兜底。
 
 钉住三件事：
-1. 国内域名（含长尾、政务、小程序接口）在 smart 模式下判直连——不能出国。
+1. 国内域名（含长尾、政务、小程序接口）在 smart 模式下判直连，不能出国。
 2. 境外高频站点判代理。
 3. 端到端：smart 模式且**没有任何上游节点**时，访问本机 HTTP 服务依然成功。
    这正是「开着智能、国内却像断网」的反面：国内流量不依赖节点。
@@ -44,7 +44,7 @@ def test_user_lists_win_over_builtin():
 
 
 def test_unknown_domain_defaults_direct():
-    """未收录的域名默认直连——国内长尾无穷，默认出国必然把国内站送出去。"""
+    """未收录的域名默认直连，国内长尾无穷，默认出国必然把国内站送出去。"""
     assert routes.is_overseas("some-random-site-2026.example") is False
     assert RuleEngine(mode="smart").decide("some-random-site-2026.example") == "direct"
 

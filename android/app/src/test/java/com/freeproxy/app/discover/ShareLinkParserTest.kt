@@ -12,7 +12,7 @@ import org.junit.Test
  *
  * 背景：订阅文本里的 vless:// 节点经 ShareLinkParser 入库，
  * 其 configJson 必须与 SingBoxManager.buildVless 读取的键
- * （reality / publicKey / shortId）严格对齐——丢一段 Reality 参数，
+ * （reality / publicKey / shortId）严格对齐，丢一段 Reality 参数，
  * 付费节点就会全部 TLS 握手失败，表现是「可用 0、连上没流量」。
  */
 class ShareLinkParserTest {

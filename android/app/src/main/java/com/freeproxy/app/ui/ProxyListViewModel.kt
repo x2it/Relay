@@ -243,7 +243,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
      * 筛选语义：**组内并集（OR），组间交集（AND）**。
      *   - 状态组（可用/仅 HTTP/未检测）：勾选多个＝满足任一状态即显示；
      *   - 站点组（Google/GitHub/Facebook）：勾选多个＝**任一站点可达**即显示
-    *     （能力位并集）——「能开 Google 或 GitHub 的节点」，而不是要求
+    *     （能力位并集），「能开 Google 或 GitHub 的节点」，而不是要求
      *     同一节点三站全通（AND 语义勾选多站必得 0 条，是筛选失效的根因）；
      *   - 状态组与站点组之间：同时勾选＝既满足状态又满足站点。
      */
@@ -277,7 +277,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
             compareByDescending<ProxyInfo> { (it.workCount + it.failCount) > 0 }
                 .thenByDescending { compositeScore(it) }
         // 缺数据垫底；同值按地址兜底。没有兜底时同值行的相对顺序来自数据库
-        // 返回顺序，用户点排序会看到「列表没动」——那是稳定排序，不是没生效，
+        // 返回顺序，用户点排序会看到「列表没动」，那是稳定排序，不是没生效，
         // 但观感就是失败，所以一律给确定的次序。
         SortKey.LATENCY ->
             compareBy<ProxyInfo> { it.latencyMs == null }
@@ -391,7 +391,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * 选中节点。若当前锁在别的节点上，用户的这次显式选择视为「换出口」意图：
-     * 解除锁定再选中——否则会出现「点了别的节点、连上还是原来那个」的假操作。
+     * 解除锁定再选中，否则会出现「点了别的节点、连上还是原来那个」的假操作。
      */
     fun selectProxy(p: ProxyInfo) = guarded("选中节点") {
         val locked = lockedId.value
@@ -608,7 +608,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                         testing.update { it + p.id }
                         try {
                             // validate 内置探测硬超时（不含内核锁排队时间），
-                            // 超时/网络异常一律转 ValResult 返回，此处必然拿到结果并写回——
+                            // 超时/网络异常一律转 ValResult 返回，此处必然拿到结果并写回，
                             // 不再外层包 withTimeout（那会把内核排队时间计入超时，
                             // 并把写回一起吞掉，导致付费节点全被判「未检测/不可用」）。
                             var r = validationTester.validate(p, levels, timeout)

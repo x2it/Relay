@@ -134,7 +134,7 @@ data class ProxyInfo(
 
     /**
      * 是否可尝试连接。
-     * 奥卡姆剃刀：用户已选中的代理视为可用——选择即意图，不再用历史失败次数拦截；
+     * 奥卡姆剃刀：用户已选中的代理视为可用，选择即意图，不再用历史失败次数拦截；
      * 未选中的代理按失败次数做弱过滤，阈值就是设置里的「最大失败次数」。
      *
      * 以前这里写死 5：用户把「最大失败次数」改成 8，选路按 8 走、这一层仍按 5 拦，
@@ -158,7 +158,7 @@ data class ProxyInfo(
      */
     fun tunnelReady(): Boolean = lastChecked > 0 && httpsTunnel && workCount > 0
 
-    /** 仅 HTTP：能连、能代理明文 http，但建不了 HTTPS 隧道 —— 浏览器用不了。 */
+    /** 仅 HTTP：能连、能代理明文 http，但建不了 HTTPS 隧道，浏览器用不了。 */
     fun httpOnly(): Boolean = lastChecked > 0 && !httpsTunnel && workCount > 0
 }
 

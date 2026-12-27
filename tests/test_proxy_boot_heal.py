@@ -73,7 +73,7 @@ def test_never_kill_by_stale_pid_record():
 def test_window_match_requires_our_image():
     """标题撞车不许当真：解压出来的「Relay-win64」文件夹窗口、标题里带 Relay 的
     浏览器标签页都会命中标题匹配。拿这个 pid 去 taskkill，掉的就是 explorer.exe
-    ——用户看到的就是「第一次运行桌面黑了，重启 explorer 才好」。"""
+   ，用户看到的就是「第一次运行桌面黑了，重启 explorer 才好」。"""
     src = _read("main.py")
     body = src.split("def _find_app_window", 1)[1].split("_SHOW_EVENT_NAME", 1)[0]
     assert "_is_our_process(_window_pid(h))" in body, \

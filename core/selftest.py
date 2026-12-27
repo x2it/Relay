@@ -78,7 +78,7 @@ def run(nodes_path: str = "", port: int = 0, targets=None, timeout: int = 35,
         quiet: bool = False) -> Dict[str, Any]:
     """跑一次自检，返回结构化报告（同时打印到 stdout）。
 
-    按选路口径依次试最多 8 个候选节点，第一个能真正转发的就用——和界面上"自动选路"一致，
+    按选路口径依次试最多 8 个候选节点，第一个能真正转发的就用，和界面上"自动选路"一致，
     避免随机撞上一个死节点就判整机不可用。
     """
     say = (lambda *a: None) if quiet else print

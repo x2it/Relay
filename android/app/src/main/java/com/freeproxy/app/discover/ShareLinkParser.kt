@@ -152,7 +152,7 @@ object ShareLinkParser {
         val sni = q["sni"] ?: q["peer"] ?: host
         val net = q["type"] ?: "tcp"
         // Reality 参数（?security=reality&pbk=...&sid=...）：
-        // 必须落到 configJson 的 reality/publicKey/shortId 三把键——
+        // 必须落到 configJson 的 reality/publicKey/shortId 三把键，
         // SingBoxManager.buildVless 就读这三把键，丢了节点 TLS 握手必败
         val reality = security.equals("reality", true) || !q["pbk"].isNullOrBlank()
 
@@ -299,7 +299,7 @@ object ShareLinkParser {
 
     /**
      * percent 解码，**保留字面 '+'**。
-     * 分享链接查询串遵循 RFC 3986，'+' 是普通字符——Reality 公钥/shortId/密码
+     * 分享链接查询串遵循 RFC 3986，'+' 是普通字符，Reality 公钥/shortId/密码
      * 的 base64 里满是 '+'，不能按表单编码（URLDecoder 默认）把它解成空格，
      * 否则密钥直接损坏、握手必败。
      */

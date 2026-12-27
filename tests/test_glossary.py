@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 """术语守卫：同一概念只许一个叫法，禁词出现即失败。
 
-为什么要有这个文件：`docs/03-视觉与文案.md` §4 的术语表原来只是文档，
-改文案时谁也不会回头读它——于是同一件事在桌面叫「本机代理」、Android 叫
+职责
+改文案时谁也不会回头读它，于是同一件事在桌面叫「本机代理」、Android 叫
 「本地代理」，状态栏叫「上游」、帮助里叫「出口」。「模式」更是被三个不同
 开关共用（分流 / 隐私 / 选路），用户看着顶栏的「模式 [智能]」根本不知道
 是哪一层的意思。
 
-这里把口径变成断言：改代码的人只要写了禁词，跑测试就红。规则只有两条——
+这里把口径变成断言：改代码的人只要写了禁词，跑测试就红。规则只有两条，
 禁词不许出现在**用户可见字符串**里；规范词必须在文档里写明。
 """
 from __future__ import annotations
@@ -137,7 +137,7 @@ def test_same_action_same_verb_across_surfaces():
 
 
 def test_split_mode_has_four_surface_entry():
-    """分流模式原本只有桌面顶栏有，CLI/Web/MCP 无从设置——能力面必须补齐。"""
+    """分流模式原本只有桌面顶栏有，CLI/Web/MCP 无从设置，能力面必须补齐。"""
     src = open(os.path.join(ROOT, "console/plugins/settings.py"), encoding="utf-8").read()
     assert 'id="relay.route"' in src
     assert 'id="relay.route.set"' in src

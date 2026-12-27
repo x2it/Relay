@@ -13,7 +13,7 @@
 当前版本：`SCHEMA = 3`
 - v1 → v2：节点补 `tier`（历史值 `free`/`paid`）、订阅源补 `enabled`/`tier`、
   运行态补 `selection`/`privacy_mode`/`ttls`。
-- v2 → v3：`tier` 措辞归一 —— 旧值 `paid` 改写为 `own`（自备订阅），
+- v2 → v3：`tier` 措辞归一，旧值 `paid` 改写为 `own`（自备订阅），
   对外不再出现"付费"相关表述；只改值不改结构，幂等可重跑。
 """
 from __future__ import annotations

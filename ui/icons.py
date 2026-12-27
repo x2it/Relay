@@ -3,7 +3,7 @@
 
 图标源：assets/icons/*.svg（24 网格 / 1.75 描边 / 圆角端点）。
 桌面端把同一批 svg 渲染成 PNG 缓存（16/20/24 三档），Web 用 sprite，
-Android 用 VectorDrawable——四端共用一套图形（docs/04 §3.2）。
+Android 用 VectorDrawable，四端共用一套图形（docs/04 §3.2）。
 
 用法：
     from ui.icons import icon

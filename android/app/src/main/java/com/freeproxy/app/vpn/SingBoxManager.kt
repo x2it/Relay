@@ -45,7 +45,7 @@ import java.net.Socket
  * 每个节点有一个独立的 mixed 入站端口（21001..）和 route 规则，VPN 主入站
  * 固定 127.0.0.1:2080（final 指向当前选中节点）。
  *
- * 这样「找可用」与「VPN 连接」彻底隔离：探测不会切换/重启内核，
+ * 这样「找可用」与「VPN 连接」完全隔离：探测不会切换/重启内核，
  * 不会把用户正在使用的 VPN 出口切走，且所有节点可真正并发探测。
  */
 object SingBoxManager {
@@ -60,7 +60,7 @@ object SingBoxManager {
     /**
      * TUN MTU。1400 而不是 1500：SS/VLESS 封装还要占 40~80 字节，
      * 1500 的包封装后必然超过物理链路 MTU，只能靠 IP 分片出境，
-     * 而境外路径上分片被丢是常态——症状正是「小请求通、大响应卡住」。
+     * 而境外路径上分片被丢是常态，症状正是「小请求通、大响应卡住」。
      */
     const val TUN_MTU = 1400
     const val PROBE_PORT_BASE = 21000
@@ -116,7 +116,7 @@ object SingBoxManager {
      *
      * 存在的理由：VPN 连接时**不能**把 fleet 缩成 1 个节点。
      * 旧实现 startVpn 调 ensureRunning(单节点)，内核被重载成「只有 VPN 那个节点」，
-     * 用户随后一按「验证」/「测速」又重载一次——每一次重载都会让内核关闭并重建
+     * 用户随后一按「验证」/「测速」又重载一次，每一次重载都会让内核关闭并重建
      * tun inbound，而重建时 App 交出去的还是那个已经失效的旧 fd，
      * 结果是「显示已连接、整机断网」。这里保留 fleet，让重载只发生在
      * 节点集合真的变化时，并且永远保住正在使用的出口节点。
@@ -153,7 +153,7 @@ object SingBoxManager {
      *
      * 探测必须用 null 判断「这个节点压根没进内核」，而不是回退到 2080：
      * 回退 2080 测的是当前 VPN 出口，出口坏了所有节点一起判死，
-     * 出口好了所有节点一起判活 —— 两种结论都是假的。
+     * 出口好了所有节点一起判活，两种结论都是假的。
      */
     fun probePortOrNull(p: ProxyInfo): Int? = probePorts[p.id]
 
@@ -224,7 +224,7 @@ object SingBoxManager {
      * 进程启动即初始化内核并落一份环境快照。
      *
      * 目的：让诊断报告**永远有内容**。v3.3.21 的真机报告里
-     * 「内核: (未初始化) / 内核日志未初始化 / App 运行日志: (无)」——
+     * 「内核: (未初始化) / 内核日志未初始化 / App 运行日志: (无)」，
      * 三项全空，等于没有任何可分析的信息。原因是 App 日志只在内存里，
      * 进程一重启就丢；内核 setup 只在真正连接时才发生。
      * 这里把 setup 提前到进程启动，并把环境信息写进日志文件。
@@ -417,7 +417,7 @@ object SingBoxManager {
         // 指纹只描述「这份配置的语义」，不含顺序、不含出口下标。
         //
         // 3.7.5 的真机日志：2 分钟里 TUN 被重建 7 次，其中最后 4 次 fleet 大小与
-        // vpnIndex 完全相同——差别只在顺序。而指纹是按下标拼的，顺序一变就判「配置变了」，
+        // vpnIndex 完全相同，差别只在顺序。而指纹是按下标拼的，顺序一变就判「配置变了」，
         // 于是整份配置重载、TUN 重建、所有在途连接当场断。用户看到的就是「一直脱机」。
         // 现在：fleet 取排序后的集合，出口由 selector 承担（换出口不再改配置），
         // 于是「同一批节点」永远命中同一份配置，绝不会因为重新排序而重建。
@@ -443,7 +443,7 @@ object SingBoxManager {
             ensureSetup(appContext)
             // 注意：这里**不再清空**内核日志。
             // 旧实现每次 reload 都 writeText("")，结果「找可用」分 5 批跑，
-            // 前 4 批的内核报错全被抹掉，最后只剩最后一批——而那批恰好是
+            // 前 4 批的内核报错全被抹掉，最后只剩最后一批，而那批恰好是
             // 失败证据最少的一批。清空一次即可，保留全部历史证据。
             val config = buildFleetConfig(fleet, vpnIndex)
                 ?: error("无法生成 sing-box 配置（缺少必要字段）")
@@ -617,7 +617,7 @@ object SingBoxManager {
      * 配置生成本体（纯函数）。
      *
      * tunActive 显式传进来而不是在函数里读 ProxyVpnService.instance：
-     * 这样才能在 JVM 单元测试里直接生成配置并断言规则顺序——
+     * 这样才能在 JVM 单元测试里直接生成配置并断言规则顺序，
      * 3.7.2 之前「嗅探缺失导致整机断网」这类错误，只要有这层断言就进不了包。
      */
     internal fun buildFleetConfig(
@@ -633,14 +633,14 @@ object SingBoxManager {
 
         // TUN 入站：交给 sing-box 内核（gvisor 栈）直接处理 IP 包。
         //
-        // 这里以前没有 TUN 入站——VPN 抓到的包由 App 自己写的用户态 TCP 栈
+        // 这里以前没有 TUN 入站，VPN 抓到的包由 App 自己写的用户态 TCP 栈
         // （ProxyVpnService.Tunnel）解析、再转成到 127.0.0.1:2080 的普通连接。
         // 那条路上小响应（一个 HTTP 200）能过，TLS 握手和多段资源（证书链、
         // 整页资源、视频分片）过不去：浏览器 ERR_CONNECTION_TIMED_OUT、
         // YouTube「你没有联网」，而隧道状态显示「已连接、有流量」。
         // 官方客户端能用、PC 端能用，正是因为它们都不经过这段手写栈。
         //
-        // auto_route=true：与官方 SFA / Hiddify 一致——由内核算出地址、MTU、DNS 与路由，
+        // auto_route=true：与官方 SFA / Hiddify 一致，由内核算出地址、MTU、DNS 与路由，
         // 再经 PlatformInterface.openTun(TunOptions) 交给宿主，宿主按内核给的值建
         // VpnService。隧道参数从此只有一份来源（配置），宿主不再硬编码另一份，
         // 两边不一致导致「隧道显示在看、包不进来」这一类问题从根上消除。
@@ -707,7 +707,7 @@ object SingBoxManager {
         if (tunActive) {
             // 先嗅探出协议，hijack-dns 才认得「这是 DNS 查询」。
             // 少了嗅探，发往 10.0.2.1:53 的查询会被当成普通 UDP 交给节点，
-            // 而 10.0.2.1 是隧道内地址、节点侧根本不存在 —— 结果是所有域名
+            // 而 10.0.2.1 是隧道内地址、节点侧根本不存在，结果是所有域名
             // 解析失败：Chrome 报 DNS_PROBE_FINISHED_NO_INTERNET，所有 App 打不开。
             // IPv6：TUN 只挂 v4 地址，v6 包进来没有出口。必须显式「拒绝」，
             // 不能让它落进黑洞：黑洞会让浏览器一直等，直到超时才回落；
@@ -741,7 +741,7 @@ object SingBoxManager {
         // 智能路由：国内域名/IP 直接出去，海外走节点。
         //
         // 这是「连上之后连国内网站都打不开」的根治：3.7.2 为了压住投毒，
-        // 把 SMART 做成了「全量走节点」——名字叫智能，行为是全局。
+        // 把 SMART 做成了「全量走节点」，名字叫智能，行为是全局。
         // 国内站在境外节点回源，大量站点直接 RST 或慢到超时；
         // 再叠加国内域名被境外 DoH 解析，拿到的是给境外用户排的 CDN 节点。
         // 现在按 geosite-cn（域名）与 geoip-cn（地址）在内核里分流，
@@ -811,7 +811,7 @@ object SingBoxManager {
                     val servers = JSONArray()
                     // 关键：以前是 {"type":"local"}，走 Android 系统解析器。
                     // 系统解析器在 VPN 起来后把查询发进 TUN，再回到 App 的 DoH 线程，
-                    // 而那条 DoH 又要解析 dns.google —— 自举成环，日志里满屏
+                    // 而那条 DoH 又要解析 dns.google，自举成环，日志里满屏
                     // 「inbound connection to dns.google:443 / operation was canceled」。
                     // 现在直接让内核通过节点去做 DNS：查询经加密隧道出境，
                     // 既不经过国内 DNS（无污染），也不需要先解析 DNS 服务器域名。
@@ -820,7 +820,7 @@ object SingBoxManager {
                     servers.put(JSONObject().put("type", "local").put("tag", "dns-local"))
                     if (splitReady) {
                         // 国内 DNS：直连阿里 223.5.5.5，不经节点。
-                        // 国内域名必须由国内解析器回答——境外 DoH 对国内域名给的是
+                        // 国内域名必须由国内解析器回答，境外 DoH 对国内域名给的是
                         // 境外就近的 CDN，回连慢、部分站点直接拒绝境外来源。
                         servers.put(
                             JSONObject()
@@ -866,7 +866,7 @@ object SingBoxManager {
                         //
                         // 为什么必须这样：真解析模式下，每个域名都要等一次「经节点出境
                         // 再回来的 DoH 往返」才拿到地址。节点一侧 443/DoH 被限速、被干扰、
-                        // 或者抖动时，所有域名一起解析失败 —— 表现不是「某个站打不开」，
+                        // 或者抖动时，所有域名一起解析失败，表现不是「某个站打不开」，
                         // 而是整机脱机、Android 连「网络可用」探测都过不去。
                         // fake-ip 让域名立刻换成一个假地址回给应用，真实解析推迟到真正拨号
                         // 那一刻（由 default_domain_resolver 经节点做），浏览器不再被 DNS 卡住。
@@ -883,7 +883,7 @@ object SingBoxManager {
                     put("servers", servers)
                     if (splitReady) {
                         // ① 国内域名由国内解析器真解析（拿本地 CDN，回连快）。
-                        // ② 其余 A/AAAA 立刻给假地址——这是 fake-ip 的正确挂法：
+                        // ② 其余 A/AAAA 立刻给假地址，这是 fake-ip 的正确挂法：
                         //    sing-box 不允许把 fakeip 设成 default 服务器，只能放进规则。
                         put(
                             "rules", JSONArray()
@@ -1178,7 +1178,7 @@ object SingBoxManager {
          * - index 必须能在内核自己的接口列表（getInterfaces）里按 index 找到。
          *
          * 因此：**取不到 index 就绝不能传 -1**（宁可保持内核原值），
-         * 且必须排除 VPN 网络——我们自己的 TUN 在 Java 层查不到 index，
+         * 且必须排除 VPN 网络，我们自己的 TUN 在 Java 层查不到 index，
          * 传下去就等于把内核出站整体停掉（真机症状：L1 通但 L2/L3 全灭、
          * 连上 VPN 后 DNS 全部解析失败）。
          * 这里对齐 SFA（sing-box-for-android）的 DefaultNetworkMonitor：
@@ -1205,7 +1205,7 @@ object SingBoxManager {
          * 为什么必须给一个非 -1 的值：sing-box v1.14 的
          * `updateDefaultInterface(..., index=-1)` 会把内核的 defaultInterface 置 nil，
          * 随后 `dispatchInterfaceUpdateLocked` 打 "missing default interface"
-         * 并 **NetworkPause() 暂停全部出站**——这正是真机上
+         * 并 **NetworkPause() 暂停全部出站**，这正是真机上
          * 「L1 通（Java 直连）但 L2/L3 全灭、连上 VPN 后 DNS 全解析失败」的直接原因。
          * 合成值只要 getInterfaces() 用同一规则产出，就一定能被内核按 index 找到。
          */
@@ -1282,7 +1282,7 @@ object SingBoxManager {
                     // 关键：Go 侧 NetworkInterfaces() 用 netip.MustParsePrefix 解析每个地址。
                     // 传纯 IP（无 /prefixlen）会直接触发 Go panic → 整个 APP 闪退。
                     // 与 SFA 的 InterfaceAddress.toPrefix() 一致，必须传 CIDR。
-                    // Java 层拿不到地址时用 LinkProperties 的地址兜底——
+                    // Java 层拿不到地址时用 LinkProperties 的地址兜底，
                     // 接口列表里没有地址，出站绑定同样会失败。
                     setAddresses(StringListIterator(addressCidrs(ji, lp)))
                     setDNSServer(StringListIterator(
@@ -1339,7 +1339,7 @@ object SingBoxManager {
          * 与 SFA 一致：Android Q+ 直接问系统要这个连接的属主 uid。
          * 关键是**查不到就返回空 owner，绝不能抛异常**：
          * 抛异常时 sing-box 每次连接都会打一条 "failed to search process" 错误，
-         * 日志被刷满且掩盖真正的错误；返回空 owner 只是「没有进程信息」。
+         * 日志被刷满且掩盖真实的错误；返回空 owner 只是「没有进程信息」。
          */
         override fun findConnectionOwner(
             ipProtocol: Int,

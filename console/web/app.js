@@ -4,7 +4,7 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 
-/* 界面状态记忆：与桌面 core/session.py 同一契约——改了就记住，不用再点保存。
+/* 界面状态记忆：与桌面 core/session.py 同一契约，改了就记住，不用再点保存。
    视图走地址栏 hash（可分享、可收藏）；筛选与排序存 localStorage。 */
 const UI_KEY = 'relay-ui';
 const UI_SORTS = ['score', 'latency', 'speed', 'proto', 'country'];
@@ -258,9 +258,9 @@ function requestCredential() {
   return gatePromise;
 }
 
-// 错误信封有两种：/ui/api/* 走 {error:"code", detail:"人话"}，
+// 错误信封有两种：/ui/api/* 走 {error:"code", detail:"白话"}，
 // /ui/api/v1/* 走 {error:{code,message,detail}}。后者以前只读 data.detail，
-// 于是 409 的用户提示变成干巴巴的「HTTP 409」——机器码当成人话丢给用户。
+// 于是 409 的用户提示变成干巴巴的「HTTP 409」，机器码当成白话丢给用户。
 function errorText(data, status) {
   if (data && data.error && typeof data.error === 'object') {
     const e = data.error;
@@ -642,7 +642,7 @@ function loadQr() {
   const box = $('#qrBox');
   box.innerHTML = '<span class="empty">生成中…</span>';
   // 先确认「手机到底能不能连上」再决定画不画码：地址是 127.0.0.1 时，
-  // 画一个再漂亮的二维码手机也只会打不开——那不是能力，是假象。
+  // 画一个再漂亮的二维码手机也只会打不开，那不是能力，是假象。
   fetch(withToken('/ui/api/sub/url?' + qs)).then(r => r.json()).then(ep => {
     if (!ep.scan_ok) {
       box.innerHTML = '<span class="empty">手机暂时连不上<br>先点右侧「开启手机访问」</span>';
@@ -658,7 +658,7 @@ function loadQr() {
   loadQrState(params);
 }
 
-/* 二维码里写的是哪个地址、手机到底能不能连上——必须如实说 */
+/* 二维码里写的是哪个地址、手机到底能不能连上，必须如实说 */
 async function loadQrState(params) {
   const badge = $('#qrScanBadge');
   const hint = $('#qrScanHint');
@@ -905,7 +905,7 @@ function bindSourceActions() {
 
 /* ---------------- 对外供应：把节点池当订阅给出去 ---------------- */
 /* 与控制台口令分开的一把钥匙：链接外泄只换钥匙，不用改口令。
-   没开或没钥匙时不摆一条「看起来能用」的地址——那是假能力。 */
+   没开或没钥匙时不摆一条「看起来能用」的地址，那是假能力。 */
 async function loadShare() {
   const box = $('#shareBody');
   try {
@@ -926,7 +926,7 @@ async function loadShare() {
     box.innerHTML = rows + `
       <p class="share-foot">${d.reachable
         ? `地址用的是本机局域网 IP（${esc(d.host)}:${d.port}），同一网络里的设备可直接订阅`
-        : '当前只监听本机，外部设备连不上——先在「设置」里开启局域网监听'}</p>
+        : '当前只监听本机，外部设备连不上，先在「设置」里开启局域网监听'}</p>
       <p class="share-foot">被取用 <b>${st.hits || 0}</b> 次${st.last_at ? `，最近 ${esc(st.last_at)}` : ''}${st.last_client ? `（${esc(st.last_client)}）` : ''}</p>`;
   } catch (e) {
     box.innerHTML = `<div class="src-empty">${esc(e.message)}</div>`;

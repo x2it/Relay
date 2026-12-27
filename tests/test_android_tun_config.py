@@ -104,7 +104,7 @@ def test_no_kernel_reload_while_connected():
     """连接中禁止重载内核。
 
     真机 3.7.3 日志：4 分钟重载 62 次，每次重载都关闭并重建 tun inbound，
-    所有在途连接当场断掉 —— 用户看到的就是「一连上就断网」。
+    所有在途连接当场断掉，用户看到的就是「一连上就断网」。
     """
     src = _read(VPN, "SingBoxManager.kt")
     assert "allowVpnReload" in src
@@ -168,7 +168,7 @@ def test_exit_is_selector_not_index():
     """出口必须是 selector：换节点只改指向，不重建配置。
 
     3.7.5 真机：2 分钟里 TUN 被重建 7 次，最后 4 次 fleet 与 vpnIndex 完全相同，
-    差别只在顺序 —— 指纹按下标拼，顺序一变就整份重载、TUN 重建，
+    差别只在顺序，指纹按下标拼，顺序一变就整份重载、TUN 重建，
     在途连接全部断掉，用户看到的是一直播报「脱机」。
     """
     src = _read(VPN, "SingBoxManager.kt")

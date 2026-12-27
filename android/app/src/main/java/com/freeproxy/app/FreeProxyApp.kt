@@ -37,7 +37,7 @@ class FreeProxyApp : Application() {
 
     /**
      * 加密节点内核保障：轻量投影（UI 列表流，无 configJson）拿去启动 sing-box
-     * 会丢 Reality/UUID/传输层参数导致连接失败——统一在入口补全完整实体再启动。
+     * 会丢 Reality/UUID/传输层参数导致连接失败，统一在入口补全完整实体再启动。
      * 15 秒超时兜底：sing-box 内部偶发卡死时不让扫描整体冻结。
      */
     private suspend fun ensureKernel(p: com.freeproxy.app.data.model.ProxyInfo): Boolean {
@@ -88,8 +88,8 @@ class FreeProxyApp : Application() {
     /**
      * 安装崩溃守卫：把未捕获异常写入本地文件后再交给系统默认处理。
      *
-     * 只记录、不吞掉 —— 崩溃仍然照常发生（不掩盖问题），
-     * 但用户可以在「设置 · 崩溃日志」里看到真正的堆栈，便于反馈与修复。
+     * 只记录、不吞掉，崩溃仍然照常发生（不掩盖问题），
+     * 但用户可以在「设置 · 崩溃日志」里看到真实的堆栈，便于反馈与修复。
      */
     private fun installCrashGuard() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()

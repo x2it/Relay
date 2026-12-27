@@ -60,7 +60,7 @@ class LocalHttpProxyServer(
      * 上游连接/读超时：设置项「连接超时」的消费点。
      *
      * 代理请求是高频路径，不能每来一个请求就去读一次 DataStore，
-     * 所以值缓存 30 秒——用户改完设置最多半分钟后生效，开销可忽略。
+     * 所以值缓存 30 秒，用户改完设置最多半分钟后生效，开销可忽略。
      */
     @Volatile private var cachedTimeout: Int = 0
     @Volatile private var cachedAt: Long = 0L

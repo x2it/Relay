@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """接口面冒烟：所有不带路径参数的 GET 接口都不许返 5xx / 401。
 
-为什么值得一条测试：插件里的校验失败如果没转成可读响应，就会冒成 500，
+职责
 界面上只表现为一次「保存失败」，功能其实坏了。这里把整面墙一次拍完，
 新增插件时忘写 `apply`、忘了转错误码，都能在这里立刻现形。
 
@@ -55,7 +55,7 @@ def test_plugins_all_mounted(app):
 
 
 def test_error_res_rejects_status_in_detail_slot():
-    """状态码传进 detail 位置时当场报错——否则会静默变成 400 + 一个 "detail": 409。"""
+    """状态码传进 detail 位置时当场报错，否则会静默变成 400 + 一个 "detail": 409。"""
     import pytest as _pytest
 
     from console.api import error_res

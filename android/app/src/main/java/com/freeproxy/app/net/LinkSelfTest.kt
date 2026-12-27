@@ -12,7 +12,7 @@ data class SelfTestItem(
     val detail: String,
 )
 
-/** 自检报告：结论只有三种人话，不伪造「已连接」。 */
+/** 自检报告：结论只有三种白话，不伪造「已连接」。 */
 data class SelfTestReport(
     val node: String,
     val items: List<SelfTestItem>,

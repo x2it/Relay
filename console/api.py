@@ -119,7 +119,7 @@ def error_res(code: str, message: str, detail: str = "", status: int = 400) -> R
 
     注意第三个位置是 detail（给人看的补充），状态码必须用 `status=` 传。
     这两者都是「一串数字长相」的东西，历史上真被传错成一堆 400，
-    响应里还多出一个 `"detail": 409`——所以这里直接挡死。
+    响应里还多出一个 `"detail": 409`，所以这里直接挡死。
     """
     if isinstance(detail, int):
         raise TypeError("error_res: 状态码请用 status= 传，第三个位置是 detail")
@@ -487,7 +487,7 @@ def _platform_credential() -> str:
     """部署层（发布平台）的访问凭据值。
 
     云端部署时，平台网关已经用 ?sharecode=... 校验过外部请求；
-    Relay 若再要一套 token，就是双重鉴权——用户从分享链接进来第一件事
+    Relay 若再要一套 token，就是双重鉴权，用户从分享链接进来第一件事
     却是被要求输一个他根本不知道在哪的口令（这正是线上 401 的由来）。
     网关校验过的凭据，Relay 直接认，不再重复设卡。
     """
@@ -563,7 +563,7 @@ class ConsoleApp:
                  peer: Optional[str] = None) -> bool:
         """配了 token 就校验；没配 token 只允许本机访问（见 server.serve 的绑定约束）。
 
-        凭据逐个独立比对，不能「先到先得」——发布平台网关会往请求里注入自己的
+        凭据逐个独立比对，不能「先到先得」，发布平台网关会往请求里注入自己的
         authorization 头，若把它当成用户凭据先占住，后面的平台凭据分支就永远走不到。
         """
         token = str(self.settings.get("token") or "")
@@ -574,8 +574,8 @@ class ConsoleApp:
         # 平台网关已校验过的访问凭据：与本机 token 等价，不再重复设卡。
         # 这样从分享链接打开的人不会被要求再输一个他看不到的口令。
         # 凭据有两个来源，都要认：
-        #   ① 查询串 ?sharecode=xxx —— 直连部署时用
-        #   ② 请求头 x-wb-share-code —— 发布平台网关会剥离查询串，
+        #   ① 查询串 ?sharecode=xxx，直连部署时用
+        #   ② 请求头 x-wb-share-code，发布平台网关会剥离查询串，
         #      只把已校验过的凭据放进这个头（实测 query 会被清空）
         plat = _platform_credential()
         if plat:

@@ -235,10 +235,10 @@ def patch_inline_sprite(sprite: str, icons_js: str, css: str) -> str:
     三个原因必须内联，不能外链：
     ① 外链 <use href="icons.svg#i-x"> 在部分浏览器/WebView 里不渲染；
     ② 发布平台网关会剥离查询串，静态资源必须自带 sharecode 才不被 403，
-       而 <script src> / <link href> 没法自动补上参数——内联后页面零外部依赖；
+       而 <script src> / <link href> 没法自动补上参数，内联后页面零外部依赖；
     ③ 内联后首屏少两次往返，弱网下打开更快。
 
-    只返回内容，不写盘——写盘交给调用方，这样 --check 模式才是真只读。
+    只返回内容，不写盘，写盘交给调用方，这样 --check 模式才是真只读。
     """
     idx = os.path.join(WEB_DIR, "index.html")
     if not os.path.isfile(idx):
@@ -317,7 +317,7 @@ def gen_android_kotlin(t: dict) -> str:
         "import androidx.compose.ui.unit.dp",
         "import androidx.compose.ui.unit.sp",
         "",
-        "/** Relay 设计令牌（Android 侧）——由 tools/gen_tokens.py 生成，请勿手改。",
+        "/** Relay 设计令牌（Android 侧），由 tools/gen_tokens.py 生成，请勿手改。",
         "",
         "源：assets/design/tokens.json。与 Web 端 console/web/tokens.css、",
         "桌面端 ui/tokens.py 出自同一份定义，三端因此不会漂移。",
@@ -334,7 +334,7 @@ def gen_android_kotlin(t: dict) -> str:
             lines.append(f"val {name} = Color(0x{hexv})")
         lines.append("")
     # 尺寸：与 Web tokens.css 的 --size-* 一一对应
-    lines.append("// —— 尺寸（与 Web tokens.css 的 --size-* 同值）——")
+    lines.append("//，尺寸（与 Web tokens.css 的 --size-* 同值），")
     size_map = {
         "control": "ControlHeight", "control_compact": "ControlHeightCompact",
         "control_touch": "ControlHeightTouch", "icon": "IconSize", "icon_sm": "IconSizeSmall",
@@ -346,7 +346,7 @@ def gen_android_kotlin(t: dict) -> str:
     lines.append("")
     # 动效：与 Web tokens.css 的 --dur-* 同值（毫秒）
     # 排版：与 Web tokens.css 的 --fs-* / --lh-* / --fw-* / --tr-* 同值
-    lines.append("// —— 排版（与 Web tokens.css 的 --fs-*/--lh-* 同值）——")
+    lines.append("//，排版（与 Web tokens.css 的 --fs-*/--lh-* 同值），")
     for name, spec in t["type"].items():
         if name.startswith("$"):
             continue
@@ -356,7 +356,7 @@ def gen_android_kotlin(t: dict) -> str:
         lines.append(f"val Type{camel}Weight = {spec['weight']}")
         lines.append(f"val Type{camel}Tracking = {spec['tracking'].replace('px', '')}.sp")
     lines.append("")
-    lines.append("// —— 动效（与 Web tokens.css 的 --dur-* 同值，毫秒）——")
+    lines.append("//，动效（与 Web tokens.css 的 --dur-* 同值，毫秒），")
     dur_map = {"fast": "DurationFast", "base": "DurationBase", "slow": "DurationSlow"}
     for k, name in dur_map.items():
         num = t["motion"][k].replace("ms", "")
@@ -372,7 +372,7 @@ def gen_desktop_icons() -> str:
 
 图标源：assets/icons/*.svg（24 网格 / 1.75 描边 / 圆角端点）。
 桌面端把同一批 svg 渲染成 PNG 缓存（16/20/24 三档），Web 用 sprite，
-Android 用 VectorDrawable——四端共用一套图形（docs/04 §3.2）。
+Android 用 VectorDrawable，四端共用一套图形（docs/04 §3.2）。
 
 用法：
     from ui.icons import icon
@@ -464,7 +464,7 @@ def gen_android_colors(t: dict) -> str:
     # 图标着色（Android VectorDrawable 的 android:tint 指向它）
     out.append('    <color name="relay_icon">#FF9AA2AC</color>')
     out.append('    <color name="relay_icon_dark">#FFE7E9EC</color>')
-    # —— 历史别名：Theme.kt 等处直接引用，改名会破坏编译 ——
+    #，历史别名：Theme.kt 等处直接引用，改名会破坏编译，
     d = t["color"]["dark"]
     out.append(f'    <color name="seed">{d["primary"]}</color>')
     out.append(f'    <color name="seed_press">{d["primary_hover"]}</color>')
@@ -520,7 +520,7 @@ def _write(path: str, content: str, changed: list, unchanged: list,
            check: bool = False) -> None:
     """写入生成产物。
 
-    check=True 时只比对不写盘——「校验」必须真的只读，否则一次 --check
+    check=True 时只比对不写盘，「校验」必须真的只读，否则一次 --check
     就能把漂移悄悄改掉，校验也就失去意义。
     """
     old = None

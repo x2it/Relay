@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """节点实测吞吐：给「速度」这一列一个真数字，测不出就说测不出。
 
-为什么单独一层：
-    以前两条路径各写了一份测速——加密节点下载 2 MB，明文代理走 `generate_204`
+问题：
+    以前两条路径各写了一份测速，加密节点下载 2 MB，明文代理走 `generate_204`
     （响应体本来就是空的）。于是列表里「速度」几乎永远是「—」，看起来像假能力。
     真实情况是：**取样太大＋单一下载源**。免费节点大多 20~200 KB/s，
     2 MB 在超时前跑不完；而 speed.cloudflare.com 在某些节点上根本建不起 TLS。
@@ -28,9 +28,9 @@ WANT_BYTES = 256 * 1024
 # 顺序即优先级：Cloudflare 最近且稳，其余作为被挡时的备选；
 # 最后一条是**明文 HTTP**：有些节点能过 80 但过不了 443（也有些线路把
 # Cloudflare 的 speed 域名整段 RST），不给一条明文兜底，这些节点就永远是
-# 「未测得」——那不是没测，是测法只留了一条路。
+# 「未测得」，那不是没测，是测法只留了一条路。
 # 2026-12-25 实测（直连 256 KB）：Cloudflare 443 约 194~244 KB/s、
-# OVH 443 约 115~138 KB/s 均正常；tele2 与 cachefly 已超时，故不再列入——
+# OVH 443 约 115~138 KB/s 均正常；tele2 与 cachefly 已超时，故不再列入，
 # 写进去只是让每个节点白等一个超时。明文兜底用 OVH 的 80（实测 200）。
 SOURCES: List[Dict] = [
     {"host": "speed.cloudflare.com", "port": 443, "tls": True,
@@ -103,7 +103,7 @@ def _read_body(stream, head_marker: bytes, want_bytes: int, deadline: float) -> 
 def measure(proxy: Dict, want_bytes: int = WANT_BYTES, timeout: float = 8.0) -> float:
     """实测单个节点下行为 KB/s；所有源都失败时返回 0.0（如实显示为未测得）。
 
-    明文代理（http/socks）走 requests 流式下载，加密节点走自建隧道——
+    明文代理（http/socks）走 requests 流式下载，加密节点走自建隧道，
     以前两种情况都往 connect_proxy 里塞，明文节点必然抛「非加密协议」，
     于是整列速度恒为「未测得」。
     """
@@ -204,7 +204,7 @@ def _socks5_connect(socks: Tuple[str, int], host: str, port: int,
 
         这里以前直接 `s.recv(2) != b"\x05\x00"`、`head = s.recv(4)`，
         握手回复被拆成两个报文时就会误判成「SOCKS 拒绝」，
-        于是每个节点测速都失败、速度列恒为「未测得」——这正是当初的现象。
+        于是每个节点测速都失败、速度列恒为「未测得」，这正是当初的现象。
         """
         buf = b""
         while len(buf) < n:
@@ -242,7 +242,7 @@ def measure_via_socks(socks: Tuple[str, int], want_bytes: int = WANT_BYTES,
     """经本地 SOCKS 端口（内核起的那条链路）实测下行速率 KB/s。
 
     存在意义：加密节点现在由 sing-box 内核验证，验证完就直接拿到了一个真实的
-    SOCKS 端口。以前这里不测速，于是「速度」列对所有这些节点恒为「未测得」——
+    SOCKS 端口。以前这里不测速，于是「速度」列对所有这些节点恒为「未测得」，
     用户看到的是「网络明明能用，为什么一个数都没有」。
     """
     import ssl

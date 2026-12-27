@@ -76,7 +76,7 @@ fun CrashLogDialog(onDismiss: () -> Unit) {
         if (disk.isBlank() && mem.isEmpty()) {
             append("(无：App 启动后尚未执行任何操作。\n")
             append(" 请先点一次「找可用」或「连接」，等它跑完再导出本报告。\n")
-            append(" 报告为空时无法定位问题——这是取证步骤，不是已知结论。)\n")
+            append(" 报告为空时无法定位问题，这是取证步骤，不是已知结论。)\n")
         } else {
             if (disk.isNotBlank()) append(disk)
             if (mem.isNotEmpty()) {

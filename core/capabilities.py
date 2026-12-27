@@ -135,7 +135,7 @@ def _panel_args(cap) -> Dict[str, Any]:
     """面板自动渲染时要带的默认参数。
 
     没有它，需要必需参数的能力（如 relay.fetch 要 url）会被面板以空参调用，
-    直接 400，界面留一张空白卡片——那是最难发现的假功能。
+    直接 400，界面留一张空白卡片，那是最难发现的假功能。
     """
     props = (getattr(cap, "schema", None) or {}).get("properties") or {}
     out: Dict[str, Any] = {}

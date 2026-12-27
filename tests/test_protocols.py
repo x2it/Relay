@@ -135,9 +135,9 @@ def test_trojan_header_bytes():
 
 # ---------------- SS AEAD 协议合规性（回归锁死） ----------------
 # 以下三项曾是导致「节点明明可用却全部握手失败」的真实缺陷：
-#   1) nonce 用大端 —— 各实现均为小端计数器；
-#   2) 长度字段用小端 —— 规范是大端；
-#   3) 目标地址单独发一个 chunk —— 服务端要求「地址 + 首包数据」合并。
+#   1) nonce 用大端，各实现均为小端计数器；
+#   2) 长度字段用小端，规范是大端；
+#   3) 目标地址单独发一个 chunk，服务端要求「地址 + 首包数据」合并。
 # 一旦回退，表现为 TCP 可连但 TLS 握手立即 EOF / message authentication failed。
 
 def test_ss_aead_nonce_is_little_endian_counter():

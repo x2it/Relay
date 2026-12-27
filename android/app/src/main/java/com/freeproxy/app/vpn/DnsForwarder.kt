@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
  * 分流原则（针对国内被污染/被封锁的真实网络环境）：
  *   - 国内域名（.cn 及常见国内大站）→ 国内 DoH 直连优先（准确且快），代理 DoH 兜底；
  *   - 其余域名（Google/GitHub/Facebook 等被污染目标）→ **代理 DoH 优先**，
- *     失败直接 SERVFAIL，**绝不回退国内 DoH**——被墙域名经国内解析会拿到
+ *     失败直接 SERVFAIL，**绝不回退国内 DoH**，被墙域名经国内解析会拿到
  *     污染 IP，上层连污染 IP 必然失败，比明确失败更糟。
  */
 internal object DnsForwarder {
@@ -166,7 +166,7 @@ internal object DnsForwarder {
      * 按域名分流解析：
      *   国内域名 → 国内 DoH（直连）→ 代理 DoH 兜底；
      *   其他域名 → 代理 DoH → （代理 DoH 失败时）SERVFAIL，绝不回退国内 DoH。
-     * 返回 null 表示解析彻底失败（调用方应回 SERVFAIL）。
+     * 返回 null 表示解析完全失败（调用方应回 SERVFAIL）。
      */
     suspend fun resolve(
         baseOkHttpClient: okhttp3.OkHttpClient,
@@ -185,7 +185,7 @@ internal object DnsForwarder {
 
         // 非国内域名（Google/GitHub/Facebook 等被污染目标）：
         // 必须经代理 DoH 拿真实解析结果。代理 DoH 失败时宁可明确失败（SERVFAIL），
-        // 也绝不回退国内 DoH / TCP 8.8.8.8 直连——那只会拿到污染 IP，把
+        // 也绝不回退国内 DoH / TCP 8.8.8.8 直连，那只会拿到污染 IP，把
         // 「解析失败」变成「连上假 IP 后超时」，更难排查且必然不可用。
         // 两个上游平分总超时，避免「主上游卡满 3 秒、备用再来 3 秒」把一次解析拖到 6 秒。
         dohPost(baseOkHttpClient, selectedProxy, DOH_URL, queryBytes, (timeoutMs * 2) / 3)

@@ -3,7 +3,7 @@
 
 只做一件事：把 IP 换成 ISO 两位国家码。查不到就保持未知，绝不猜。
 两段式：先问 Cloudflare 的 country.is（HTTPS、无 key、单 IP 单次），
-不通再退 ip-api；并发有上限——免费接口都限速，打太快会被整段拒绝，
+不通再退 ip-api；并发有上限，免费接口都限速，打太快会被整段拒绝，
 结果是一个都查不到，还不如慢一点查全。
 """
 from __future__ import annotations

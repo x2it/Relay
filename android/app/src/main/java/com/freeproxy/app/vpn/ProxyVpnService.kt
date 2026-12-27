@@ -146,7 +146,7 @@ class ProxyVpnService : VpnService() {
         // 幂等：已经用同一个节点连着，且 TUN 还在，就什么都不做。
         //
         // 3.7.5 真机：2 分钟里 TUN 被重建 7 次。除了指纹抖动，另一个来源是
-        // 「重复的启动请求」——vpnJob 在连上后就已经结束（isActive=false），
+        // 「重复的启动请求」，vpnJob 在连上后就已经结束（isActive=false），
         // 旧的「job 还活着就忽略」根本挡不住，于是每次重连提示都把整条隧道拆了重建。
         // 这里按「节点 + 状态 + TUN」判定，重复请求零副作用。
         if (tun != null &&
@@ -279,7 +279,7 @@ class ProxyVpnService : VpnService() {
     fun openTunForKernel(options: TunOptions? = null): Int {
         // 每次内核启动/重载 tun inbound 都会重新索取 fd，而它已经关掉了上一份。
         // 旧实现「fd 还有效就直接复用」，重载后交回去的是已被关闭的描述符，
-        // 内核读写全部 EBADF —— 表现就是「连接着，但一个包也发不出去」。
+        // 内核读写全部 EBADF，表现就是「连接着，但一个包也发不出去」。
         runCatching { tun?.close() }
         tun = null
         val mode = currentRouteMode
@@ -395,7 +395,7 @@ class ProxyVpnService : VpnService() {
     private fun startTrafficSync() {
         trafficSyncJob?.cancel()
         // 流量统计换口径：内核（Go）直接读写 tun 与出站 socket，
-        // Java 侧的 bytesIn/bytesOut 计数器永远不动——旧实现因此长期显示 0 B/s，
+        // Java 侧的 bytesIn/bytesOut 计数器永远不动，旧实现因此长期显示 0 B/s，
         // 让人误判「隧道没流量」。改按 UID 统计本进程全部网络收发（含加密开销），
         // 这是操作系统给出的真实数字。
         val uid = android.os.Process.myUid()
@@ -415,7 +415,7 @@ class ProxyVpnService : VpnService() {
                 if (baseRx < 0) {
                     // 首帧只做基线，不算速率。
                     // 旧实现让 lastRx 从 0 起算，第一秒把「开机以来累计字节」当成
-                    // 一秒的增量 —— 界面出现过 6.25MB/s 与 ↓0B 同时显示的假象。
+                    // 一秒的增量，界面出现过 6.25MB/s 与 ↓0B 同时显示的假象。
                     baseRx = rx
                     baseTx = tx
                     lastRx = rx
@@ -479,7 +479,7 @@ class ProxyVpnService : VpnService() {
                 fis.read(byteArr)
             } catch (e: java.io.IOException) {
                 // stopVpn() 会先 vpnJob.cancel()（异步）再 tun.close()，
-                // 正在阻塞的 read 因此经常被系统以 EBADF 打断——这是**正常停止**，
+                // 正在阻塞的 read 因此经常被系统以 EBADF 打断，这是**正常停止**，
                 // 不能当成 "VPN start failed" 报给用户，更不能触发 stopSelf 抖动状态。
                 val fdValid = runCatching { tunFd.fileDescriptor.valid() }.getOrDefault(false)
                 val msg = e.message.orEmpty()
@@ -539,13 +539,13 @@ class ProxyVpnService : VpnService() {
      * IPv6 收编：GLOBAL 与 SMART 都把 v6 关进隧道，然后**立刻 RST**。
      *
      * 为什么必须做：国内运营商普遍给手机下发 IPv6，浏览器按 Happy Eyeballs 先连 v6。
-     * 旧版本 TUN 只加了 0.0.0.0/0，v6 流量完全不进隧道，直接从真实网卡出去——那条路
+     * 旧版本 TUN 只加了 0.0.0.0/0，v6 流量完全不进隧道，直接从真实网卡出去，那条路
      * 到境外是被墙的，于是「节点可用、App 里测也通，浏览器却 ERR_CONNECTION_TIMED_OUT」
      * （用户看到的 YouTube 骨架屏、google.com.hk 超时就是这个）。
      *
      * 处理策略刻意保守：
      *   - TCP：回 RST+ACK。浏览器在 250ms 内判定 v6 不可用并回落 v4，v4 走隧道即成功。
-     *     静默丢包是不行的——那会让浏览器一路重传直到 30 秒超时。
+     *     静默丢包是不行的，那会让浏览器一路重传直到 30 秒超时。
      *   - 扩展头（0/43/44/60）：丢弃（建成代理级 v6 需要完整解析，收益不抵风险）。
      *   - TCP 校验和必须正确，否则内核会丢掉我们的 RST，等于没回。
      */
@@ -667,7 +667,7 @@ class ProxyVpnService : VpnService() {
 
         if (syn) {
             // SMART 模式兜底分流：CN IP / 私有网段在 TUN 内做**直连桥接**
-            // （protect socket 直连目标）。绝不能靠「丢 SYN 让系统重试真实网卡」——
+            // （protect socket 直连目标）。绝不能靠「丢 SYN 让系统重试真实网卡」，
             // Android 上包会持续重传进 TUN 形成黑洞，国内网站全挂。
             val directHit = currentRouteMode == RouteMode.SMART &&
                 (ChinaIpList.isCn(dstIpInt) || ChinaIpList.isPrivateOrReserved(dstIpInt))
@@ -743,7 +743,7 @@ class ProxyVpnService : VpnService() {
                     return@launch
                 }
                 // 直接完整转发 DNS 响应。Android 解析器带 EDNS0（4096B 缓冲），
-                // 任何 512B 截断都会把报文砍坏导致解析失败——这是「节点可用却上不了
+                // 任何 512B 截断都会把报文砍坏导致解析失败，这是「节点可用却上不了
                 // Google」的直接原因之一，故绝不再截断。
                 runCatching {
                     sendUdpReply(tunOut,

@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """出口自检（egress probe）：回答「现在的出口能不能真的打开这些站」。
 
-为什么单独一个模块
-------------------
 「节点能不能连」和「浏览器能不能打开网页」是两件事。前者是 TCP/TLS 握手，
 后者是完整 HTTP 响应 + 页面真的渲染了（有 <title>）。用户抱怨「显示可用却打不开」
 的根因，就是把前者当成了后者。
@@ -97,7 +95,7 @@ class SiteResult:
         return d
 
     def line(self) -> str:
-        """一行人话，桌面弹窗 / CLI / Web 日志共用，避免三处各写一套文案。"""
+        """一行白话，桌面弹窗 / CLI / Web 日志共用，避免三处各写一套文案。"""
         if self.ok:
             return f"{self.site:9s} 200 {self.bytes}B {self.seconds:.2f}s  {self.title}"
         if self.error:
@@ -125,7 +123,7 @@ class Report:
 
     @property
     def ok(self) -> bool:
-        """至少 Google 或 Facebook 通，就算「出口可用」——这是用户真正在意的目标。"""
+        """至少 Google 或 Facebook 通，就算「出口可用」，这是用户真正在意的目标。"""
         return is_usable([{"site": i.site, "ok": i.ok} for i in self.items])
 
     @property
@@ -231,7 +229,7 @@ def is_usable(checks: Iterable[dict]) -> bool:
     """「出口可用」的唯一判据：核心站点（Google / Facebook）任一通过。
 
     命令行退出码、桌面结论、Web 接口、安卓自检全部调它，避免一处说可用、
-    另一处说失败——4/4 全通才叫成功是错的：Facebook 会按 IP 拒绝（400），
+    另一处说失败，4/4 全通才叫成功是错的：Facebook 会按 IP 拒绝（400），
     链路完全正常也永远到不了 4/4。
     """
     return any(bool(c.get("ok")) and c.get("site") in CORE_SITES for c in checks)
@@ -332,7 +330,7 @@ def verify_live(server, timeout: float = 20, targets: Optional[Sequence] = None)
     """对正在运行的 LocalProxyServer 做自检（桌面弹窗用这个）。
 
     直接读 server 的真实监听地址，测的是「用户此刻的出口」，
-    而不是另起一个代理另测一遍——否则测通了自己也说不清和界面是不是一回事。
+    而不是另起一个代理另测一遍，否则测通了自己也说不清和界面是不是一回事。
     """
     host = getattr(server, "host", "127.0.0.1")
     port = getattr(server, "port", 0)

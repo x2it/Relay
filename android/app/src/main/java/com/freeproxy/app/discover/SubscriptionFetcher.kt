@@ -10,7 +10,7 @@ import okhttp3.Request
  * 订阅地址拉取：唯一实现。
  *
  * 桌面端对应 `core/feeds.py:refresh_one`。这里只负责「把文本拿回来」，
- * 解析交给 [SubscriptionParser]、入库交给 ProxyRepository——
+ * 解析交给 [SubscriptionParser]、入库交给 ProxyRepository，
  * 导入对话框与订阅源页共用同一段网络逻辑，不各写一份。
  *
  * 证书：默认正常校验。自建面板常用 IP 直连 + 自签名证书，这类地址会握手失败，

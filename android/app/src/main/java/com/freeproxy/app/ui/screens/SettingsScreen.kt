@@ -317,7 +317,7 @@ fun SettingsScreen(
                 onChange = vm::setReadyMinKbps,
             )
             Text(
-                "延迟上限、速度下限、失败次数只决定「达标」——节点页的「可用」只要求隧道通且证书可信；" +
+                "延迟上限、速度下限、失败次数只决定「达标」，节点页的「可用」只要求隧道通且证书可信；" +
                     "达标节点才会被选作出口。未测速不淘汰（网页小样测速波动大，速度同时参与排序）",
                 fontSize = 11.sp,
                 color = OnSurfaceMute,

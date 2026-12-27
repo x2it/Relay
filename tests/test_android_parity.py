@@ -3,7 +3,7 @@
 
 CI 在 Ubuntu 上跑 Gradle 才知道 Kotlin 编不过，一次要等几分钟；而「加了枚举忘了补
 分支」这类错误在源码层面就能抓出来。这里检查：`TargetSite` 每加一个站点，
-`reaches()` 的分支必须同步跟上——上一轮就是这样漏了 X，CI 直接红。
+`reaches()` 的分支必须同步跟上，上一轮就是这样漏了 X，CI 直接红。
 """
 from __future__ import annotations
 

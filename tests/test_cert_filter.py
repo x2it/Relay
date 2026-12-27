@@ -121,7 +121,7 @@ def test_self_signed_certificate_is_judged_bad(tmp_path):
     got, state, detail = checker._tls_verdict(s, "www.google.com", timeout=5)
     assert state == checker.CERT_BAD, (state, detail)
     assert got is False, "证书不可信时不能算「隧道内读到目标站数据」"
-    assert detail, "必须给一句人话原因（诊断与界面都要用）"
+    assert detail, "必须给一句白话原因（诊断与界面都要用）"
 
 
 def test_cert_reason_is_human_readable():
@@ -177,7 +177,7 @@ def _read(*parts):
 
 
 def test_availability_check_verifies_certificate():
-    """判「可用」的那条 TLS 里不允许再出现 CERT_NONE —— 那正是漏掉 MITM 的原因。"""
+    """判「可用」的那条 TLS 里不允许再出现 CERT_NONE，那正是漏掉 MITM 的原因。"""
     src = _read("core", "checker.py")
     code = "\n".join(line for line in src.splitlines()
                      if not line.strip().startswith("#"))

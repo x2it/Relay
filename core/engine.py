@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """外接内核（Engine Adapter）：把协议栈交给验证过的 C/Go 内核，自己只管供给。
 
-为什么要有这一层
-----------------
 自研 Python 协议栈覆盖 ss / vmess / vless / trojan 的常见组合，够用但不专业：
 REALITY、uTLS 指纹、Hysteria2、TUIC、gRPC 多路复用、TUN 设备这些是常年对抗演进
 的东西，自己实现等于持续追着 RFC 和封禁跑。专业做法是"协议交内核、编排留自己"：
@@ -289,7 +287,7 @@ class SingBoxEngine:
         return ""
 
     def check_config(self, cfg: Dict[str, Any]) -> tuple:
-        """用内核自己校验配置——比我们猜字段名可靠。"""
+        """用内核自己校验配置，比我们猜字段名可靠。"""
         path = os.path.join(self.workdir, "check.json")
         fileio.atomic_write_json(path, cfg, indent=None)
         try:
@@ -400,7 +398,7 @@ class SingBoxEngine:
 
         为什么不能只 terminate 了事：sing-box 是 Go 程序，带本地套接字与日志
         管道时 terminate 可能只是关掉窗口、进程还在；它一旦活过 app 退出，
-        `bin/sing-box.exe` 就锁住了整个安装目录——用户删不掉、覆盖安装失败，
+        `bin/sing-box.exe` 就锁住了整个安装目录，用户删不掉、覆盖安装失败，
         反馈回来的话是「点了退出，文件夹正在使用」。这里 terminate → kill →
         taskkill /T 三级，每一级都等它真的消失。
         """

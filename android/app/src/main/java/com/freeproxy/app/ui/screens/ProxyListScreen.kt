@@ -1066,7 +1066,7 @@ private fun ProxyRow(
                             fontWeight = FontWeight.Medium,
                         )
                     }
-                    // 仅 HTTP：能连上但建不了 HTTPS 隧道，浏览器打不开 —— 必须显式标注
+                    // 仅 HTTP：能连上但建不了 HTTPS 隧道，浏览器打不开，必须显式标注
                     if (p.httpOnly()) {
                         Spacer(Modifier.width(8.dp))
                         Text(

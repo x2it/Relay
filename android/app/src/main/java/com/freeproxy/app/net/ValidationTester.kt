@@ -93,7 +93,7 @@ class ValidationTester(
 
         /**
          * 单节点探测硬超时：只覆盖真实探测阶段（拿到内核锁之后），
-         * **不包含内核锁排队时间**——否则并发批量验证加密节点时，
+         * **不包含内核锁排队时间**，否则并发批量验证加密节点时，
          * 排队等待会吃光超时预算，把实际可达的付费节点全判成超时。
          */
         const val PROBE_TIMEOUT_MS = 20_000L
@@ -104,7 +104,7 @@ class ValidationTester(
         /**
          * 出口 IP 是否为不可路由地址（回环/私网/链路本地）。
          * httpbin 看到这类 origin ⇒ 请求根本没出这台设备，是本地假代理或泄漏。
-         * 公网 IP 一律放行——包括与代理入口 IP 相同的 BGP/单机 VPS 出口。
+         * 公网 IP 一律放行，包括与代理入口 IP 相同的 BGP/单机 VPS 出口。
          */
         internal fun isNonRoutableOrigin(origin: String): Boolean {
             val s = origin.trim().lowercase()
@@ -132,7 +132,7 @@ class ValidationTester(
     // ------------------------------------------------------------------
     // 顶层统一入口：按给定 levels 集合逐级跑；失败最多 retries 次
     //
-    // 契约：除协程取消（CancellationException）外**不抛异常**——
+    // 契约：除协程取消（CancellationException）外**不抛异常**，
     // 超时/网络/内核失败一律转成 ValResult(failReason=...) 返回，
     // 调用方据此写回数据库，杜绝「超时被吞 → 节点永无验证记录」。
     // ------------------------------------------------------------------
@@ -158,7 +158,7 @@ class ValidationTester(
                 }
                 // 节点刚被并入 fleet：必须用它**自己的**探测端口验证。
                 // 以前这里传 useProbePort=false，于是落到 2080（当前 VPN 出口），
-                // 结果是「验证」测的是出口而非节点——出口好则全绿、出口坏则全红。
+                // 结果是「验证」测的是出口而非节点，出口好则全绿、出口坏则全红。
                 val port = com.freeproxy.app.vpn.SingBoxManager.probePortOrNull(p)
                     ?: return ValResult(
                         ok = false,
@@ -352,7 +352,7 @@ class ValidationTester(
     /**
      * 探测失败时把内核日志尾部一并记录。
      *
-     * App 侧只能看到 reset / timeout 这类笼统错误；真正的原因
+     * App 侧只能看到 reset / timeout 这类笼统错误；真实的原因
      * （节点域名 DNS 解析失败、出站拨号失败、TLS 握手失败、Reality 校验失败…）
      * 只有 sing-box 内核知道。没有这条，「为什么 39 个节点全判无效」就只能靠猜。
      */
@@ -411,7 +411,7 @@ class ValidationTester(
                     )
                 }
                 // 假代理判定：只有当出口 IP 是回环/私网地址（请求根本没出这台设备）
-                // 才算本地泄漏/假代理。不能拿「origin == 代理 host」判——
+                // 才算本地泄漏/假代理。不能拿「origin == 代理 host」判，
                 // BGP/单机 VPS 节点的出口 IP 就是入口 IP，那样会把好节点全杀掉。
                 if (isNonRoutableOrigin(origin)) {
                     return@use ValResult(
@@ -462,7 +462,7 @@ class ValidationTester(
             // callTimeout 必须摘掉，只留 connect/read 超时（每个读写动作 timeoutMs）。
             //
             // 以前 callTimeout 也是 timeoutMs：这个请求要读满 256KB 才能算出速度，
-            // 于是「读完一屏」也被塞进同一个 8 秒预算——低于约 32KB/s 的节点会在
+            // 于是「读完一屏」也被塞进同一个 8 秒预算，低于约 32KB/s 的节点会在
             // 读 body 阶段耗尽 callTimeout，被记成「超时/不可用」，可它的页面其实
             // 打得开。慢和不通是两件事：慢要落到速度上，由「速度下限」淘汰；
             // 只有真的读不到首屏字节才算不通。

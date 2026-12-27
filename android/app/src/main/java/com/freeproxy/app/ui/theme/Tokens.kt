@@ -4,7 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Relay 设计令牌（Android 侧）——由 tools/gen_tokens.py 生成，请勿手改。
+/** Relay 设计令牌（Android 侧），由 tools/gen_tokens.py 生成，请勿手改。
 
 源：assets/design/tokens.json。与 Web 端 console/web/tokens.css、
 桌面端 ui/tokens.py 出自同一份定义，三端因此不会漂移。
@@ -64,14 +64,14 @@ val RelayInfoSoftLight = Color(0xFFE1ECFB)
 val RelayShadowLight = Color(0xFF101319)
 val RelayOverlayLight = Color(0xFF101319)
 
-// —— 尺寸（与 Web tokens.css 的 --size-* 同值）——
+//，尺寸（与 Web tokens.css 的 --size-* 同值），
 val ControlHeight = 34.dp
 val ControlHeightCompact = 28.dp
 val ControlHeightTouch = 44.dp
 val IconSize = 20.dp
 val IconSizeSmall = 16.dp
 
-// —— 排版（与 Web tokens.css 的 --fs-*/--lh-* 同值）——
+//，排版（与 Web tokens.css 的 --fs-*/--lh-* 同值），
 val TypeDisplaySize = 28.sp
 val TypeDisplayLine = 34.sp
 val TypeDisplayWeight = 700
@@ -105,7 +105,7 @@ val TypeCaptionLine = 16.sp
 val TypeCaptionWeight = 500
 val TypeCaptionTracking = 0.2.sp
 
-// —— 动效（与 Web tokens.css 的 --dur-* 同值，毫秒）——
+//，动效（与 Web tokens.css 的 --dur-* 同值，毫秒），
 val DurationFast = 120
 val DurationBase = 160
 val DurationSlow = 200

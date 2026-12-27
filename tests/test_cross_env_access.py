@@ -71,7 +71,7 @@ def test_with_credentials_does_not_duplicate():
 
 
 def test_mcp_config_has_reachable_address_not_loopback(cloud_env):
-    """MCP 配置不能写死回环地址——那份配置是要交给别的机器的。"""
+    """MCP 配置不能写死回环地址，那份配置是要交给别的机器的。"""
     import json
     app = _app()
     try:
@@ -111,7 +111,7 @@ def test_skill_document_has_no_hardcoded_loopback(cloud_env):
 def test_subscription_via_gateway_header_works():
     """平台网关会剥离查询串，只下发 x-wb-share-code 头。
 
-    订阅接口必须认这个头，否则经网关取订阅必然 403——这正是线上遇到的问题。
+    订阅接口必须认这个头，否则经网关取订阅必然 403，这正是线上遇到的问题。
     """
     app = _app()
     try:
@@ -126,7 +126,7 @@ def test_subscription_via_gateway_header_works():
 
 
 def test_subscription_without_any_credential_is_rejected():
-    """没凭据的外部请求仍必须被拒——不能因为放宽而漏成公开接口。"""
+    """没凭据的外部请求仍必须被拒，不能因为放宽而漏成公开接口。"""
     app = _app()
     try:
         r = app.handle("GET", "/sub", {"target": ["clash"]}, b"", {},

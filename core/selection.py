@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
 """选路落地：把「锁定某个节点」真正变成「浏览器就走这个节点」。
 
-为什么单独一层：
+问题：
     以前「锁定」只改 rotator 里的一个指针，有三条路会让人得到
     「我锁了那个 IP，可是 Google 打不开；点快速开始反而打开了」：
 
     1. **锁的节点没验过隧道**。TCP 通、延迟好看，CONNECT 却建不起来，
        锁上之后浏览器必然 ERR_SSL_PROTOCOL_ERROR / ERR_SOCKET_NOT_CONNECTED。
     2. **内核没跟着换**。sing-box 还指着上一个节点，浏览器实际走的不是锁的那个，
-       界面却写着「已锁定 ip:port」——说的是 A、走的是 B。
+       界面却写着「已锁定 ip:port」，说的是 A、走的是 B。
     3. **只锁了内存，没落盘**。下次启动选路回到自动，用户以为锁还在。
 
     所以锁定必须是一件一次性做完的事：真测隧道 → 锁 → 切内核 → 从本地代理端口
@@ -79,7 +79,7 @@ def lock_to(server, node: Dict[str, Any], *, verify: bool = True,
     """锁定并真正生效。返回 (成功, 给人看的一句话)。
 
     判据只有一条：**从本地代理端口能不能打开网站**（等价于浏览器的路）。
-    直连隧道探测（`probe_node`）只用来解释失败原因，不再当作准入门槛——
+    直连隧道探测（`probe_node`）只用来解释失败原因，不再当作准入门槛，
     以前先直连探测、失败就不锁，会把一些"经内核转发能用、直连探测却过不去"的
     节点挡在门外，用户看到的就是「一键流程能开 Google，手动选这个节点却启用不了」。
 
@@ -124,10 +124,10 @@ def lock_to(server, node: Dict[str, Any], *, verify: bool = True,
     if verify:
         probe_ok, probe_detail = tunnel_check.probe_node(node, timeout=timeout)
     if not probe_ok:
-        why = (f"{addr} 打不开 HTTPS（{probe_detail}）——这类免费节点常常只能过 HTTP，"
+        why = (f"{addr} 打不开 HTTPS（{probe_detail}），这类免费节点常常只能过 HTTP，"
                "换一个；用「单独验证」可复测")
     else:
-        why = (f"节点直连能通，但从本地代理端口没打开（{detail2}）——已保留原来的出口，"
+        why = (f"节点直连能通，但从本地代理端口没打开（{detail2}），已保留原来的出口，"
                "再点一次或换个节点")
     return False, why + f"\n（{engine_note}）"
 

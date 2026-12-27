@@ -67,9 +67,9 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
      * 读不到应用列表时的真实原因（空串 = 读到了）。
      *
      * 以前只有「列表为空」这一个信号，于是界面只能猜「大概是没权限吧」，
-     * 给的指引是把用户丢进应用详情页——那里根本没有「读取应用列表」这个开关，
+     * 给的指引是把用户丢进应用详情页，那里根本没有「读取应用列表」这个开关，
      * Android 11 起它由清单里的 QUERY_ALL_PACKAGES 决定，从来不是运行时权限。
-     * 现在把异常原样带出来，界面照着说人话，并且给「重试」而不是让用户空转。
+     * 现在把异常原样带出来，界面照着说白话，并且给「重试」而不是让用户空转。
      */
     private val _appListError = MutableStateFlow("")
     val appListError: StateFlow<String> = _appListError.asStateFlow()
@@ -95,7 +95,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
      *   - 打开：把 SUGGESTED_EXCLUDED_PACKAGES 并入 excludedApps
      *   - 关闭：从 excludedApps 中移除所有 SUGGESTED_EXCLUDED_PACKAGES（自定义排除保留）
      * 开关状态由 excludedApps 反推（见 UserPreferences.suggestedExcludedChecked），
-     * 不再单独存一份布尔值——两份状态迟早对不上。
+     * 不再单独存一份布尔值，两份状态迟早对不上。
      */
     fun toggleSuggestedExcluded(checked: Boolean) = viewModelScope.launch {
         val now: Set<String> = try {
@@ -120,7 +120,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
                 val list = listApps()
                 _appList.value = list
                 if (list.isEmpty()) {
-                    // 读到了「零个应用」在真机上不可能——那是系统把清单查询掐了
+                    // 读到了「零个应用」在真机上不可能，那是系统把清单查询掐了
                     _appListError.value = "系统没有返回任何应用：这台机器可能限制了应用列表读取"
                 }
             } catch (t: Throwable) {
@@ -140,7 +140,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
      *
      * 只要桌面上有入口的应用：`getInstalledApplications(MATCH_ALL)` 会把字体包、
      * 共享库、厂商服务全倒出来，那几百行谁也挑不明白。系统应用默认收起，
-     * 需要时用勾选展开——勾选展开后仍然只显示可启动的那些。
+     * 需要时用勾选展开，勾选展开后仍然只显示可启动的那些。
      */
     fun listApps(): List<AppEntry> {
         val pm = appCtx.packageManager

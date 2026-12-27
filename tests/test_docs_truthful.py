@@ -121,7 +121,7 @@ def test_changelog_is_an_index_not_a_novel():
 
 
 def test_documented_api_routes_exist():
-    """文档里写的接口必须真的挂着——过期的路径比没有文档更坑人。"""
+    """文档里写的接口必须真的挂着，过期的路径比没有文档更坑人。"""
     import re
     import tempfile
     import os
@@ -148,3 +148,44 @@ def test_documented_api_routes_exist():
             if norm and norm not in live and norm + "/" not in live:
                 missing.append(f"{name}: {path}")
     assert not missing, "文档写了但服务端没有的接口：\n" + "\n".join(sorted(set(missing)))
+
+
+def _doc_texts():
+    return [(p.name, p.read_text(encoding="utf-8"))
+            for p in ([ROOT / "README.md"] + sorted((ROOT / "docs").glob("*.md")))]
+
+
+def test_capability_ids_in_docs_exist():
+    """文档里引用的能力 id 必须在注册表里有定义，改名后文档要跟着改。"""
+    import re
+    defined = set()
+    for path in (ROOT / "console" / "plugins").glob("*.py"):
+        for m in re.finditer(r'id="(relay\.[a-z0-9_.]+)"', path.read_text(encoding="utf-8")):
+            defined.add(m.group(1))
+    assert defined, "没有从 console/plugins 里读到任何能力 id"
+    missing = []
+    for name, text in _doc_texts():
+        for m in re.finditer(r"`(relay\.[a-z0-9_.]+)`", text):
+            cid = m.group(1)
+            if re.fullmatch(r"relay\.[a-z0-9_.]+\.v\d+", cid):
+                continue        # 契约版本号（relay.api.v1 等），不是能力 id
+            if cid not in defined:
+                missing.append(f"{name}: {cid}")
+    assert not missing, "文档引用了不存在的能力 id：\n" + "\n".join(sorted(set(missing)))
+
+
+def test_doc_resources_exist():
+    """文档里出现的仓库路径与测试名都必须存在（含 ::test_x 这种精确到用例的写法）。"""
+    import re
+    missing = []
+    for name, text in _doc_texts():
+        for m in re.finditer(r"`((?:tests|core|console|ui|android|assets|tools|docs|relayctl)/[\w./-]+\.(?:py|kt|md|json|css|html|js|kts))`", text):
+            if not (ROOT / m.group(1)).exists():
+                missing.append(f"{name}: {m.group(1)}")
+        for m in re.finditer(r"`(tests/[\w/]+\.py)::(\w+)`", text):
+            f, fn = ROOT / m.group(1), m.group(2)
+            if not f.is_file():
+                missing.append(f"{name}: {m.group(1)}")
+            elif f"def {fn}(" not in f.read_text(encoding="utf-8"):
+                missing.append(f"{name}: {m.group(1)}::{fn}")
+    assert not missing, "文档指向了不存在的文件或用例：\n" + "\n".join(sorted(set(missing)))

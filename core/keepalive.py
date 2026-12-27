@@ -7,7 +7,7 @@
    代理服务与看门狗都是独立线程，不依赖 UI 事件循环；窗口只是外壳，
    关掉窗口 = 退到后台继续跑（见 ui/main_window.py 的 on_close）。
 
-2. **进程异常退出 → 系统代理还指着死端口（这是真正的"断网"）**
+2. **进程异常退出 → 系统代理还指着死端口（这是真实的"断网"）**
    两阶段提交只能保证正常路径；这里加 crash guard：未捕获异常、线程崩溃
    都会先把系统代理恢复原值再退出，绝不把机器留在"代理开着但没人接"的状态。
 
@@ -94,7 +94,7 @@ class Watchdog:
 
         if self.system_proxy is not None and getattr(self.system_proxy, "_applied", False):
             if not self._port_listening():
-                # 代理端口没了但系统代理还开着 —— 先恢复，防止用户上不了网
+                # 代理端口没了但系统代理还开着，先恢复，防止用户上不了网
                 self._safe(self.system_proxy.restore)
                 self.proxy_restored += 1
                 actions.append("restore-system-proxy(port-down)")

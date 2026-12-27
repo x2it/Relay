@@ -2,7 +2,7 @@
 r"""退出必须退干净：进程真的结束、内核真的停、目录不再被占。
 
 用户的口径是「点了退出，文件夹删不掉，说明没退干净」。这条链路有三处会漏：
-  ① 内核对（sing-box）从来没被停过——退出后它继续占着 bin\sing-box.exe；
+  ① 内核对（sing-box）从来没被停过，退出后它继续占着 bin\sing-box.exe；
   ② 退出流程中间抛异常就再也走不到 destroy，窗口僵着、进程赖着；
   ③ 主循环结束后还有线程没结束，解释器不退出，Relay.exe 自己锁住目录。
 
@@ -85,7 +85,7 @@ def _read(*parts: str) -> str:
 
 
 def test_quit_stops_the_engine():
-    """退出步骤表里必须有「内核」——以前就是漏了这一条，目录才被锁住。"""
+    """退出步骤表里必须有「内核」，以前就是漏了这一条，目录才被锁住。"""
     src = _read("ui", "main_window.py")
     steps = src.split("def _shutdown_steps(", 1)[1].split("def _stop_hotkey", 1)[0]
     assert '"内核"' in steps, "退出必须停 sing-box，否则 bin 目录一直被占"

@@ -69,7 +69,7 @@ class SpeedTester(
                     )
                 }
                 // 必须走这个节点自己的探测端口。经 2080 测的是当前 VPN 出口，
-                // 测出来的数字和被测节点毫无关系——那才是「速度列全是同一个值」的来源。
+                // 测出来的数字和被测节点毫无关系，那才是「速度列全是同一个值」的来源。
                 val port = com.freeproxy.app.vpn.SingBoxManager.probePortOrNull(p)
                     ?: return TestResult(
                         false,
@@ -115,7 +115,7 @@ class SpeedTester(
                     val contentLength = body.contentLength()
                     val t1 = System.currentTimeMillis()
                     // 读到一半断流/读超时：已读字节仍然算数，按已读量算速率，
-                    // 而不是把整条测速判失败——慢节点最需要的正是这个数字。
+                    // 而不是把整条测速判失败，慢节点最需要的正是这个数字。
                     var partial = 0L
                     runCatching {
                         body.byteStream().use { input ->

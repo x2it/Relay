@@ -30,7 +30,7 @@ def _claim_single_instance() -> bool:
     if os.name != "nt":
         return True
     # 必须用 use_last_error=True 的句柄调，否则 ctypes 不保存错误码，
-    # `GetLastError()` 读到的可能是上一次无关调用的残留值——那会把「就我一个」
+    # `GetLastError()` 读到的可能是上一次无关调用的残留值，那会把「就我一个」
     # 误判成「已经有实例在跑」，接着走去接管别人窗口的路径（历史上这一步
     # 顺着标题撞车杀掉了 explorer，用户看到的是「第一次运行桌面黑了」）。
     try:
@@ -132,7 +132,7 @@ def _retire_stale_instance() -> bool:
     覆盖安装后旧进程常驻托盘：双击新版只会把旧窗口提到前台，用户看到的
     还是旧界面、旧版本号，等于「装了没生效」。判定看两条事实：
     ① 运行中的 exe 路径与当前 exe 不同（另一份安装）；
-    ② 运行中的 exe 文件被改写过——exe 的修改时间晚于进程启动时间，
+    ② 运行中的 exe 文件被改写过，exe 的修改时间晚于进程启动时间，
        说明进程跑的是替换前的旧文件。
     命中任一条，就结束旧进程，等它释放互斥量后由当前版本接管。
     """
@@ -143,7 +143,7 @@ def _retire_stale_instance() -> bool:
     if pid <= 0:
         return False
     # 第一道闸门：占着这个窗口的必须真的是「Relay 这个程序」。
-    # 只按标题找窗口是不够的——解压出来的文件夹窗口、浏览器标签页都可能叫
+    # 只按标题找窗口是不够的，解压出来的文件夹窗口、浏览器标签页都可能叫
     # 「Relay …」，照着标题去 taskkill 会杀掉 explorer.exe，用户看到的就是
     # 「第一次运行，桌面黑了，得重启 explorer」。所以这里先验镜像名，
     # 再验它不在系统外壳名单里，两条都过了才允许往下判断 stale。
@@ -235,7 +235,7 @@ def _take_over_from_older_build() -> bool:
     """占着锁的实例如果是别的版本，就结束它并由当前版本接管。
 
     覆盖安装最常见的现场：旧版还在托盘里跑，新版双击只把旧窗口提到前台，
-    界面还是旧版本、旧文案——用户以为「装了没生效」。这里用实例文件里的
+    界面还是旧版本、旧文案，用户以为「装了没生效」。这里用实例文件里的
     版本号判断，比「exe 路径是否相同」可靠（同路径覆盖升级时路径必然相同）。
     """
     stamp = _read_instance()
@@ -258,10 +258,10 @@ def _take_over_from_older_build() -> bool:
 
 
 def _crash_on_start(exc: BaseException) -> None:
-    """界面起不来时：把原因写进日志、把系统代理修回去、给一句人话。
+    """界面起不来时：把原因写进日志、把系统代理修回去、给一句白话。
 
     「新版双击没反应」这类反馈最难查，因为打包后没有 stderr。这里把 traceback
-    落到 `data/crash.log`，同时执行一次代理自愈——否则界面没起来、代理还指着
+    落到 `data/crash.log`，同时执行一次代理自愈，否则界面没起来、代理还指着
     一个不存在的端口，用户看到的就是「装了个新版，然后整台机器断网」。
     """
     import traceback
@@ -621,7 +621,7 @@ def main():
         print(f"[Relay] 数据迁移跳过：{exc}")
 
     # 任务栏归组：不加这句，Windows 会把进程挂到 python.exe 的图标上，
-    # 于是标题栏是我们的图标、任务栏却是解释器图标——正是"内外图标不一致"。
+    # 于是标题栏是我们的图标、任务栏却是解释器图标，正是"内外图标不一致"。
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("com.x2it.relay")
     except Exception:
@@ -657,7 +657,7 @@ def main():
         _crash_on_start(exc)
         return
 
-    # Tk 的回调异常默认只往 stderr 打印；打包成 exe 后没有 stderr，等于彻底静默：
+    # Tk 的回调异常默认只往 stderr 打印；打包成 exe 后没有 stderr，等于完全静默：
     # 按钮点下去没反应、界面状态错乱，用户和我们都看不到是哪一行炸的。
     # 这里统一接住：记一条到 errlog（诊断面板第 7 节能看到），并在状态行说一句。
     def _tk_exception(exc_type, exc, tb):
@@ -692,7 +692,7 @@ def _global_cleanup(app=None) -> None:
     """所有退出路径共用的收尾（正常退出、异常退出、atexit）。
 
     只做「不依赖窗口」的三件事：系统代理还原、内核停止、本目录残留内核清理。
-    每件事单独兜底，任何一步失败都不影响其它步——退出路径上不许再抛异常。
+    每件事单独兜底，任何一步失败都不影响其它步，退出路径上不许再抛异常。
     """
     try:
         mgr = getattr(app, "sys_proxy_mgr", None)
@@ -717,7 +717,7 @@ def _finalize(app=None) -> None:
 
     为什么必须 `os._exit`：Tk 主循环退出后，解释器还要等所有非 daemon 线程、
     还要跑 atexit。托盘后端线程、控制台连接线程、内核监督线程里任何一个卡住，
-    Relay.exe 就会「窗口没了、进程还在」，把安装目录锁死——用户看到的就是
+    Relay.exe 就会「窗口没了、进程还在」，把安装目录锁死，用户看到的就是
     「点了退出，文件夹正在使用，删不掉」。这里先把清理做完（还原代理、停内核、
     关日志、刷输出），再硬退出，不给任何线程拖住进程的机会。
     """

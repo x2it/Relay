@@ -2,9 +2,9 @@
 """agent：面向 AI 时代的机器接口。
 
 三件事：
-1. `/api/v1/meta`          —— 能力清单（capabilities），Agent 先探后调
-2. `/api/v1/federation/*`  —— 可验证节点包：本机签发 bundle，也接受别人的 bundle
-3. `/api/mcp/*`            —— 给 MCP 客户端的一键配置（Claude Desktop / Cursor / 任意 Agent）
+1. `/api/v1/meta`        ，能力清单（capabilities），Agent 先探后调
+2. `/api/v1/federation/*`，可验证节点包：本机签发 bundle，也接受别人的 bundle
+3. `/api/mcp/*`          ，给 MCP 客户端的一键配置（Claude Desktop / Cursor / 任意 Agent）
 
 设计原则：机读优先。所有响应都是稳定字段的 JSON，带 `schema` 版本号，
 不依赖前端状态；人类界面只是这些接口的消费者之一。
@@ -140,7 +140,7 @@ def apply(ctx, config):
 
         这份配置是要**交给别的机器、别的 Agent 运行时**用的，所以地址必须
         是对方连得上的那个，凭据必须齐（平台那一层 + Relay 那一层）。
-        以前写死 http://127.0.0.1:8888，粘到别处就废——配置本身看不出
+        以前写死 http://127.0.0.1:8888，粘到别处就废，配置本身看不出
         问题，它看起来完全正常。这里按「当前这次访问」的地址生成。
         """
         from console import publicurl
@@ -264,7 +264,7 @@ def apply(ctx, config):
         """把 Skill 文档直接发给客户端，Agent/人都能拿到同一份说明。
 
         文档里的地址是占位符（{{BASE}} / {{CRED}}），这里按「下载这一刻的
-        访问来源」填成真正连得上的地址——否则对方拿到的是一份写着
+        访问来源」填成真正连得上的地址，否则对方拿到的是一份写着
         127.0.0.1 的文档，在别的机器上照抄照用，全都连不上。
         """
         from console import publicurl

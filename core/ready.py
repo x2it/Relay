@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """够用即停（satisficing）：按目标站点找到「能用的」节点，达标就停。
 
-为什么需要它
-------------
 用户的真实需求是「我要访问某个网站」，不是「把几万个代理全测一遍」。
 所以这里的口径是：
 
@@ -34,9 +32,9 @@ CUSTOM_SITE = "custom"
 DEFAULT_SITE = "google"
 
 # 默认门槛：为「能正常访问 Google」预设，用户不需要填任何参数。
-# 延迟上限 1500ms —— 网页首屏可接受；超过即视为不可用。
+# 延迟上限 1500ms，网页首屏可接受；超过即视为不可用。
 DEFAULT_MAX_LATENCY_MS = 1500
-# 速度下限 200 KB/s —— 打开 Google 搜索结果与图片的最低流畅线。
+# 速度下限 200 KB/s，打开 Google 搜索结果与图片的最低流畅线。
 # 之所以默认不为 0：连通但极慢的节点在实际使用中等于不可用，
 # 让它通过只会让用户以为「软件不行」，不如直接判为不达标并继续找。
 # 实测自备订阅节点普遍在 1000~6800 KB/s，200 KB/s 不会误杀正常节点。
@@ -143,7 +141,7 @@ def _probe_one(p: Dict, bar: ReadyBar, timeout: int, measure_speed: bool = True)
     分协议处理：
     - 明文代理（http/https/socks）：CONNECT 隧道握手 → 判定可达并量延迟；
     - 加密节点（ss/vmess/vless/trojan）：必须走真实加密隧道完成 TLS 握手，
-      不能用裸 TCP 直连去试探——那样只会连上端口却完全没验证隧道，
+      不能用裸 TCP 直连去试探，那样只会连上端口却完全没验证隧道，
       这正是「免费池里明明端口通却一个都用不了」的原因之一。
     可达之后再实测吞吐：速度不达标的节点对用户没有价值，不能算「可用」。
 
@@ -236,7 +234,7 @@ def _verify_reuse(items: List[Dict], bar: ReadyBar, workers: int = 16,
                   timeout: int = 5) -> List[Dict]:
     """复用前先真测：记录里的 https_ok 可能是几小时前的结论。
 
-    「导入订阅后仍打不开 Google」的根因之一就是这里——池子里标着可用的节点
+    「导入订阅后仍打不开 Google」的根因之一就是这里，池子里标着可用的节点
     早就死了，界面却直接把它锁定为当前出口。所以复用不是"信记录"，是"再测一次"。
     """
     if not items:
@@ -281,7 +279,7 @@ def find_ready(bar_in: ReadyBar,
     from_store = proxies is None
     pool = store.load_proxies() if from_store else proxies
 
-    # 1) 复用：已有达标节点先用 —— 但先真测一遍，不信任旧结论
+    # 1) 复用：已有达标节点先用，但先真测一遍，不信任旧结论
     reused = ready_from_pool(pool, bar)
     head = reused[:max(bar.need, 4)]
     fresh = _verify_reuse(head, bar, workers, timeout) if verify_reuse else list(head)

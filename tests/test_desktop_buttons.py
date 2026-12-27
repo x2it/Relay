@@ -2,7 +2,7 @@
 """桌面按钮交叉校验：每个 `command=` 指向的东西必须真的存在。
 
 真实故障形态：工具栏/右键菜单里某个按钮 `command=self._x`，而 `_x` 被改名
-或从来没写——tkinter 只在你点它的那一刻抛 AttributeError，界面上「有按钮、点了没反应」。
+或从来没写，tkinter 只在你点它的那一刻抛 AttributeError，界面上「有按钮、点了没反应」。
 Tk 在 CI 里起不来（无 X、无显示），所以这里只做源码级结构断言。
 """
 from __future__ import annotations

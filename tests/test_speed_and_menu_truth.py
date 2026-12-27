@@ -2,9 +2,9 @@
 """速度列不许恒为「未测得」，右键不许弹不出来，双击不许被覆盖。
 
 三条都是用户亲眼见到的现象：
-- 网络明明能用，35 个节点「速度」全是「未测得」——内核验证路径根本没测速；
-- 右键点下去没菜单——菜单项按文案找，文案改了就成了 TclError；
-- 双击表头跑去锁节点——`<Double-1>` 绑了两次，后一次把分区判断覆盖了。
+- 网络明明能用，35 个节点「速度」全是「未测得」，内核验证路径根本没测速；
+- 右键点下去没菜单，菜单项按文案找，文案改了就成了 TclError；
+- 双击表头跑去锁节点，`<Double-1>` 绑了两次，后一次把分区判断覆盖了。
 """
 import re
 from pathlib import Path
@@ -37,7 +37,7 @@ def test_right_click_uses_index_not_label():
     assert "MENU_ITEM_RESTORE = 1" in src
     body = src.split("def _on_right_click", 1)[1].split("def ", 1)[0]
     assert "entryconfigure(MENU_ITEM_RESTORE" in body
-    # 例外必须吞掉：菜单项缺失不该让右键彻底不响应
+    # 例外必须吞掉：菜单项缺失不该让右键完全不响应
     assert "except Exception" in body
 
 

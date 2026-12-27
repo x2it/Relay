@@ -267,7 +267,7 @@ class WebProxy:
     def rewrite_html(self, html: str, base_url: str, chrome: bool = True) -> str:
         """改写相对链接，并在 chrome=True 时挂右下角浮标。
 
-        浮标会占用页面右下角，与"外壳页"顶部那条信息重复 —— 装进 iframe 时
+        浮标会占用页面右下角，与"外壳页"顶部那条信息重复，装进 iframe 时
         传 chrome=False，避免同一件事在页面上说两遍。
         """
         if not html:

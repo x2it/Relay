@@ -92,23 +92,23 @@ fun HomeScreen(
     ) {
         Spacer(Modifier.height(48.dp))
 
-        // —— 顶部状态：圆点 + 主副文案 ——
+        //，顶部状态：圆点 + 主副文案，
         StatusHeader(status = status, storedCount = state.storedCount)
 
         Spacer(Modifier.height(56.dp))
 
-        // —— 主连接按钮：视觉锚点 ——
+        //，主连接按钮：视觉锚点，
         ConnectButton(status = status, onClick = { onToggle(active) })
 
         Spacer(Modifier.height(24.dp))
 
-        // —— 自动挑进度（仅 active 时显示）——
+        //，自动挑进度（仅 active 时显示），
         autoPickMessage?.takeIf { it.isNotBlank() }?.let {
             AutoPickProgress(message = it, progress = autoPickProgress)
             Spacer(Modifier.height(20.dp))
         }
 
-        // —— 当前选中代理（极简单行）——
+        //，当前选中代理（极简单行），
         if (active != null) {
             SelectedProxyRow(
                 p = active, status = status, onClick = onPickProxy,
@@ -131,7 +131,7 @@ fun HomeScreen(
 
         Spacer(Modifier.height(20.dp))
 
-        // —— 流量统计：三栏小字 ——
+        //，流量统计：三栏小字，
         StatsRow(
             sessionStart = state.sessionStart.takeIf { status == VpnStatus.CONNECTED },
             bytesIn = state.bytesIn,
@@ -142,13 +142,13 @@ fun HomeScreen(
 
         Spacer(Modifier.weight(1f))
 
-        // —— 错误提示 ——
+        //，错误提示，
         state.message?.takeIf { it.isNotBlank() && status == VpnStatus.ERROR }?.let {
             ErrorLine(it)
             Spacer(Modifier.height(16.dp))
         }
 
-        // —— 日志入口：极简，仅当有日志时显示 ——
+        //，日志入口：极简，仅当有日志时显示，
         if (state.logs.isNotEmpty()) {
             LogEntry(
                 expanded = showLogs,

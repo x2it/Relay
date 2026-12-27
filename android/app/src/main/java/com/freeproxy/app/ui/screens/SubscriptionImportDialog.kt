@@ -44,8 +44,8 @@ import kotlinx.coroutines.withContext
  * 订阅导入对话框。
  *
  * 两种输入方式，都做**智能识别**，不要求用户先判断格式：
- *   1. 订阅地址（http/https URL）—— 自动拉取后识别内容格式；
- *   2. 直接粘贴订阅内容 —— Clash YAML / sing-box JSON / base64 / 分享链接均可。
+ *   1. 订阅地址（http/https URL），自动拉取后识别内容格式；
+ *   2. 直接粘贴订阅内容，Clash YAML / sing-box JSON / base64 / 分享链接均可。
  *
  * 识别结果如实回显：格式、节点数、跳过的条目及原因。解析不出节点就明确说失败，
  * 绝不假装导入成功（见 docs/05 真实性要求）。

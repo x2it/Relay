@@ -11,7 +11,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// —— 颜色全部来自生成的设计令牌（Tokens.kt），源：assets/design/tokens.json ——
+//，颜色全部来自生成的设计令牌（Tokens.kt），源：assets/design/tokens.json，
 // 桌面端 ui/tokens.py、Web 端 console/web/tokens.css 出自同一份定义，
 // 三端改色只改源，不会出现「一端改了另一端没改」的割裂。
 val Seed       = RelayPrimaryDark

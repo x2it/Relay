@@ -63,7 +63,7 @@ def test_desktop_sortable_columns_all_handled():
     shared_keys = set(re.findall(r'"([^"]+)":', shared.group(1))) if shared else set()
     for c in cols:
         handled = f'sk == "{c}"' in body or c in shared_keys
-        assert handled, f"表头列 {c} 可点，但排序分支里没有它 —— 点了不会重排"
+        assert handled, f"表头列 {c} 可点，但排序分支里没有它，点了不会重排"
 
 
 def test_desktop_sort_respects_direction():

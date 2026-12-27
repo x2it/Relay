@@ -294,7 +294,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 val p = selected
                 if (p == null || !p.isUsable(failLimitNow)) return ToggleOutcome.Invalid("请先在「节点」页选一个可用节点")
                 // 陈旧结论不能直接连。免费池节点常在几十分钟内失效，数据库里的
-                // 「可用」只是上一次的结论：直接连上去的结果就是截图里那样——
+                // 「可用」只是上一次的结论：直接连上去的结果就是截图里那样，
                 // 首页写着「隧道已连接 · 90ms」，浏览器/YouTube 全打不开，
                 // 内核日志里是 `dial tcp 82.38.81.24:25070: i/o timeout`。
                 if (isStale(p)) {
@@ -353,7 +353,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     // ======================================================================
 
     suspend fun pickBestFast(): ProxyInfo? = withContext(Dispatchers.IO) {
-        // 候选数以前写死 10，设置里的 autoPickTopN 只写不读——等于假配置
+        // 候选数以前写死 10，设置里的 autoPickTopN 只写不读，等于假配置
         val n = runCatching { appCtx.userPrefs.autoPickTopN.first() }
             .getOrDefault(10).coerceIn(3, 50)
         val testTimeoutMs = runCatching {
@@ -463,7 +463,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      * 连接唯一入口（首页按钮、列表切换、断线重连、授权回调都走这里）。
      *
      * 锁定语义在此收口：锁定后不允许任何路径换成别的节点；锁定的节点也必须
-     * 复测通过才连，打不开就如实停下——绝不「顺手挑个最快的」，
+     * 复测通过才连，打不开就如实停下，绝不「顺手挑个最快的」，
      * 那正是会让需要稳定出口的平台触发风控的行为。
      */
     fun startVpn(p: ProxyInfo) {
@@ -593,7 +593,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             reconnectAttempts++
-            // 2s / 4s / 8s 指数退避——与设置页文案一致（以前是 2/4/6，文字对不上实现）
+            // 2s / 4s / 8s 指数退避，与设置页文案一致（以前是 2/4/6，文字对不上实现）
             val waitMs = 2000L shl (reconnectAttempts - 1)
             val totalAttempts = 3
             log("$reason，${waitMs / 1000}s 后自动重连（第 $reconnectAttempts/$totalAttempts 次）", LogLine.Level.WARN)

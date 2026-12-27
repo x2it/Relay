@@ -36,7 +36,7 @@ def _error_page(msg: str, url: str, hint: str = "") -> Response:
     """取数失败时的独立页面。
 
     以前这里一开口就是「回控制台」，用户在网页页里点「最近打开」，
-    结果被送回了控制台首页——看起来像链接写错，其实是"没接通"。
+    结果被送回了控制台首页，看起来像链接写错，其实是"没接通"。
     现在说清是哪个环节不通，并把返回做成浏览器上一页/控制台两个真链接。
     """
     html = f"""<!doctype html><meta charset="utf-8">
@@ -130,7 +130,7 @@ def apply(ctx, config):
         return (c["query"].get("url") or "").strip()
 
     def _ready() -> bool:
-        """本地代理在跑、且已经选定了出口——只有这样直连跳转才有意义。"""
+        """本地代理在跑、且已经选定了出口，只有这样直连跳转才有意义。"""
         srv = getattr(app, "proxy_server", None)
         if srv is None or not getattr(srv, "_running", False):
             return False

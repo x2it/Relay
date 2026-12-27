@@ -255,7 +255,7 @@ fun SubscriptionsScreen(
 
 /**
  * 改一条已登记订阅：名称 + 地址。
- * 换地址不会丢停用状态与命名——那正是「删了重加」最烦的地方。
+ * 换地址不会丢停用状态与命名，那正是「删了重加」最烦的地方。
  */
 @Composable
 private fun EditSubscriptionDialog(
@@ -372,7 +372,7 @@ private fun SubscriptionRow(
             statusColor = OnSurfaceMute
         }
     }
-    // 服务端没报用量时是空串 —— 这一行整行不渲染，不占位也不写 0 / 0
+    // 服务端没报用量时是空串，这一行整行不渲染，不占位也不写 0 / 0
     val usageText = SubscriptionEntity.usageLine(
         usedBytes = sub.usedBytes,
         totalBytes = sub.totalBytes,

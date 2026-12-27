@@ -35,7 +35,7 @@ def test_same_key_is_deduped_but_reported_to_status_line(monkeypatch):
 
 
 def test_validation_cannot_start_twice():
-    """连点「验证」会起两个线程、两条进度、两串错误弹窗——直接在入口挡住。"""
+    """连点「验证」会起两个线程、两条进度、两串错误弹窗，直接在入口挡住。"""
     from pathlib import Path
     src = (Path(__file__).resolve().parents[1] / "ui/main_window.py").read_text(encoding="utf-8")
     assert "_check_running = True" in src

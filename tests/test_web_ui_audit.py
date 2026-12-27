@@ -21,7 +21,7 @@ def _read(name):
 
 
 def test_boot_has_no_undefined_handler():
-    """boot 里不能引用未定义的函数——否则启动序列中断，页面全白。"""
+    """boot 里不能引用未定义的函数，否则启动序列中断，页面全白。"""
     js = _read("app.js")
     boot = js.split("(function boot()")[1]
     for fn in ("addFeed", "addSource"):
@@ -64,7 +64,7 @@ def test_icons_come_from_sprite_only():
 
 
 def test_no_letter_abbreviation_icons():
-    """格式卡片图标不再用字母缩写（C/Sg/Sb/QX…）——那是设计语言里最刺眼的不一致。"""
+    """格式卡片图标不再用字母缩写（C/Sg/Sb/QX…），那是设计语言里最刺眼的不一致。"""
     js = _read("app.js")
     m = re.search(r"const FMT_ICON\s*=\s*\{[^}]*'[A-Za-z0-9]{1,3}'", js)
     assert not m, f"格式图标仍是字母缩写：{m.group(0) if m else ''}"
@@ -114,7 +114,7 @@ def test_dialog_system_exists():
 def test_platform_credential_is_accepted():
     """云端部署：平台网关校验过的 sharecode 必须被 Relay 认下。
 
-    线上 401 的根因就是双重鉴权——平台已经校验过，Relay 又要一套口令，
+    线上 401 的根因就是双重鉴权，平台已经校验过，Relay 又要一套口令，
     用户从分享链接进来第一件事是被要求输一个他根本不知道在哪的口令。
     """
     import os
@@ -179,7 +179,7 @@ def test_frontend_forwards_platform_credential():
 def test_grid_columns_can_shrink():
     """grid 的列必须允许收缩到内容宽度以下。
 
-    `1fr` 的隐含 min-width 是 auto，列不会比内容窄——长文本（订阅地址）
+    `1fr` 的隐含 min-width 是 auto，列不会比内容窄，长文本（订阅地址）
     会把整列撑宽，卡片随之溢出屏幕右边界。必须写 minmax(0, 1fr)。
     """
     css = _read("style.css")
@@ -205,7 +205,7 @@ def test_cloud_serve_defaults_to_real_nodes_not_demo():
 
     演示池（_demo_nodes）是 48 个假节点，IP 形如 10.x.x.x、密码形如 pw0。
     真实部署若混进假节点，用户看到「48 节点 / 36 可用」会误以为自己的
-    付费订阅已经生效——这正是之前「把有效的做成无效」的观感来源。
+    付费订阅已经生效，这正是之前「把有效的做成无效」的观感来源。
 
     所以：cloud_serve.py 里 RELAY_CLOUD_DEMO 的默认值必须是 "0"，
     读回时的默认值也必须是 "0"（环境变量为空串时不得回落到演示池）。

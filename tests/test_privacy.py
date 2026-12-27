@@ -126,7 +126,7 @@ def test_hostname_is_passed_to_exit_not_resolved_locally():
 
 
 def test_plain_http_upstream_exposes_full_url():
-    """对照组：明文 HTTP 上游会看到完整 URL —— 这就是为什么默认要加密。"""
+    """对照组：明文 HTTP 上游会看到完整 URL，这就是为什么默认要加密。"""
 
     class HttpRecorder:
         def __init__(self):
@@ -183,7 +183,7 @@ def test_engine_config_sends_dns_through_tunnel():
     assert cfg["dns"]["final"] == "dns-remote"
     remote = [x for x in cfg["dns"]["servers"] if x["tag"] == "dns-remote"][0]
     assert remote["detour"] == "relay-out", "目标域名必须经节点出站解析"
-    # 只有节点服务器域名（和 .cn）用系统解析器 —— 它本来就是代理地址，不存在泄漏面
+    # 只有节点服务器域名（和 .cn）用系统解析器，它本来就是代理地址，不存在泄漏面
     local = [x for x in cfg["dns"]["servers"] if x["tag"] == "dns-local"][0]
     assert local["type"] == "local"
     assert cfg["route"]["default_domain_resolver"] == "dns-local"

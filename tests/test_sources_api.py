@@ -2,7 +2,7 @@
 """公开源接口：增 / 改（含只改名）/ 启停 / 删 / 校验。
 
 背景：界面上的地址是脱敏的，用户改名时拿不到原值。若 PATCH 强制要求地址，
-「改个名字」就会变成「必须把地址重打一遍」——这是被真实吐槽过的交互。
+「改个名字」就会变成「必须把地址重打一遍」，这是被真实吐槽过的交互。
 """
 import json
 
@@ -15,7 +15,7 @@ from core import store as core_store
 
 @pytest.fixture(scope="module")
 def app():
-    """能力注册表是进程级单例，一个进程只能建一个 app —— 建一次，各用例共用。"""
+    """能力注册表是进程级单例，一个进程只能建一个 app，建一次，各用例共用。"""
     return console_api.build_default_app(demo=True)
 
 
@@ -89,6 +89,6 @@ def test_toggle(app, store_file):
 
 
 def test_plugin_manifest_complete():
-    """插件声明缺 apply 会装不上，且只在运行时报错——静态先挡一道。"""
+    """插件声明缺 apply 会装不上，且只在运行时报错，静态先挡一道。"""
     for key in ("id", "name", "version", "description", "inject", "apply"):
         assert key in src_plugin.PLUGIN, key

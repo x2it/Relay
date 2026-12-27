@@ -8,7 +8,7 @@ import androidx.room.PrimaryKey
  * 已登记订阅（对齐桌面端 `core/feeds.py` 的 data/feeds.json 与 Web 端 `relay.feeds`）。
  *
  * 「导入」是动作，「订阅源」是配置域：用户把地址导进来之后，地址本身要被记住，
- * 才能再次刷新、临时停用或移除。只存地址不存节点内容——节点内容在 proxies 表里，
+ * 才能再次刷新、临时停用或移除。只存地址不存节点内容，节点内容在 proxies 表里，
  * 刷新后按 (host, port) 幂等合并，不会重复堆积。
  */
 @Entity(
@@ -47,7 +47,7 @@ data class SubscriptionEntity(
         /**
          * 用量 / 到期的一句话，与桌面端 `feeds.userinfo_line` 同一套规则、同一顺序：
          * 先流量（已用 / 总量 或「已用 · 不限量」），再到期（剩 N 天 / 今天到期 / 已过期 N 天）。
-         * 没有数据就返回空串，界面不显示这一行——绝不填 0 / 0 充数。
+         * 没有数据就返回空串，界面不显示这一行，绝不填 0 / 0 充数。
          */
         fun usageLine(
             usedBytes: Long,

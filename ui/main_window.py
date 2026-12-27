@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Relay 主窗口 —— terminal 暗色风格（对齐 Android）。"""
+"""Relay 主窗口，terminal 暗色风格（对齐 Android）。"""
 import os
 import queue
 import time
@@ -86,7 +86,7 @@ COL_HEADERS = {
 }
 # 表头与单元格必须同一个对齐方式：表头默认居中、单元格按列左右对齐，
 # 看起来就是「有的居中、有的左对齐」。文本列一律左对齐、数字列右对齐、
-# 「可用」这种单字符标记居中——表头跟着走，视觉上才是一条线。
+# 「可用」这种单字符标记居中，表头跟着走，视觉上才是一条线。
 SORTABLE = ("idx", "ip", "port", "protocol", "https", "cert", "country",
             "latency", "speed", "source", "last_check")
 
@@ -301,7 +301,7 @@ class MainWindow:
         self.brand = BrandMark(brand_row)
         self.brand.pack(side="left")
         # 顶栏只留「产品 + 它干什么」：出品方已经在窗口标题与关于卡里，这里再写一遍
-        # 就是同一行字连着出现两次（截图上那处重复），既不优雅也挤占导航位置。
+        # 就是同一行字连着出现两次（截图上那处重复），既重复又挤占导航位置。
         tk.Label(brand_row, text=BRAND_TAGLINE, bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE - 1)).pack(side="left", padx=(11, 6))
         # 版本号写在顶栏：判断「我现在跑的是不是刚装的那版」只用眼睛，不用去翻关于。
@@ -567,7 +567,7 @@ class MainWindow:
         self.btn_fetch.pack(side="left", padx=(0, 6))
         # 验证放一个小组：主按钮按设置走（待测 / 全部），旁边常驻「全部重测」，
         # 想立刻一条不留地重测不用先进配置。范围设为「全部重测」时这个副按钮
-        # 自动收起——两个按钮做同一件事只会让人犹豫点哪个。
+        # 自动收起，两个按钮做同一件事只会让人犹豫点哪个。
         self._check_group = tk.Frame(row1, bg=theme.COLOR_CARD)
         self._check_group.pack(side="left")
         self.btn_check = RoundedButton(self._check_group, f"{Icon.CHECK} 验证待测",
@@ -686,7 +686,7 @@ class MainWindow:
                   f" · 不可用 {bad} · 未检测 {unknown}"))
 
         # 比例条按容器真实像素算。以前写死 600px：窗口比它窄就溢出、比它宽就
-        # 右边空一截，看起来像「条没画满」——这是真正的错位，不是审美问题。
+        # 右边空一截，看起来像「条没画满」，这是真实的错位，不是审美问题。
         self._pool_counts = (ok + mid, bad + unsafe, unknown)
         self._paint_pool_bar()
         if total == 0:
@@ -802,7 +802,7 @@ class MainWindow:
         tk.Label(row2, text="KB/s", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left", padx=(0, 14))
 
-        # 国家自检：订阅只有 IP 时不编造，也不留空——按 IP 归属地查一次，
+        # 国家自检：订阅只有 IP 时不编造，也不留空，按 IP 归属地查一次，
         # 查不到就仍是「未知」。写在这里是因为它属于「筛选/整理」这一段工作。
         RoundedButton(row2, "补全国家", kind="ghost",
                       command=self._fill_countries).pack(side="left", padx=(4, 0))
@@ -1168,7 +1168,7 @@ class MainWindow:
 
         # 排序
         # 以前「延迟」「速度」两列把方向写死成一种（reverse 被忽略），点表头
-        # 只换箭头不换顺序 —— 看着能点，其实没生效。现在统一交给
+        # 只换箭头不换顺序，看着能点，其实没生效。现在统一交给
         # core.sorting：可用优先、缺数据垫底、方向一律听 _sort_desc。
         sk = self._sort_key
         if sk:
@@ -1207,7 +1207,7 @@ class MainWindow:
 
     def _request_refresh(self, delay_ms: int = 80):
         """合并高频刷新：搜索框每敲一个字符、每个下拉变化都会触发一次刷新，
-        3000 行全量重建 Treeview 足以把界面卡住——表现是「打字没反应」。
+        3000 行全量重建 Treeview 足以把界面卡住，表现是「打字没反应」。
 
         80ms 内只跑最后一次；直接调用 `_refresh_table()` 的地方仍然立即刷新。
         """
@@ -1248,7 +1248,7 @@ class MainWindow:
                 tags.append("bad")
             if n % 2 == 1:
                 tags.append("alt")
-            # 「可用」列说人话：是 / 否 / —（没测过）。
+            # 「可用」列说白话：是 / 否 / —（没测过）。
             # ✓ 这种符号在中文表格里既不好读，也解释不了「✓ 到什么程度」。
             if p.get("alive") and (p.get("protocol", "http") in ENCRYPTED_PROTOCOLS
                                    or p.get("https_ok")):
@@ -1573,7 +1573,7 @@ class MainWindow:
         """一个按钮承担两件事：空闲时按范围验证（待测 / 全部），忙时「停止」。
 
         忙分两种：抓取中 / 检测中。都走同一个取消标志，停止后保留已完成的结果，
-        不会把已有节点清空——用户按下停止的诉求是「先给我现在能用的」。
+        不会把已有节点清空，用户按下停止的诉求是「先给我现在能用的」。
         """
         if not self._busy:
             self._on_check_all()
@@ -1806,13 +1806,13 @@ class MainWindow:
     def _finish_open(self, url: str, retried: bool = False):
         """把出口调到真能打开 url 的状态，再交给默认浏览器。
 
-        自检不通时不再「弹个窗让用户自己去点一键复用」——那等于把问题退回去。
+        自检不通时不再「弹个窗让用户自己去点一键复用」，那等于把问题退回去。
         第一次失败就自动把池子按真隧道重验一轮，验完自动接着打开；只有第二轮仍然
         不通才提示，且提示里给出下一步。
 
         **所有阻塞动作都放到后台线程**：切内核要重启 sing-box（单次最长 6 秒，最多
         4 次）、建隧道自检单次最长 10 秒。这些以前同步跑在按钮回调里，Windows 会
-        直接把窗口标成「（未响应）」——用户看到的就是程序挂了。
+        直接把窗口标成「（未响应）」，用户看到的就是程序挂了。
         """
         if getattr(self, "_opening", False):
             return
@@ -1873,7 +1873,7 @@ class MainWindow:
     def _ensure_egress(self, host: str, attempts: int = 4):
         """自检当前出口能否真正打开 host；不通就在 HTTPS 候选里换一个，最多 attempts 次。
 
-        为什么必须自检：节点「TCP 通 + 延迟低」不代表浏览器能打开——
+        为什么必须自检：节点「TCP 通 + 延迟低」不代表浏览器能打开，
         隧道建不起来时，浏览器拿到的是非 TLS 字节，直接 ERR_SSL_PROTOCOL_ERROR。
         这里按浏览器视角做一次真握手，失败就自动换出口，用户点一下即可用。
         """
@@ -2212,7 +2212,7 @@ class MainWindow:
         """诊断全部在后台线程跑，主线程只负责把结果贴到日志里。
 
         为什么必须这样：出口自检要真的拉 4 个网站首页，最坏十几秒；
-        同步跑会把窗口冻住，用户以为软件死了——这正是「专业」与「能用」的分界。
+        同步跑会把窗口冻住，用户以为软件死了，这正是「专业」与「能用」的分界。
         """
         btn.set_text("诊断中…")
         btn.configure_state("disabled")
@@ -2260,7 +2260,7 @@ class MainWindow:
     def _diagnostic_body(self, write, ok, bad, w, post):
         """七节诊断：第 1 节出口自检（真实页面），第 2~6 节本地逐项排查，
         第 7 节把「被兜底吞掉的错误」摆出来，第 8 节交代「上次退出干不干净」
-        ——否则功能坏了只剩「数字不动」，退出漏了只剩「文件夹正在使用」。"""
+       ，否则功能坏了只剩「数字不动」，退出漏了只剩「文件夹正在使用」。"""
         import socket, time
 
         # === 1 / 6 · 出口自检：现在这个出口到底能不能打开网站 ===
@@ -2514,7 +2514,7 @@ class MainWindow:
             self.server = None
             return
         # 上次锁定的节点：启动时只恢复了 rotator 指针，内核还停在别处。
-        # 这里补上"锁了就走它"——不可用则自动解除，绝不让用户顶着死节点以为在加速。
+        # 这里补上"锁了就走它"，不可用则自动解除，绝不让用户顶着死节点以为在加速。
         if self.rotator.is_locked():
             def _adopt():
                 from core import selection
@@ -2590,7 +2590,7 @@ class MainWindow:
         """把内核出站切到指定节点，并等到它真的生效（同步版，只能在后台线程调）。
 
         刚锁定新节点时内核 socket 还指着旧节点，立刻按浏览器视角自检必然失败，
-        看起来像「换了节点照样打不开」——所以要等 engine_alive()。
+        看起来像「换了节点照样打不开」，所以要等 engine_alive()。
 
         线程约束：内部要等最多 timeout 秒，绝不能在 Tk 主线程调用；
         多个线程同时要求换出口时靠 _engine_lock 串行，后到的复用前一个的结果。
@@ -2653,7 +2653,7 @@ class MainWindow:
             self.server = None
         # 内核跟着停：本地代理都关了，sing-box 留着只是白占内存和一个 exe 句柄。
         # 不停它的话，用户「关掉代理」之后安装目录依然被锁着，紧接着的覆盖安装
-        # 就会失败——这正是「关了就删不掉」的来源之一。
+        # 就会失败，这正是「关了就删不掉」的来源之一。
         try:
             from core.engine import ENGINE
             ENGINE.stop()
@@ -2669,7 +2669,7 @@ class MainWindow:
 
         为什么会有顺序：全机代理干的事就是把 Windows 系统代理指向
         `127.0.0.1:port`。这个端口要是没人监听，所有程序的请求就会打到死端口、
-        直接被拒——全机断网。所以「先有本地代理，再改系统代理」不是多余的规矩，
+        直接被拒，全机断网。所以「先有本地代理，再改系统代理」不是多余的规矩，
         而是这件事本身的物理前提（Clash / v2rayN 内部也是这个顺序）。
 
         但前提归前提，**不该让用户自己去凑**：点「全机代理」时先自动起监听、
@@ -2891,14 +2891,14 @@ class MainWindow:
             from core import selection
             try:
                 ok, detail = selection.lock_to(self.server, p)
-            except Exception as exc:  # noqa: BLE001 - 任何异常都要给用户一句人话
+            except Exception as exc:  # noqa: BLE001 - 任何异常都要给用户一句白话
                 ok, detail = False, f"锁定失败：{exc.__class__.__name__}: {exc}"
 
             def back():
                 if not ok:
                     # 实测打不开就把结论写回节点：列表里这一行会变成「否」。
                     # 之前只弹一个白底系统框，表格仍写着「是」，用户看到的是
-                    # 「明明显示可用，点上去说不通」——自相矛盾的界面比报错更糟。
+                    # 「明明显示可用，点上去说不通」，自相矛盾的界面比报错更糟。
                     try:
                         p["alive"] = False
                         p["https_ok"] = False
@@ -2927,7 +2927,7 @@ class MainWindow:
     def _style_menu(self, menu):
         """把一个 tk.Menu 按当前主题上色。
 
-        Windows 上 Tk 的弹出菜单如果不显式给色，会按系统外观画成白底深字——
+        Windows 上 Tk 的弹出菜单如果不显式给色，会按系统外观画成白底深字，
         在暗色界面里突兀得像另一个程序。所有弹出菜单都从这里取色，
         换肤时也调它，不允许各处手写颜色。
         """
@@ -3149,7 +3149,7 @@ class MainWindow:
                 self.tree.selection_set(row)
             # 按锁定状态启停「恢复自动选路」。必须用索引：按文案找时，文案一改
             # （「解除锁定（回到自动）」→「恢复自动选路」）就抛 TclError，
-            # 整个右键菜单不弹——用户看到的就是「右键功能没了」。
+            # 整个右键菜单不弹，用户看到的就是「右键功能没了」。
             locked = self.rotator.is_locked()
             try:
                 self.menu.entryconfigure(MENU_ITEM_RESTORE,
@@ -3166,7 +3166,7 @@ class MainWindow:
         - 列分隔线上：该列按内容自适应宽度（面板里其他表也是这样）。
 
         以前不分区，双击表头也走「锁定选中节点」，于是弹「请先选中要锁定的
-        节点」——用户以为表格坏了，其实只是双击落错了地方。
+        节点」，用户以为表格坏了，其实只是双击落错了地方。
         """
         region = self.tree.identify_region(event.x, event.y)
         if region == "separator":
@@ -3313,7 +3313,7 @@ class MainWindow:
 
         为什么分两档：用户点「关闭」的本意是「别占我看得见的地方，但别退」。
         托盘图标只要**自证可见**（`is_up()` 看的是图标真实可见，不是线程起来了），
-        就 `withdraw()` 收进通知区；托盘不可用时绝不能隐藏——那样既不占任务栏、
+        就 `withdraw()` 收进通知区；托盘不可用时绝不能隐藏，那样既不占任务栏、
         也没有通知区入口，用户唯一的感觉是「它消失了，还回不来」，所以退到任务栏。
         两条路都留了唤回方式：双击托盘图标 / 点任务栏 / 全局热键（注册成功才在界面上写）。
         """
@@ -3395,11 +3395,11 @@ class MainWindow:
         热键、关窗兜底多条路同时触发，重复调用不能互相踩。
 
         顺序为什么是这样：
-          1. 系统代理先还原——本地端口马上要没了，指向死端口=全机断网；
+          1. 系统代理先还原，本地端口马上要没了，指向死端口=全机断网；
           2. 停本地代理（不再接新连接）；
-          3. 停内核（sing-box）——**这一条以前漏了**，它会让 exe 留着锁住安装目录；
+          3. 停内核（sing-box），**这一条以前漏了**，它会让 exe 留着锁住安装目录；
           4. 停后台线程（看门狗、热键、托盘）；
-          5. 取消定时器、落盘、清实例登记——磁盘只能最后写，先写会被后面的步骤覆盖。
+          5. 取消定时器、落盘、清实例登记，磁盘只能最后写，先写会被后面的步骤覆盖。
         """
         from core.engine import ENGINE
 
@@ -3469,7 +3469,7 @@ class MainWindow:
         """真正退出：分步撤、每步兜底、最后一定销毁窗口并让进程真的结束。
 
         为什么不再写成一条直线：以前只要中间任何一步抛异常（还原系统代理失败、
-        存盘失败），后面的 `root.destroy()` 就再也走不到——窗口僵着，用户以为
+        存盘失败），后面的 `root.destroy()` 就再也走不到，窗口僵着，用户以为
         「退了」，进程还在，安装目录被锁住。现在每一步单独接住异常、记进
         `data/last_exit.json`，窗口的销毁放在 finally 里，谁也拦不住。
         """

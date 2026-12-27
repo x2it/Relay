@@ -6,7 +6,7 @@ import org.junit.Test
 
 /**
  * 「可用」= 能建 HTTPS 隧道（与桌面 core.store.usable、Web「HTTPS 可用」同义）。
- * 公开源里大量节点 TCP 通、http 通、CONNECT 被拒——它们不能算可用。
+ * 公开源里大量节点 TCP 通、http 通、CONNECT 被拒，它们不能算可用。
  */
 class ProxyUsableSemanticsTest {
 

@@ -2,8 +2,8 @@
 """代理验证与测速。多线程并发。
 
 验证策略：
-1. 先测 HTTP 连通性（http://httpbin.org/ip）—— 宽松
-2. 再测 CONNECT 隧道能力（socket 连接 + CONNECT google.com:443）—— 浏览器实际需要
+1. 先测 HTTP 连通性（http://httpbin.org/ip），宽松
+2. 再测 CONNECT 隧道能力（socket 连接 + CONNECT google.com:443），浏览器实际需要
 3. HTTP 通但 CONNECT 不通 → alive=True, https_ok=False（仅 HTTP 可用，浏览器无法访问 HTTPS）
 4. CONNECT 通 → alive=True, https_ok=True（浏览器可访问 Google/YouTube 等）
 5. 都不通 → alive=False
@@ -51,7 +51,7 @@ def _proxy_url(p: Dict) -> str:
 
 # ---------------------------------------------------------------- 证书校验
 # 「可用」的旧标准是「隧道能建 + 收到 TLS 字节」，但握手时把校验关掉了
-# （CERT_NONE）。免费池里有一类节点会在中间换掉证书——浏览器打开就是
+# （CERT_NONE）。免费池里有一类节点会在中间换掉证书，浏览器打开就是
 # 「你的连接不是专用连接 / 攻击者可能试图窃取你的信息」。它们不是慢，
 # 是**不安全**，必须判成不可用并单独标出来，不能让用户点了才发现。
 CERT_OK = "ok"          # 证书链可信、域名对得上
@@ -68,7 +68,7 @@ _CERT_REASONS = {
 
 
 def cert_reason(exc: BaseException) -> str:
-    """把 ssl 的校验错误翻成一句人话（界面、诊断、报告共用同一句）。"""
+    """把 ssl 的校验错误翻成一句白话（界面、诊断、报告共用同一句）。"""
     code = getattr(exc, "verify_code", 0) or 0
     head = _CERT_REASONS.get(code, "证书校验未通过")
     detail = (getattr(exc, "verify_message", "") or "").strip()
@@ -90,7 +90,7 @@ def _tls_verdict(sock, host: str, timeout: int = 10,
     """在已建好的隧道上做「会校验证书」的 TLS，返回 (握手成功, 证书状态, 说明)。
 
     这里绝不能再用 CERT_NONE：判据一旦不校验证书，MITM 节点就会被算成「可用」，
-    用户点开就是一屏红色告警——正是「免费池里的不安全节点」这件事本身。
+    用户点开就是一屏红色告警，正是「免费池里的不安全节点」这件事本身。
 
     「慢」不等于「不通」：握手一旦成功、证书一旦可信，这条链路就已经能满足
     「浏览器能打开目标站」的定义。以前把「随后读到 body 字节」也算进判据，
@@ -272,7 +272,7 @@ def _check_via_engine(proxy: Dict, timeout: int = CHECK_TIMEOUT) -> Optional[Dic
                 latency = int((time.time() - t0) * 1000) if ok else 0
                 if ok:
                     # 测速必须在引擎还活着的时候做：内核一停，那条 SOCKS 端口就没了。
-                    # 以前这里只写 speed=0，于是「速度」列对加密节点恒为「未测得」——
+                    # 以前这里只写 speed=0，于是「速度」列对加密节点恒为「未测得」，
                     # 网络明明能用却一个数都没有，看起来就是假功能。
                     from core import speedtest
                     host, _, port = str(st.socks).rpartition(":")
@@ -303,8 +303,8 @@ def _check_encrypted(proxy: Dict, timeout: int = CHECK_TIMEOUT) -> Dict:
     """加密代理检测：优先用真实内核起节点再探测 204，内核不可用时退回内置实现。
 
     分两步，缺一不可：
-    1) 可达性：经隧道与目标站点完成 TLS 握手并取到响应头 —— 决定「能不能用」；
-    2) 真实吞吐：下载一段固定大小的真实数据 —— 决定「够不够快」。
+    1) 可达性：经隧道与目标站点完成 TLS 握手并取到响应头，决定「能不能用」；
+    2) 真实吞吐：下载一段固定大小的真实数据，决定「够不够快」。
     只下 generate_204（几十字节）算出的速度没有意义，会让慢节点被误判为可用。
     """
     via_engine = _check_via_engine(proxy, timeout=timeout)
@@ -452,7 +452,7 @@ def check_one(proxy: Dict, test_url: str = CHECK_TEST_URL,
 
     # Step 3: 测速（下载真实数据；generate_204 的响应体是空的，测不出任何速率）
     # 只对「能建 HTTPS 隧道」的节点测：仅 HTTP 的节点本来就打不开 HTTPS 站点，
-    # 给它测速既慢又误导——那 66 个「仅 HTTP」以前也进测速，白等超时。
+    # 给它测速既慢又误导，那 66 个「仅 HTTP」以前也进测速，白等超时。
     if alive and https_ok:
         from core import speedtest
         speed_kbps = speedtest.measure(proxy, want_bytes=SPEED_SAMPLE_BYTES,

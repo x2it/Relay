@@ -201,7 +201,7 @@ object OkHttpFactory {
             // 1) TCP 连接代理服务器
             val proxyAddr = InetSocketAddress(proxyInfo.host, proxyInfo.port)
             sock.connect(proxyAddr, effectiveTimeout)
-            // 2) SOCKS 握手：连接到真正的 target
+            // 2) SOCKS 握手：连接到真实的 target
             when (proxyInfo.type) {
                 ProxyType.SOCKS5 -> internalSocks5Connect(
                     sock, proxyInfo, targetHost, targetPort,
