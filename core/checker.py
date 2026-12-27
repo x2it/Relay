@@ -268,24 +268,38 @@ def _check_via_engine(proxy: Dict, timeout: int = CHECK_TIMEOUT) -> Optional[Dic
                 return None
             st = _PROBE_ENGINE.start(proxy)
             if st.running and st.socks:
-                ok = _socks_tunnel_ok(st.socks, timeout)
+                from core import curlprobe
+                cert = CERT_UNKNOWN
+                cert_detail = ""
+                budget = max(8.0, min(float(timeout), 12.0))
+                # 状态码、证书、速度都从同一次真实访问里取：和浏览器走的是同一条
+                # 隧道、同一套证书校验，结论不会自相矛盾。
+                res = curlprobe.probe(st.socks, curlprobe.PROBE_204, timeout=budget)
+                if res is None:
+                    # 没有 curl（或被安全软件挡住）才退回内置探测；此时证书未测
+                    ok = _socks_tunnel_ok(st.socks, timeout)
+                else:
+                    ok = res["code"] in ("200", "204")
+                    cert, cert_detail = curlprobe.cert_verdict(res)
                 latency = int((time.time() - t0) * 1000) if ok else 0
+                if cert:
+                    # 证书结论跟着节点走，四端读同一份：以前这条路从不写 cert，
+                    # 于是加密节点的「证书」列整列是「—」，看起来像没做这件事。
+                    _mark_cert(proxy, cert, cert_detail)
+                if ok and cert == CERT_BAD:
+                    # 隧道通了但证书被换掉：浏览器会自己拦下来，报「可用」等于骗人去点
+                    ok = False
+                    latency = 0
                 if ok:
                     # 测速必须在引擎还活着的时候做：内核一停，那条 SOCKS 端口就没了。
-                    # 以前这里只写 speed=0，于是「速度」列对加密节点恒为「未测得」，
-                    # 网络明明能用却一个数都没有，看起来就是假功能。
-                    from core import speedtest
-                    host, _, port = str(st.socks).rpartition(":")
-                    speed = speedtest.measure_via_socks(
-                        (host or "127.0.0.1", int(port or 0)),
-                        want_bytes=speedtest.WANT_BYTES,
-                        timeout=max(8.0, min(float(timeout), 12.0)))
+                    speed, used = curlprobe.speed_kbps(st.socks, timeout=budget)
                     if speed <= 0:
                         # 节点能用但没测到字节：留痕，否则整列「未测得」无从判断
                         # 是节点太慢、下载源被挡，还是测速链路自己坏了。
                         errlog.record("speed 0 via engine", "checker.engine",
                                       f"{proxy.get('protocol')}://{proxy.get('ip')}:"
                                       f"{proxy.get('port')}")
+
         except Exception:
             ok = False
         finally:

@@ -1769,10 +1769,8 @@ class MainWindow:
         for label, url in oneshot_entries(self.settings):
             m.add_command(label=label, command=lambda u=url: self._open_site(u))
         m.add_command(label="编辑快捷站点…", command=self._edit_shortcuts)
-        m.add_separator()
-        # 「接管系统代理」留在这里（它同时会起本地端口），「还原直连」与顶栏「恢复」
-        # 是同一个动作，只保留顶栏那一个入口，避免同一件事两处按钮。
-        m.add_command(label="系统代理：接管", command=self._on_quick_config)
+        # 「接管系统代理」不再单列：点「启动本地代理」就是接通（监听 + 系统代理），
+        # 同一件事两个入口只会让人犹豫点哪个。还原直连仍只保留顶栏「恢复」。
         try:
             x = self.btn_oneshot.winfo_rootx()
             y = self.btn_oneshot.winfo_rooty() + self.btn_oneshot.winfo_height() + 4
@@ -1944,21 +1942,6 @@ class MainWindow:
             # 换了出口必须等内核也换过去，否则还在用旧节点的 socket，自检必然接着失败
             self._engine_apply_blocking(nxt)
         return False, last
-
-    def _on_quick_config(self):
-        """一键配置：本地代理 + 系统代理（浏览器零配置即可用）。"""
-        if not (self.server and self.server.is_running()):
-            self._on_toggle_server()
-        if not self.sys_proxy_mgr.is_applied:
-            self._on_toggle_system_proxy()
-        self.status.set("keepalive", "已配置：本地代理 + 系统代理，浏览器直接可用")
-
-    def _on_quick_restore(self):
-        """一键恢复：关掉系统代理，回到不影响系统的状态。"""
-        if self.sys_proxy_mgr.is_applied:
-            self.sys_proxy_mgr.emergency_restore()
-        self._update_sys_proxy_btn()
-        self.status.set("keepalive", "已恢复：系统代理已关闭，流量回到直连")
 
     def _owned(self):
         """自己导入的节点（订阅导入进来的）。快速开始优先只验证这批。
@@ -2180,14 +2163,17 @@ class MainWindow:
             if alive:
                 self._finish_open(pending)
                 return
+        # 快速开始的终点是「浏览器能上网」，不是「端口上有人听」：
+        # 只起监听不接系统代理，等于把最后一步留给用户自己猜。
+        connected, conn_msg = (False, "没有可用出口")
+        if alive:
+            connected, conn_msg = self._ensure_online()
+            self.status.set("keepalive", conn_msg)
         msg = "快速开始完成\n\n"
         if reused:
             msg += f"复用 {reused[1]} 的可用节点快照 {reused[0]} 个，未重新抓取\n"
-        msg += f"可用节点：{alive} 个\n本地代理："
-        if self.server:
-            msg += f"{self.settings['local_host']}:{self.settings['local_port']} 运行中\n浏览器代理设为该地址即可使用"
-        else:
-            msg += "未启动（无可用节点）"
+        msg += f"可用节点：{alive} 个\n"
+        msg += conn_msg if connected else f"未接通：{conn_msg}"
         ui_notify.info("快速开始", msg)
 
     # ---------------- 诊断面板 ----------------
@@ -2314,6 +2300,13 @@ class MainWindow:
         # === 1 / 6 · 出口自检：现在这个出口到底能不能打开网站 ===
         write("")
         write("1/8 出口自检（经本软件真实访问网站）", "h")
+        # 先交代「浏览器现在到底经不经过本软件」：没接管系统代理时，
+        # 页面能打开只能说明本机直连或页面早就在缓存里，与本软件无关。
+        if getattr(self.sys_proxy_mgr, "is_applied", False):
+            ok("系统代理：开 · 浏览器请求会经过本软件")
+        else:
+            w("系统代理：关 · 浏览器此刻是直连，网页能不能开与本软件无关")
+            w("要让它走本软件，点「启动本地代理」或「快速开始」")
         if not (self.server and getattr(self.server, "_running", False)):
             w("本地代理未运行，跳过出口自检")
             w("先点「启动本地代理」，再点「重新诊断」")
@@ -2535,8 +2528,36 @@ class MainWindow:
     def _on_toggle_server(self):
         if self.server:
             self._stop_server()
-        else:
+            self.status.set("local", "系统代理：关 · 流量直连")
+            self.status.set("keepalive", "本地代理已停止 · 浏览器直连")
+            return
+        ok, msg = self._ensure_online()
+        self.status.set("keepalive", msg)
+
+    def _ensure_online(self) -> tuple[bool, str]:
+        """接通 = 本地代理在跑 + 有可用出口 + 系统代理指向它。返回 (成功, 一句实话)。
+
+        「启动本地代理」以前只起监听、不接系统代理，浏览器根本不经过它，
+        用户看到的是「显示运行中，网页还是打不开」；「右键锁定」也只在监听已经
+        在跑时才真的生效，代理停着的时候只改了一个指针却回一句「已锁定」。
+        所有「让我能上网」的入口（启动本地代理 / 快速开始 / 锁定节点）统一走这一条。
+        """
+        if not self.server or not getattr(self.server, "_running", False):
             self._start_server()
+        if not self.server or not getattr(self.server, "_running", False):
+            return False, (f"本地代理没起来（{self.settings['local_host']}:"
+                           f"{self.settings['local_port']}）")
+        alive = sum(1 for p in self.proxies if store.usable(p))
+        if alive == 0:
+            return False, "没有可用出口：先抓取节点并验证"
+        host = self.server.client_host()
+        port = int(self.server.port)
+        if not self.sys_proxy_mgr.is_applied:
+            if not self.sys_proxy_mgr.enable(host, port):
+                return False, f"系统代理没接上（{host}:{port}）"
+            self._update_sys_proxy_btn()
+        self.status.set("local", f"系统代理：开 · 所有程序走 {host}:{port}")
+        return True, f"已接通 · 系统代理 {host}:{port} · 浏览器直接打开即可"
 
     def _start_server(self):
         host = self.settings["local_host"]
@@ -2733,34 +2754,12 @@ class MainWindow:
             self.status.set("keepalive", "浏览器已不再经过本地端口")
             return
 
-        # 监听地址可能是 0.0.0.0（开了局域网访问），系统代理必须写本机可连地址，
-        # 否则写进注册表的就是 0.0.0.0:8888，等于把整台机器的网络打断。
-        host = self.server.client_host() if self.server else netinfo.connect_host(
-            self.settings["local_host"])
-        port = int(self.settings["local_port"])
-
-        # 第一步：端口上必须真的有人听（没有就顺手起来，不弹框问用户）
-        if not self.server or not getattr(self.server, "_running", False):
-            self.status.set("keepalive", "正在启动本地代理…")
-            self._start_server()
-            if not self.server or not getattr(self.server, "_running", False):
-                self.status.set("keepalive", f"本地代理没起来（{host}:{port}），系统代理未改动")
-                self.status.set("local", "系统代理：关 · 本地代理未运行")
-                return
-
-        # 第二步：没有可用出口时全机也等于断网，如实拦下
-        alive = sum(1 for p in self.proxies if store.usable(p))
-        if alive == 0:
-            self.status.set("keepalive", "没有可用出口：先抓取节点并验证，再开系统代理")
-            return
-
-        # 第三步：接系统代理（内部会用 host:port 真连一次做握手确认）
-        if self.sys_proxy_mgr.enable(host, port):
-            self._update_sys_proxy_btn()
-            self.status.set("local", f"系统代理：开 · 所有程序走 {host}:{port}")
-            self.status.set("keepalive", "浏览器零配置即可用，点「恢复」随时还原")
-        else:
-            self.status.set("keepalive", f"接管失败：{host}:{port} 连不上，系统代理保持原样")
+        # 开：与「启动本地代理 / 快速开始 / 锁定节点」同一条路径，不另写一份
+        self.status.set("keepalive", "正在接管…")
+        ok, msg = self._ensure_online()
+        self.status.set("keepalive", msg)
+        if not ok:
+            self.status.set("local", "系统代理：关 · 流量直连")
             self._update_sys_proxy_btn()
 
     def _on_emergency_restore(self):
@@ -2956,6 +2955,13 @@ class MainWindow:
             return
         p = self.proxies[idxs[0]]
         addr = f"{p.get('ip')}:{p.get('port')}"
+        # 锁定等于「让浏览器走这个节点」：本地代理没起、系统代理没接，
+        # 光改一个指针是骗人的。先接通，再验证锁的这个真能打开网站。
+        online, note = self._ensure_online()
+        if not online:
+            self.prog_lbl.configure(text=f"没接通：{note}")
+            self.status.set("keepalive", note)
+            return
         self.prog_lbl.configure(text=f"正在确认 {addr} 能不能打开网站…")
 
         def work():
