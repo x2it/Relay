@@ -3473,13 +3473,28 @@ class MainWindow:
         self._refresh_table()
 
     def _on_clear_dead(self):
-        """清理：只留 HTTPS 可用与未检测的，仅 HTTP 的也一并清掉（浏览器用不了）。"""
-        before = len(self.proxies)
-        self.proxies = [p for p in self.proxies
-                        if store.usable(p) or not p.get("last_check")]
+        """清理失效：删已判定不能用的节点。
+
+        桌面这一端没有逐节点的失败计数，「失效」按验证结论算：仅 HTTP、证书异常、
+        已判定连不上。未检测过的一律保留（还没测过不等于不能用），已选中/已锁定的
+        也保留（用户选它是有意的，删了会连带解开出口）。删除前把条数与规则一起说出来。
+        """
+        locked_key = ""
+        if self.rotator.is_locked() and self.rotator.locked_proxy():
+            locked_key = runtime_state.node_key(self.rotator.locked_proxy())
+        keep = lambda p: (store.usable(p) or not p.get("last_check")
+                          or (locked_key and runtime_state.node_key(p) == locked_key))
+        victims = [p for p in self.proxies if not keep(p)]
+        if not victims:
+            ui_notify.info("清理失效", "没有已判定不能用的节点")
+            return
+        detail = f"将删除已判定不能用的 {len(victims)} 个节点（仅 HTTP、证书异常、连不上），删后剩 {len(self.proxies) - len(victims)} 个。"
+        if not messagebox.askyesno("清理失效", detail + "\n未检测过的节点会保留。"):
+            return
+        self.proxies = [p for p in self.proxies if keep(p)]
         self._force_save()
         self._refresh_table()
-        ui_notify.info("清理完成", f"删除不可用 {before - len(self.proxies)} 个")
+        ui_notify.info("清理完成", f"删除失效 {len(victims)} 个，剩 {len(self.proxies)} 个")
 
     # ---------------- 右键 / 双击 ----------------
     def _on_right_click(self, event):

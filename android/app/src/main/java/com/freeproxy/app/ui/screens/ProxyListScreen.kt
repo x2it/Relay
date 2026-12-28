@@ -428,8 +428,11 @@ fun ProxyListScreen(
                                     buildString {
                                         // 列表底部只说当前筛选结果，并把「筛选后 / 库内」两个分母同时写清，
                                         // 否则标题的 1500 条和这里的 0 个代理会像两个互不相干的系统。
+                                        // 三个分母各标各的口径：当前筛选、本次载入、全库。
                                         if (state.total == state.dbCount) {
                                             append("共 ${state.total} 个代理")
+                                        } else if (state.loadedCount < state.dbCount) {
+                                            append("筛选后 ${state.total} 条 · 已载入 ${state.loadedCount} 条 · 库内 ${state.dbCount} 条")
                                         } else {
                                             append("筛选后 ${state.total} 条（库内 ${state.dbCount} 条）")
                                         }
@@ -562,7 +565,7 @@ fun ProxyListScreen(
             title = { Text("清空全部节点？", color = OnSurface, fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
-                    "将删除本地全部 ${state.total} 条节点记录，不可撤销。删除后可重新抓取。",
+                    "将删除全库 ${state.dbCount} 条记录，不可撤销。列表只载入前 ${com.freeproxy.app.data.ProxyRepository.UI_LIST_LIMIT} 条用于浏览。删除后可重新抓取。",
                     color = OnSurfaceDim,
                     fontSize = 13.sp,
                 )

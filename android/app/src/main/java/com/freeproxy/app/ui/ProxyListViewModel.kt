@@ -102,6 +102,8 @@ data class ProxyListState(
     val filteredIds: List<Long> = emptyList(),
     /** 全库口径的可用/仅HTTP 条数（SQL 聚合，不受 1500 条展示上限影响） */
     val usableAll: Int = 0,
+    /** 本次从库里载入的条数（受 UI_LIST_LIMIT 约束），用于把「筛选后」和「库内」两个分母分开说 */
+    val loadedCount: Int = 0,
     /** 全库证书异常条数（隧道通、证书被换，浏览器会拦） */
     val certBadAll: Int = 0,
     val httpOnlyAll: Int = 0,
@@ -236,6 +238,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 hasMore = more, notice = note,
                 total = filtered.size, usable = usable, httpOnly = httpOnly,
                 filteredIds = filtered.map { it.id },
+                loadedCount = all.size,
                 usableAll = usableAllNow, httpOnlyAll = httpOnlyAllNow,
                 certBadAll = certBadAllNow,
                 qualified = qualified,
