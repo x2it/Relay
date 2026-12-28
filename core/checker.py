@@ -603,6 +603,58 @@ def _priority_key(p: Dict) -> tuple:
     return (own, alive, lat)
 
 
+def _recheck_dead_by_fetch(nodes: List[Dict], on_alive, on_dead, report,
+                           cancel=None, timeout: float = 12.0,
+                           limit: int = 120, workers: int = 8) -> int:
+    """批量验证判死的节点，按取数链路复核一次，返回复核通过的个数。
+
+    为什么必须复核：批量验证是「一个内核 + 每个节点一个 socks 口」并行跑，
+    争用下会把本来能用的节点判成不能用（实测 8 个 vless 面板说不可用，
+    锁死其中一个后 Google 正常）。面板数字与真实能力相反，比数字偏低更糟：
+    用户会去换订阅、换工具，问题却不在那里。
+
+    复核走 core.node_tunnel（与取数完全同一条链路，含内核回退），
+    只做一次、只复核判死的节点，且数量有上限，不会把整轮拖长。
+    """
+    from core import node_tunnel
+    from core import speedtest
+
+    victims = [p for p in nodes if not p.get("alive")][:limit]
+    if not victims:
+        return 0
+    passed = {"n": 0}
+    lock = threading.Lock()
+
+    def one(p):
+        if cancel is not None and cancel.is_set():
+            return
+        started = time.time()
+        try:
+            res = node_tunnel.fetch_via_node_full(p, CHECK_TEST_URL,
+                                                  timeout=timeout,
+                                                  max_bytes=64 * 1024)
+        except Exception:  # noqa: BLE001
+            on_dead(p)
+            report(p)
+            return
+        ok = bool(res and res.ok and res.status in (200, 204))
+        if not ok:
+            on_dead(p)
+            report(p)
+            return
+        latency = int((time.time() - started) * 1000)
+        speed = speedtest.measure_via_node(p, timeout=max(timeout, 8.0))
+        p["speed_kbps"] = float(speed or 0.0)
+        on_alive(p, latency)
+        with lock:
+            passed["n"] += 1
+        report(p)
+
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        list(ex.map(one, victims))
+    return passed["n"]
+
+
 def check_batch(proxies: List[Dict],
                 workers: int = CHECK_WORKERS,
                 on_done: Optional[Callable[[Dict, int, int], None]] = None,
@@ -716,6 +768,15 @@ def check_batch(proxies: List[Dict],
                 except Exception:
                     _mark_dead(p)
                 _report(p)
+
+        # 2a-1b 复核：批量路径判死的节点，按取数链路再确认一次。
+        # 「面板说不可用、实际能用」会把人带去修错的地方，必须先对齐。
+        if not _is_cancel():
+            try:
+                _recheck_dead_by_fetch(enc, _mark_alive, _mark_dead, _report,
+                                       cancel=lambda: _is_cancel())
+            except Exception as exc:  # noqa: BLE001 - 复核失败不影响主结论
+                print(f"[check] 判死复核未完成：{exc}")
 
         # 2a-2 出口归属：问清楚「这条节点出去是哪个 IP、落在哪个国家」。
         # 标注与实测不符的，面板要显式提示「地域存疑」。

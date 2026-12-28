@@ -189,6 +189,59 @@ def _fetch_via_engine(node: Dict, url: str, method: str, body: Optional[bytes],
                      redirected=bool(resp.history), hops=hops)
 
 
+# 节点健康：最近失败过的节点要降权，而不是等它每次都被排到最前面。
+# 高并发下 TLS 握手失败是分散发生的（同一节点 30 并发里挂几次），
+# 按节点统计比按池统计更能说明「是哪条线路在抖」。
+HEALTH_WINDOW = 180.0          # 秒：超过这个窗口的失败不再计权
+_HEALTH: Dict[str, Tuple[float, int]] = {}
+_HEALTH_LOCK = threading.Lock()
+
+
+def node_key(node: Optional[Dict]) -> str:
+    if not node:
+        return ""
+    return str(node.get("id") or f"{node.get('ip')}:{node.get('port')}")
+
+
+def note_failure(node: Optional[Dict]) -> int:
+    """记一次失败，返回窗口内的累计次数。"""
+    k = node_key(node)
+    if not k:
+        return 0
+    now = time.time()
+    with _HEALTH_LOCK:
+        ts, n = _HEALTH.get(k, (0.0, 0))
+        if now - ts > HEALTH_WINDOW:
+            n = 0
+        n += 1
+        _HEALTH[k] = (now, n)
+        return n
+
+
+def note_success(node: Optional[Dict]) -> None:
+    k = node_key(node)
+    if not k:
+        return
+    with _HEALTH_LOCK:
+        _HEALTH.pop(k, None)
+
+
+def health_fails(node: Optional[Dict]) -> int:
+    """窗口内的失败次数（给面板与选路用，过了窗口就归零）。"""
+    k = node_key(node)
+    if not k:
+        return 0
+    ts, n = _HEALTH.get(k, (0.0, 0))
+    if time.time() - ts > HEALTH_WINDOW:
+        return 0
+    return n
+
+
+def reset_health() -> None:
+    with _HEALTH_LOCK:
+        _HEALTH.clear()
+
+
 def pick_node(pool_getter: Callable[[], List[Dict]],
               exclude: Optional[str] = None,
               prefer: Optional[Dict] = None) -> Optional[Dict]:
@@ -209,11 +262,15 @@ def pick_node(pool_getter: Callable[[], List[Dict]],
         nodes = [p for p in nodes if str(p.get("id")) != str(exclude)]
     if not nodes:
         return None
-    nodes.sort(key=lambda p: (
-        0 if p.get("https_ok") else 1,
-        int(p.get("latency_ms") or 99999),
-        -float(p.get("speed_kbps") or 0.0),
-    ))
+    # 最近挂过的节点排在后面：失败按次加权（每次约等于 3 秒延迟，封顶 60 秒），
+    # 但不禁用——它可能只是抖了一下，竞速里输了自然就轮不到它。
+    def _score(p: Dict) -> tuple:
+        penalty = min(health_fails(p) * 3000, 60000)
+        return (0 if p.get("https_ok") else 1,
+                penalty,
+                int(p.get("latency_ms") or 99999),
+                -float(p.get("speed_kbps") or 0.0))
+    nodes.sort(key=_score)
     return nodes[0]
 
 

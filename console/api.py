@@ -566,6 +566,7 @@ _SUPPLY_PREFIX = (
     "/go",
     "/sub",
     "/api/sub/formats",
+    "/api/sub/share",
     "/api/sub/preview",
     "/api/sub/url",
     "/api/sub/qr",
@@ -579,7 +580,6 @@ _ADMIN_EXACT = {
     "/api/import",
     "/api/import/detect",
     "/api/fetch",
-    "/api/sub/share",
     "/api/settings",
     "/api/plugins",
     "/api/lan/share",
@@ -598,9 +598,11 @@ def path_scope(path: str, method: str = "GET") -> str:
         return SCOPE_SUPPLY
     for pre in _SUPPLY_PREFIX:
         if p.startswith(pre):
-            # 订阅的读接口是供应面；开启/关闭分享是管理面
+            # 订阅的读接口是供应面；开启/关闭分享是管理面。
+            # 只读访客也要能拿到「自己的订阅地址」，所以 GET 放行；
+            # 钥匙明文与开关留在管理面（见 _share_payload 的 admin 判断）。
             if p.startswith("/api/sub/share"):
-                return SCOPE_ADMIN
+                return SCOPE_SUPPLY if m in ("GET", "HEAD") else SCOPE_ADMIN
             if p.startswith("/api/sub/preview") and m not in ("GET", "HEAD"):
                 return SCOPE_SUPPLY
             return SCOPE_SUPPLY
@@ -776,7 +778,9 @@ class ConsoleApp:
             return SCOPE_SUPPLY
         if plat_ok:
             # 平台凭据默认等于控制台访问；read 模式下降级成只读分享码
-            scope = str((self.settings or {}).get("sharecode_scope") or "console").lower()
+            # 默认只读：sharecode 会被放进对外分享的链接里，谁拿到链接谁就有它。
+            # 把「部署门票」当控制台口令用，等于把写权限发给每个拿到链接的人。
+            scope = str((self.settings or {}).get("sharecode_scope") or "read").lower()
             if scope == "read":
                 if need != SCOPE_SUPPLY:
                     self._auth_denial = "scope"
@@ -824,10 +828,19 @@ class ConsoleApp:
         if path.startswith("/api/") and not self._auth_ok(query, headers, peer, path, method):
             # 给了凭据但不对 / 权限不够 → 403；根本没给 → 401。
             # 调用方据此知道该「换凭据」还是「补凭据」。
-            if self._auth_denial in ("invalid", "scope"):
+            if self._auth_denial == "scope":
+                # 供应钥匙只读：面板与 MCP 配置里发出去的就是它，写操作必须换成
+                # 控制台口令。这里必须说清是哪把钥匙、该换什么，否则调用方只看到
+                # 「403 权限不足」，会以为链接本身坏了。
+                return json_res({"error": "forbidden", "scope": "read-only",
+                                 "detail": "这把钥匙只能取数与查看，不能写",
+                                 "hint": "写操作用 ?token= 或 Authorization: Bearer <控制台口令>；"
+                                         "?sub_key= 与 ?sharecode= 都不具备写权限"}, 403)
+            if self._auth_denial == "invalid":
                 return json_res({"error": "forbidden",
-                                 "detail": "凭据无效或权限不足",
-                                 "hint": "带上 ?token= 或 Authorization: Bearer <token>"}, 403)
+                                 "detail": "凭据无效",
+                                 "hint": "换一把有效凭据：?token= / Authorization: Bearer <控制台口令>，"
+                                         "或 ?sub_key=（只读）"}, 403)
             return json_res({"error": "unauthorized",
                              "hint": "带上 ?token= 或 Authorization: Bearer <token>"}, 401)
         # MCP 是给外部 Agent 用的接口面，同样要过凭据：

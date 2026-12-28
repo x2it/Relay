@@ -410,13 +410,32 @@ def test_sharecode_read_mode_blocks_management(monkeypatch):
         app.dispose()
 
 
-def test_sharecode_console_mode_keeps_management(monkeypatch):
+def test_sharecode_default_is_read_only(monkeypatch):
+    """没配 sharecode_scope 时，平台凭据默认只读。
+
+    sharecode 会被写进对外分享的链接里：把它默认当成控制台口令，
+    等于谁拿到链接谁就能改设置、删节点、触发验证。
+    """
     monkeypatch.setenv("RELAY_PUBLIC_ACCESS_QUERY", "sharecode=PLATCODE")
     app = _app_with_keys(None, None)
     try:
+        assert app._auth_scope({"sharecode": ["PLATCODE"]}, {}, "203.0.113.9",
+                               "/api/nodes/check", "POST") is None
+        assert app._auth_scope({"sharecode": ["PLATCODE"]}, {}, "203.0.113.9",
+                               "/api/agent/fetch", "GET") == "supply"
+    finally:
+        app.dispose()
+
+
+def test_sharecode_console_mode_is_explicit(monkeypatch):
+    """需要写权限的部署，显式把 sharecode_scope 设成 console。"""
+    monkeypatch.setenv("RELAY_PUBLIC_ACCESS_QUERY", "sharecode=PLATCODE")
+    app = _app_with_keys(None, None)
+    try:
+        app.settings["sharecode_scope"] = "console"
         scope = app._auth_scope({"sharecode": ["PLATCODE"]}, {}, "203.0.113.9",
                                  "/api/nodes/check", "POST")
-        assert scope == "admin", "默认模式下平台凭据应当能进控制台"
+        assert scope == "admin", "console 模式下平台凭据应当能进控制台"
     finally:
         app.dispose()
 
@@ -537,3 +556,94 @@ def test_redirect_loop_returns_result_not_none():
         assert r.final_url.endswith("/loop")
     finally:
         srv.shutdown()
+
+
+def test_supply_key_is_read_only_and_says_so(monkeypatch):
+    """BUG-17：面板发出去的链接带 sub_key，写接口必须给出「换哪把钥匙」的说明。
+
+    以前只回「403 权限不足」，调用方会以为链接本身坏了；而 sharecode 单独
+    又能写，等于把写权限发给每个拿到分享链接的人。
+    """
+    import json
+    monkeypatch.setenv("RELAY_PUBLIC_ACCESS_QUERY", "sharecode=PLATCODE")
+    app = _app_with_keys(None, None)
+    try:
+        hdr = {"host": "relay.example.net"}
+        # 供应钥匙：读得出，写不进
+        r = app.handle("GET", "/api/nodes", {"sub_key": ["SUPPLYKEY"]}, b"", hdr,
+                       peer="203.0.113.9")
+        assert r.status == 200, r.body[:200]
+        r = app.handle("POST", "/api/nodes/check", {"sub_key": ["SUPPLYKEY"]},
+                       b"{}", hdr, peer="203.0.113.9")
+        assert r.status == 403, f"供应钥匙不该能写：HTTP {r.status}"
+        body = json.loads(r.body)
+        assert body.get("scope") == "read-only"
+        assert "token" in (body.get("hint") or ""), "提示没说是哪把钥匙能写"
+
+        # 平台凭据默认只读，也写不进
+        r = app.handle("POST", "/api/nodes/check", {"sharecode": ["PLATCODE"]},
+                       b"{}", hdr, peer="203.0.113.9")
+        assert r.status == 403, f"平台凭据默认不该能写：HTTP {r.status}"
+
+        # 控制台口令才能写
+        r = app.handle("POST", "/api/nodes/check", {"token": ["ADMINTOKEN"]},
+                       b"{}", hdr, peer="203.0.113.9")
+        assert r.status not in (401, 403), f"控制台口令被挡：{r.body[:200]}"
+    finally:
+        app.dispose()
+
+
+def test_node_health_deprioritizes_recent_failures():
+    """BUG-18：最近握手失败的节点要降权，不能被排到最前面。
+
+    高并发下 TLS 握手失败是分散发生的；同一节点挂过几次后仍按最小编号优先，
+    就会持续选中它，表现为「越并发越不稳」。
+    """
+    from core import node_tunnel
+    node_tunnel.reset_health()
+    fast = {"id": "fast", "alive": True, "latency_ms": 50, "https_ok": True}
+    slow = {"id": "slow", "alive": True, "latency_ms": 400, "https_ok": True}
+    pool = [fast, slow]
+    got = node_tunnel.pick_node(lambda: pool)
+    assert got["id"] == "fast"
+
+    for _ in range(2):
+        node_tunnel.note_failure(fast)
+    got = node_tunnel.pick_node(lambda: pool)
+    assert got["id"] == "slow", "失败过的节点没有被降权"
+
+    node_tunnel.note_success(fast)
+    assert node_tunnel.health_fails(fast) == 0
+    assert node_tunnel.pick_node(lambda: pool)["id"] == "fast"
+
+
+def test_dead_verification_is_rechecked_by_fetch_chain(monkeypatch):
+    """BUG-05：批量验证判死的节点，必须按取数链路复核，不能就这么沉底。
+
+    实测 8 个 vless 面板写不可用，锁死其中一个后 Google 正常；
+    面板与真实能力相反，用户会被引去换订阅。
+    """
+    from core import checker, node_tunnel, speedtest
+
+    class _Res:
+        ok = True
+        status = 200
+        body = b"x" * 2048
+
+    monkeypatch.setattr(node_tunnel, "fetch_via_node_full",
+                        lambda *a, **k: _Res())
+    monkeypatch.setattr(speedtest, "measure_via_node", lambda *a, **k: 640.0)
+
+    nodes = [{"id": "v1", "alive": False}]
+    alive = {}
+    dead = []
+
+    def on_alive(p, latency):
+        alive[p["id"]] = latency
+        p["alive"] = True
+
+    checker._recheck_dead_by_fetch(nodes, on_alive, lambda p: dead.append(p["id"]),
+                                   lambda p: None)
+    assert alive.get("v1") is not None, "判死的节点没有被复核"
+    assert nodes[0]["speed_kbps"] == 640.0
+    assert dead == []

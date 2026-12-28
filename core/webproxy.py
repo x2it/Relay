@@ -606,6 +606,7 @@ class WebProxy:
                 node, url, method=method, body=body, headers=headers,
                 timeout=timeout, max_bytes=limit, follow=follow_redirects)
         except Exception as exc:  # noqa: BLE001
+            node_tunnel.note_failure(node)
             return FetchResult(ok=False, url=url,
                                error=f"经节点取数失败：{type(exc).__name__}: {exc}",
                                failure_kind=FAILURE_PROXY)
@@ -633,7 +634,10 @@ class WebProxy:
         elif not out.ok:
             out.failure_kind = FAILURE_PROXY
         if out.ok:
+            node_tunnel.note_success(node)
             self.breaker.ok(self._breaker_key(urlsplit(url).hostname or ""))
+        else:
+            node_tunnel.note_failure(node)
         return out
 
     def fetch_text(self, url: str, **kw) -> Dict[str, object]:

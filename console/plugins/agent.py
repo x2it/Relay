@@ -23,12 +23,12 @@ SCHEMA = "relay.api.v1"
 
 
 def _sharecode_scope(app) -> str:
-    """平台凭据（sharecode）当前的作用域：console（默认）或 read（只读分享码）。"""
+    """平台凭据（sharecode）当前的作用域：read（默认）或 console（等同控制台）。"""
     try:
         return str((getattr(app, "settings", None) or {}).get("sharecode_scope")
-                   or "console").lower()
+                   or "read").lower()
     except Exception:  # noqa: BLE001
-        return "console"
+        return "read"
 
 
 def _caller_scope(c, app) -> str:
@@ -142,8 +142,8 @@ def apply(ctx, config):
                 "tiers": [
                     {"name": "sharecode", "scope": _sharecode_scope(app),
                      "revocable": False,
-                     "note": "平台网关门票；网关放行后 Relay 也放行控制台"
-                             + ("（当前为只读分享码）" if _sharecode_scope(app) == "read" else "")},
+                     "note": "平台网关门票；默认只读（只能取数与查看）"
+                             + ("；已配置为等同于控制台访问" if _sharecode_scope(app) != "read" else "")},
                     {"name": "sub_key", "scope": "supply", "revocable": True,
                      "note": "对外供应钥匙：取数 / MCP / 订阅 / 出口体检；管不了管理操作"},
                     {"name": "token", "scope": "admin", "revocable": True,

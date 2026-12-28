@@ -4,161 +4,57 @@
 
 每条写四件事：现象、根因、修法、由哪条断言钉住。不写需求来源与处理过程。
 
-## v3.12.14
+## v3.12.15
 
-### 取数拿到 200，正文却是一张跳转页
+### 面板发出去的供应钥匙，被写接口自己拒绝
 
-**现象**：`www.google.com` 返回 200、372 字节，正文是 "302 Moved"；`twitter.com`
-返回 200、0 字节。调用方拿到的是「成功但没有内容」，而跳转目标往往正是它要的站点。
+**现象**：Agent 面板与 MCP 配置给的链接是 `?sharecode=...&sub_key=K`，按它调写接口
+（出口体检、触发验证）一律 403；去掉 `sub_key` 只留 `sharecode` 反而能过。等于
+「谁拿到分享链接，谁就能改设置、删节点」。
 
-**根因**：取数链路不跟随 3xx。`core/node_tunnel` 与 `core/webproxy` 都只取第一跳，
-跳转页被当成正文交出去。
+**根因**：供应钥匙的作用域是供应面，写接口属管理面，被拒本身没错；问题在默认值
+（平台分享码默认等同控制台）与提示（只说「权限不足」，不说是哪把钥匙、该换什么）。
 
-**修法**：默认跟随重定向（上限 5 跳），响应带 `redirected` / `final_url` / `hops`，
-`/api/agent/fetch` 另加 `X-Relay-Final-URL` 头。`/go` 的内部跳转（文本模式、
-只读模式 iframe）一并带上凭据：平台网关校验每个请求，iframe 不带凭据就是 403，
-页面只剩空白。
+**修法**：`sharecode` 默认只读（`sharecode_scope=console` 才等同控制台）；写接口被
+只读钥匙拒绝时回 `scope=read-only` 并写明用 `token` / `Authorization: Bearer`；
+订阅分享面板的 GET 对只读访客放行（能拿到自己的订阅地址），开关与轮换仍在管理面。
 
-**断言**：`tests/test_retest_report_fixes.py::test_redirect_is_followed_and_reported`。
+**断言**：`tests/test_retest_report_fixes.py::test_supply_key_is_read_only_and_says_so`、
+`::test_sharecode_default_is_read_only`。
 
-### 网站拒绝了请求，却报成代理挂了
+### 面板说不可用，锁死之后却能打开
 
-**现象**：`www.facebook.com` 返回 502、`ok=false`，实际已取回 1557 字节
-（Facebook 对非浏览器 UA 的正常 400 响应）。调用方分不出「网站拒绝了我」与
-「代理挂了」，重试与换节点的策略全被带偏。
+**现象**：8 个 vless 节点 `verify_state=failed`、无出口 IP，锁死其中一个后 Google 正常，
+任务记录写「可用 0/9」。
 
-**根因**：`FetchResult.ok` 把「链路通不通」与「网站给不给看」混成一个布尔值；
-`agent_fetch` 的 JSON 分支还会再取一次，两次口径相反。
+**根因**：批量验证是一个内核挂全部节点并行跑，争用下会把能用的节点判死；
+判死之后没有任何复核，结论就停在那儿。
 
-**修法**：`ok` 只说链路，`upstream_ok` 说上游状态，新增 `failure_kind`
-（`upstream_status` / `proxy_failure`）。取数只做一次。
+**修法**：批量判死的节点按取数同一条链路（含内核回退）逐条复核一次，通过则改为可用，
+并按经节点实测的下行速率补齐速度；复核数量有上限，不拖长整轮。
 
-**断言**：`tests/test_retest_report_fixes.py::test_failure_kind_has_two_distinct_values`。
+**断言**：`tests/test_retest_report_fixes.py::test_dead_verification_is_rechecked_by_fetch_chain`。
 
-### 明文 HTTP 目标一律 502
+### 并发一高，握手失败就集中到同几个节点
 
-**现象**：`http://1.1.1.1`、`http://www.google.com` 报
-`SSLError: [SSL: WRONG_VERSION_NUMBER]`，看起来像节点坏了。
+**现象**：并发 30/60 时 502 占比升到三成，`failure_kind=proxy_failure`、
+「TLS 握手期间隧道断开」，而串行时同样的节点大多正常。
 
-**根因**：`core/node_tunnel.open_tunnel` 无条件做 TLS 握手，明文服务端回的是
-HTTP 而不是 TLS 记录。
+**根因**：选路只看延迟与速度，不记「这条线路刚挂过」；挂过的节点仍然排在最前面，
+于是失败越滚越集中。
 
-**修法**：隧道按 URL scheme 选协议，明文走 `tls=False`。
+**修法**：按节点记最近 3 分钟内的失败次数，选路按次数降权（每次约等于 3 秒延迟，
+封顶 60 秒）但不拉黑；成功一次即清零。
 
-**断言**：`tests/test_retest_report_fixes.py::test_plain_http_target_does_not_handshake_tls`。
+**断言**：`tests/test_retest_report_fixes.py::test_node_health_deprioritizes_recent_failures`。
 
-### 面板说不可用，速度列却写着 153KB/s
-
-**现象**：8 个 vless 节点 `alive=0`，速度却有数字；另一些节点面板可用、实测打不开。
-首验失败的节点还会沉底，`/api/nodes/check` 直接回 400「没有需要验证的节点」。
-
-**根因**：验证走 sing-box，取数走内置协议栈，两条链路不是同一次访问；内置栈不认识
-REALITY，会把「连不上」记成一个漂亮的数字。批量路径只问 Clash API 延迟，
-与「能不能真的打开目标站」无关。
-
-**修法**：`BatchProber.verify` 一个内核加每个节点一个 socks 入站，逐个真把目标站打开、
-取正文、验证书、测速，与取数同一条链路；内置栈做不了的协议在取数侧回退到内核。
-`/api/nodes/check` 新增 `scope=failed` 与 `force`，待测为空时自动重验失败节点；
-节点新增 `verify_state`（untested / verified / failed）。
-
-**断言**：`tests/test_retest_report_fixes.py::test_batch_verification_uses_real_fetch_chain`。
-
-### 节点标着美国，出口其实在香港
-
-**现象**：面板按节点名显示国家，实测出口 IP 全在香港。用户按标注选地域、做反爬
-判断，都建立在错误前提上。
-
-**根因**：订阅方给的节点名是命名，不是事实；出口归属只在批量补测速时查，
-且查的是内置协议栈（REALITY 节点查不到）。
-
-**修法**：出口归属走取数同一条链路，补 ASN 与运营商；标注与实测不符打
-`geo_mismatch`，面板显示实测出口 IP 与「地域存疑」；标出同一出口 IP 上的重复节点；
-订阅导出附出口清单。
-
-**断言**：`tests/test_retest_report_fixes.py::test_geo_mismatch_is_flagged`。
-
-### 带了错口令也 200，轮换供应钥匙也没用
-
-**现象**：`?sharecode=对的&token=错的` 仍然 200；轮换供应钥匙后旧链接照样能用。
-
-**根因**：凭据逐个独立比对，先到先得，一把正确凭据把一把错误凭据盖过去；
-三把钥匙（平台 sharecode / 供应 sub_key / 控制台 token）职责没分开。
-
-**修法**：显式给出的凭据必须有效，否则直接 403；供应钥匙只管对外供应面，
-碰不了管理操作；平台凭据可降级为只读分享码；`/api/v1/meta` 与对外供应面板
-回报当前凭据分层与本次请求的作用域。
-
-**断言**：`tests/test_retest_report_fixes.py::test_wrong_token_rejected_even_when_sharecode_valid`。
-
-### 只读模式打开是一页空白
-
-**现象**：Google、X.com 的只读页面顶部写着「只读模式」，主体空白，
-用户以为站点没取回来。
-
-**根因**：两处叠加。页面骨架靠 JS 渲染，服务端返回的几乎没有可见文字；
-只读模式的 iframe 地址不带凭据，被平台网关 403。
-
-**修法**：iframe 与内部跳转补上凭据；内容层注入「已取回 N 字节 / 最终地址 /
-正文由脚本生成」说明块与正文预览。
-
-**断言**：`tests/test_retest_report_fixes.py::test_readonly_banner_injected_for_spa_pages`。
-
-### `?sites=twitter` 被静默丢掉
-
-**现象**：出口自检传 `sites=google,facebook,twitter`，返回的 items 里没有 twitter，
-也没有提示。
-
-**根因**：`core/egress.SITES` 清单里没有 twitter / x / wikipedia。
-
-**修法**：清单补齐三站（桌面 / CLI / 安卓 / Web 共用同一份）；不认识的名字仍
-明确回报 `ignored_sites`。
-
-**断言**：`tests/test_retest_report_fixes.py::test_egress_sites_include_twitter_and_wikipedia`。
-
-### 跳转成环时取数返回 None
-
-**现象**：站点把自己 302 回自己时，取数调用方读到 None，再取 `.ok` 就抛 AttributeError。
-
-**根因**：防环分支用 `break` 退出循环，函数末尾没有返回值。
-
-**修法**：成环时返回这一跳的响应，`redirected=true`，并在 `hops` 里记下 `loop` 那一跳
-（`core/node_tunnel` 同一处也补记）。
-
-**断言**：`tests/test_retest_report_fixes.py::test_redirect_loop_returns_result_not_none`。
-
-### 批量验证：一个不支持的协议连坐整批，端口段还可能越界
-
-**现象**：批里混进一个内核不认的协议，全部节点一起报「内核不支持该协议」；
-随机端口落在 65500 附近时，`base+节点数` 越过 65535，内核起不来，整批都是假失败。
-
-**根因**：出站构建失败时把已建列表清空并 `break`；端口只取一个随机值再往后数。
-
-**修法**：不支持的节点逐个记原因、其余照测；端口改为按需拿一段连续可绑端口，
-上界与占用都先验。
-
-**断言**：`tests/test_batch_speed.py::test_port_span_is_contiguous_and_bindable`。
-
-### 订阅链接指向打不开的地址（两处）
-
-**现象**：反代挂在非默认端口（如 `https://域名:8443`）时，订阅地址是 `https://域名/sub`；
-本机只监听 `127.0.0.1` 时，地址写成 `http://10.x.x.x:8888/sub`。两种链接在面板上都正常显示，
-拿到别处打开一个是连接被拒、一个是超时。
-
-**根因**：`public_base()` 只保留主机名，端口只在请求头的 `Host` 里，拼链接时统一按
-`443 if scheme == "https"` 取端口；同时基址先取本机局域网 IP 再判断是否对外监听，顺序反了。
-
-**修法**：端口取请求头里显式带的那个（`X-Forwarded-Host` 优先，其次 `Host`），头里没有才退回
-443/本地端口；基址是私有网段 IP 而绑定地址只监听回环时退回本机地址；回报的 `port` 改为链接里
-真正用的端口。路由 `/api/sub/share` 与 `SubsService.endpoint` 同一口径。
-
-**断言**：`tests/test_sub_url_public.py`（非默认端口丢失、回环绑定时给出局域网 IP，两条都必失败）。
-
-## v3.12.13 及更早版本（索引）
+## v3.12.14 及更早版本（索引）
 
 细节留在 git 历史。此表只记每个版本解决了什么。
 
 | 版本 | 主要变化 |
 |---|---|
+| v3.12.14 | 取数默认跟随 3xx 并回报 `final_url`；`ok` 只说链路、新增 `upstream_ok` 与 `failure_kind`；明文 HTTP 不再强制 TLS；节点验证与取数走同一条内核链路；出口归属按实测 IP 与国家，标注不符打 `geo_mismatch`；凭据三层，显式错误凭据直接 403；`/api/nodes/check` 支持重验失败节点与强制重验；修跳转成环返回 None、批量验证端口段越界与连坐 |
 | v3.12.13 | 订阅链接不再丢掉反代的非默认端口；只监听回环时不再给局域网死链 |
 | v3.12.12 | 订阅地址与 PAC 按访问者主机生成（公网部署不再产出内网/回环废链）；`relay.pac` 补面板；订阅统计按客户端聚合；出口体检显示公网 IP；批量验证补测速 |
 | v3.12.11 | 修「验证 / 重测必崩」：表头统计把筛选结果的 `(索引, 节点)` 当节点用；修「本次总量」被源个数覆盖导致只留 36 条；流量行不再把加法念给用户；抓取结束给读到 → 去重 → 入池 → 新增全场漏斗；界面错误只报一句人话 |

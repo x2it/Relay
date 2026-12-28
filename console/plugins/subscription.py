@@ -184,7 +184,7 @@ class SubsService:
 def _auth_summary(app) -> dict:
     """三把钥匙各管什么、能撤销不能撤销——控制台与对外供应共用一份口径。"""
     s = getattr(app, "settings", None) or {}
-    scope = str(s.get("sharecode_scope") or "console").lower()
+    scope = str(s.get("sharecode_scope") or "read").lower()
     return {
         "sharecode_scope": scope,
         "tiers": [
@@ -351,7 +351,7 @@ def apply(ctx, config):
                         [("Cache-Control", "no-store")])
 
     ctx.effect(lambda: router.add("GET", "/sub", sub), lambda off: off())
-    def _share_payload(hdrs):
+    def _share_payload(hdrs, query=None, peer=None):  # pylint: disable=unused-argument
         """对外供应的现状：能不能被外部取、链接长什么样、被取过几次。
 
         抽成纯函数：HTTP 路由与能力注册表（CLI / MCP / 控制台）读同一份，
@@ -383,6 +383,8 @@ def apply(ctx, config):
             explicit = _explicit_port(hdrs)
             port = explicit or (443 if scheme == "https" else port)
 
+        # 链接里必须含供应钥匙，否则拿到手就是废链；不追加「只给 admin 看钥匙」
+        # 的分支——那把钥匙本来就在链接里，藏起来只会让链接失效。
         key = subserve.get_key() if subserve.enabled() else subserve.get_key_or_empty()
         items = []
         for tid in ("clash", "v2ray", "links"):
@@ -410,7 +412,8 @@ def apply(ctx, config):
         }
 
     def share_state(c):
-        return json_res(_share_payload(c.get("headers") or {}))
+        return json_res(_share_payload(c.get("headers") or {},
+                                        c.get("query") or {}, c.get("peer")))
 
     def share_toggle(c):
         from core import subserve
@@ -438,7 +441,8 @@ def apply(ctx, config):
     from core import capabilities as caps
 
     def cap_subshare(args, _ctx):
-        return _share_payload({})
+        # CLI / MCP 调用走本机能力注册表，等价于本机管理员
+        return _share_payload({}, peer="127.0.0.1")
 
     def cap_subshare_set(args, _ctx):
         from core import subserve
@@ -454,7 +458,7 @@ def apply(ctx, config):
             s["sharecode_scope"] = args["sharecode_scope"]
             core_store.save_settings(s)
             app.settings.update(s)
-        return _share_payload({})
+        return _share_payload({}, peer="127.0.0.1")
 
     def _add(cap):
         try:

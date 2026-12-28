@@ -120,6 +120,36 @@ def measure(proxy: Dict, want_bytes: int = WANT_BYTES, timeout: float = 8.0) -> 
     return kbps
 
 
+def measure_via_node(node: Dict, want_bytes: int = WANT_BYTES,
+                     timeout: float = 8.0) -> float:
+    """经节点（走取数同一条链路）实测下行为 KB/s。
+
+    为什么不是 measure()：那条路走的是内置协议栈，REALITY 之类的节点在
+    那里根本建不起隧道，于是「面板说不可用、速度却有数字」或相反的假象。
+    这里直接用取数用的隧道取一段真实数据来算速率，能用就等于真能用。
+    """
+    from core import node_tunnel
+
+    deadline = time.time() + max(timeout, 6.0)
+    for src in _plan(want_bytes):
+        if time.time() >= deadline - 1.0:
+            break
+        scheme = "https" if src["tls"] else "http"
+        url = f"{scheme}://{src['host']}:{src['port']}{src['path']}"
+        started = time.time()
+        try:
+            res = node_tunnel.fetch_via_node_full(
+                node, url, timeout=min(timeout, max(deadline - time.time(), 2.0)),
+                max_bytes=want_bytes, max_redirects=0, follow=False)
+        except Exception:  # noqa: BLE001 - 单个源失败就换下一个
+            continue
+        dt = time.time() - started
+        if not res or not res.ok or res.status >= 400 or not res.body or dt <= 0:
+            continue
+        return (len(res.body) / 1024.0) / dt
+    return 0.0
+
+
 def _measure_http_proxy(proxy: Dict, want_bytes: int, timeout: float) -> float:
     import requests
 
