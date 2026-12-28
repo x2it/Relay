@@ -451,11 +451,85 @@ def _round_rect(canvas, x, y, w, h, r, **kw):
         smooth=True, **kw)
 
 
+def _shade(hex_color: str, factor: float) -> str:
+    """把颜色提亮/压暗一档（factor>0 提亮，<0 压暗）。按需算，不写死色值。"""
+    h = (hex_color or "").strip().lstrip("#")
+    if len(h) != 6:
+        return hex_color
+    try:
+        r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+    except ValueError:
+        return hex_color
+    if factor >= 0:
+        r, g, b = (int(v + (255 - v) * factor) for v in (r, g, b))
+    else:
+        r, g, b = (int(v * (1 + factor)) for v in (r, g, b))
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+class _ButtonTip:
+    """按钮的说明气泡：只为「为什么现在点不了」存在。
+
+    不可点的按钮如果只是变灰，用户会反复试；把原因挂在悬停上，
+    试一次就知道要先做什么，不必去翻帮助。
+    """
+
+    def __init__(self, widget, text, master=None):
+        self._w = widget
+        self._text = text
+        self._master = master or widget
+        self._win = None
+
+    def show(self):
+        if self._win is not None or not self._text:
+            return
+        try:
+            x = self._w.winfo_rootx() + 10
+            y = self._w.winfo_rooty() + self._w.winfo_height() + 6
+            win = tk.Toplevel(self._master)
+            win.wm_overrideredirect(True)
+            win.attributes("-topmost", True)
+            tk.Label(win, text=self._text, justify="left",
+                     bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
+                     font=(FONT_FAMILY, FONT_SIZE - 2),
+                     padx=9, pady=6, bd=0,
+                     highlightthickness=1,
+                     highlightbackground=theme.COLOR_BORDER).pack()
+            win.wm_geometry(f"+{x}+{y}")
+            self._win = win
+        except Exception:  # noqa: BLE001 - 提示失败不影响主功能
+            self._win = None
+
+    def hide(self):
+        if self._win is not None:
+            try:
+                self._win.destroy()
+            except Exception:  # noqa: BLE001
+                pass
+            self._win = None
+
+
 class RoundedButton(tk.Canvas):
-    """圆角按钮，支持主色/危险/ghost 三种风格。"""
+    """圆角按钮，带完整的状态配色。
+
+    设计约定（全应用一致，别处不要另写一套颜色）：
+
+    - ``kind`` 说的是「这个动作是什么性质」，不是「好不好看」：
+        primary  主线动作，一屏只有一个
+        soft     次级动作（可执行，但不必强调）
+        ghost    工具/导航（诊断、控制台、导入导出）
+        danger   破坏性动作（删除、停止）
+        recover  还原/回滚到安全状态（恢复、解除接管）
+    - ``state`` 说的是「此刻能不能点」：
+        normal / hover / press 三态各有颜色；disabled 直接换成
+        「透明底 + 描边 + 灰字」，并给出 ``why``，悬停可见。
+      点得动与点不动的区别，必须一眼看出来，而不是靠记忆。
+    """
+
+    KINDS = ("primary", "soft", "ghost", "danger", "recover")
 
     def __init__(self, master, text, command=None, kind="primary",
-                 width=None, height=30, padx=14, **kw):
+                 width=None, height=30, padx=14, why="", **kw):
         text = txt(text)
         bg = theme.COLOR_BG
         if master is not None:
@@ -465,88 +539,149 @@ class RoundedButton(tk.Canvas):
                 pass
         super().__init__(master, bg=bg, highlightthickness=0, bd=0, **kw)
 
-        self.kind = kind
+        self.kind = kind if kind in self.KINDS else "primary"
         self._text = text
         self._command = command
         self._padx = padx
         self._height = height
-        self._enabled = True
-
-        if kind == "primary":
-            self._fill = theme.COLOR_PRIMARY
-            self._fill_hover = theme.COLOR_PRIMARY_HOVER
-            self._fg = theme.COLOR_ON_PRIMARY
-        elif kind == "danger":
-            self._fill = theme.COLOR_DANGER
-            self._fill_hover = theme.COLOR_DANGER_HOVER
-            self._fg = theme.COLOR_ON_PRIMARY
-        elif kind == "soft":
-            self._fill = theme.COLOR_PRIMARY_SOFT
-            self._fill_hover = theme.COLOR_PRIMARY_SOFT_HOVER
-            self._fg = theme.COLOR_PRIMARY
-        else:  # ghost
-            self._fill = bg
-            self._fill_hover = theme.COLOR_HOVER
-            self._fg = theme.COLOR_TEXT
-
         self._bg = bg
-        self._disabled_fill = theme.COLOR_BORDER
-        self._disabled_fg = theme.COLOR_TEXT_FAINT
+        self._enabled = True
+        self._hover = False
+        self._pressed = False
+        self._why = why or ""
+        self._tip = None
 
-        # 计算尺寸
         font = (FONT_FAMILY, FONT_SIZE)
-        tw = self.tk.call("font", "measure", "TkDefaultFont", text)
-        # 用 measure 更准
         tmp = tk.Label(self, text=text, font=font)
         tw = tmp.winfo_reqwidth()
         tmp.destroy()
         self._width = width if width else tw + padx * 2
-        self.configure(width=self._width, height=height,
-                       highlightthickness=0)
+        self.configure(width=self._width, height=height, highlightthickness=0)
 
         self._r = 7
+        self._font = font
         self._shape = _round_rect(self, 1, 1, self._width - 1, height - 1,
-                                  self._r, fill=self._fill, outline="")
-        self._label = self.create_text(
-            self._width // 2, height // 2,
-            text=text, fill=self._fg, font=font)
+                                  self._r, fill=self._bg, outline="", width=0)
+        self._label = self.create_text(self._width // 2, height // 2,
+                                       text=text, fill=theme.COLOR_TEXT,
+                                       font=font)
+        self._render()
 
         self.bind("<Enter>", self._on_enter)
         self.bind("<Leave>", self._on_leave)
-        self.bind("<Button-1>", self._on_click)
-        # 让整个区域可点
+        self.bind("<ButtonPress-1>", self._on_press)
+        self.bind("<ButtonRelease-1>", self._on_release)
         self.bind("<Configure>", lambda e: None)
+        self.apply_theme()
 
-    def _on_enter(self, e):
+    # ---------- 配色 ----------
+    def _palette(self) -> dict:
+        kind = self.kind
+        if kind == "primary":
+            return {"fill": theme.COLOR_PRIMARY,
+                    "hover": theme.COLOR_PRIMARY_HOVER,
+                    "press": getattr(theme, "COLOR_PRIMARY_DARK", _shade(theme.COLOR_PRIMARY, -0.18)),
+                    "fg": theme.COLOR_ON_PRIMARY}
+        if kind == "danger":
+            return {"fill": theme.COLOR_DANGER_STRONG,
+                    "hover": theme.COLOR_DANGER_STRONG_HOVER,
+                    "press": _shade(theme.COLOR_DANGER_STRONG, -0.22),
+                    "fg": theme.COLOR_ON_PRIMARY}
+        if kind == "recover":
+            # 还原不是破坏：用琥珀色表示「把状态带回去」，不用危险红
+            warn = getattr(theme, "COLOR_WARN", "#D9822B")
+            return {"fill": warn,
+                    "hover": _shade(warn, 0.12),
+                    "press": _shade(warn, -0.18),
+                    "fg": theme.COLOR_ON_PRIMARY}
+        if kind == "soft":
+            return {"fill": theme.COLOR_PRIMARY_SOFT,
+                    "hover": theme.COLOR_PRIMARY_SOFT_HOVER,
+                    "press": _shade(theme.COLOR_PRIMARY_SOFT, -0.10),
+                    "fg": theme.COLOR_PRIMARY}
+        return {"fill": self._bg,
+                "hover": theme.COLOR_HOVER,
+                "press": _shade(theme.COLOR_HOVER, -0.12),
+                "fg": theme.COLOR_TEXT}
+
+    def _render(self):
+        pal = self._palette()
         if not self._enabled:
+            # 点不动：透明底 + 描边 + 灰字。和「能点的 ghost」也必须分得开
+            self.itemconfigure(self._shape, fill=self._bg,
+                               outline=theme.COLOR_BORDER, width=1)
+            self.itemconfigure(self._label, fill=theme.COLOR_TEXT_FAINT)
+            self.configure(cursor="arrow")
             return
-        self.itemconfigure(self._shape, fill=self._fill_hover)
+        fill = pal["press"] if self._pressed else (pal["hover"] if self._hover else pal["fill"])
+        self.itemconfigure(self._shape, fill=fill, outline="", width=0)
+        self.itemconfigure(self._label, fill=pal["fg"])
         self.configure(cursor="hand2")
 
-    def _on_leave(self, e):
+    # ---------- 交互 ----------
+    def _on_enter(self, e):
         if not self._enabled:
+            if self._why:
+                self._tip = _ButtonTip(self, self._why)
+                self._tip.show()
             return
-        self.itemconfigure(self._shape, fill=self._fill)
-        self.configure(cursor="")
+        self._hover = True
+        self._render()
 
-    def _on_click(self, e):
+    def _on_leave(self, e):
+        self._hover = False
+        self._pressed = False
+        if self._tip is not None:
+            self._tip.hide()
+            self._tip = None
+        self._render()
+
+    def _on_press(self, e):
         if not self._enabled:
             return
-        if self._command:
+        self._pressed = True
+        self._render()
+
+    def _on_release(self, e):
+        if not self._enabled:
+            return
+        was = self._pressed
+        self._pressed = False
+        inside = 0 <= e.x <= self._width and 0 <= e.y <= self._height
+        self._render()
+        if was and inside and self._command:
             self._command()
 
+    # ---------- 状态 ----------
     def set_text(self, text):
         self._text = txt(text)
         self.itemconfigure(self._label, text=self._text)
 
-    def set_enabled(self, on):
+    def set_why(self, why: str):
+        self._why = why or ""
+        if self._enabled and self._tip is not None:
+            self._tip.hide()
+            self._tip = None
+
+    def set_enabled(self, on, why=None):
+        on = bool(on)
+        if why is not None:
+            self._why = why
+        if on == self._enabled:
+            if not on:
+                self._render()      # 原因可能变了，描边与灰字保持一致
+            return
         self._enabled = on
-        if on:
-            self.itemconfigure(self._shape, fill=self._fill)
-            self.itemconfigure(self._label, fill=self._fg)
-        else:
-            self.itemconfigure(self._shape, fill=self._disabled_fill)
-            self.itemconfigure(self._label, fill=self._disabled_fg)
+        if not on:
+            self._hover = False
+            self._pressed = False
+            if self._tip is not None:
+                self._tip.hide()
+                self._tip = None
+        self._render()
+
+    def is_enabled(self) -> bool:
+        return self._enabled
 
     def configure_state(self, state):
         """兼容 tk Button 的 state 接口。"""
@@ -556,58 +691,26 @@ class RoundedButton(tk.Canvas):
             self.set_enabled(False)
 
     def rebuild(self, text, kind=None):
-        """整体重绘（切换 kind 时按钮底色+文字全量刷新，宽度不变）。"""
-        if kind is None:
-            kind = self.kind
-        else:
+        """整体重绘（切换 kind 时底色与文字全量刷新，宽度不变）。"""
+        if kind is not None and kind in self.KINDS:
             self.kind = kind
-        # 按新 kind 计算配色
-        if kind == "primary":
-            self._fill = theme.COLOR_PRIMARY
-            self._fill_hover = theme.COLOR_PRIMARY_HOVER
-            self._fg = theme.COLOR_ON_PRIMARY
-        elif kind == "danger":
-            self._fill = theme.COLOR_DANGER_STRONG
-            self._fill_hover = theme.COLOR_DANGER_STRONG_HOVER
-            self._fg = theme.COLOR_ON_PRIMARY
-        elif kind == "soft":
-            self._fill = theme.COLOR_PRIMARY_SOFT
-            self._fill_hover = theme.COLOR_PRIMARY_SOFT_HOVER
-            self._fg = theme.COLOR_PRIMARY
-        else:  # ghost
-            self._fill = self._bg
-            self._fill_hover = theme.COLOR_HOVER
-            self._fg = theme.COLOR_TEXT
         self._text = txt(text)
-        self.itemconfigure(self._shape, fill=self._fill)
-        self.itemconfigure(self._label, text=self._text, fill=self._fg)
+        self.itemconfigure(self._label, text=self._text)
+        self._render()
 
     # ---------- 换肤契约 ----------
     def _colors(self):
-        """按当前 kind + 当前 token 返回 (底色, 悬停色, 文字色)。"""
-        if self.kind == "primary":
-            return theme.COLOR_PRIMARY, theme.COLOR_PRIMARY_HOVER, theme.COLOR_ON_PRIMARY
-        if self.kind == "danger":
-            return theme.COLOR_DANGER_STRONG, theme.COLOR_DANGER_STRONG_HOVER, theme.COLOR_ON_PRIMARY
-        if self.kind == "soft":
-            return theme.COLOR_PRIMARY_SOFT, theme.COLOR_PRIMARY_SOFT_HOVER, theme.COLOR_PRIMARY
-        return self._bg, theme.COLOR_HOVER, theme.COLOR_TEXT      # ghost
+        """按当前 kind 返回 (底色, 悬停色, 文字色)。保留给外部断言与换肤。"""
+        pal = self._palette()
+        return pal["fill"], pal["hover"], pal["fg"]
 
     def apply_theme(self):
         try:
             self._bg = self.master["bg"]
         except Exception:
             self._bg = theme.COLOR_BG
-        self._fill, self._fill_hover, self._fg = self._colors()
-        self._disabled_fill = theme.COLOR_BORDER
-        self._disabled_fg = theme.COLOR_TEXT_FAINT
         self.configure(bg=self._bg)
-        if self._enabled:
-            self.itemconfigure(self._shape, fill=self._fill)
-            self.itemconfigure(self._label, fill=self._fg)
-        else:
-            self.itemconfigure(self._shape, fill=self._disabled_fill)
-            self.itemconfigure(self._label, fill=self._disabled_fg)
+        self._render()
 
 
 class StatusBar(tk.Frame):

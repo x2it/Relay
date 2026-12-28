@@ -13,6 +13,7 @@ from config import (APP_VERSION, BRAND_NAME, BRAND_REPO, BRAND_SITE, BRAND_SUBTA
                     BRAND_URL, FONT_FAMILY, FONT_SIZE,
                     MODE_LABELS,
                     theme)
+from ui.actions import action_states
 from ui.style import (LinkLabel, apply_style, apply_tree_tags, apply_text_tags, RoundedButton, StatusBar, Card, Icon, NavItem,
                       TermLine, RelayEntry, BrandMark, SectionTitle, Select)
 from ui import theme_service
@@ -389,8 +390,10 @@ class MainWindow:
             side="right", padx=(2, 0), pady=9)
 
         # 紧急恢复（始终可见，小而醒目）
-        RoundedButton(top, f"{Icon.RESTORE} 恢复", command=self._on_emergency_restore,
-                      kind="danger").pack(side="right", padx=(6, 14), pady=9)
+        self.btn_recover = RoundedButton(top, f"{Icon.RESTORE} 恢复",
+                                         command=self._on_emergency_restore,
+                                         kind="recover")
+        self.btn_recover.pack(side="right", padx=(6, 14), pady=9)
 
         # 分流模式：先排控件再排标签，右对齐后读起来是「分流 [智能]」
         self.mode_var = tk.StringVar(
@@ -423,6 +426,7 @@ class MainWindow:
         self.status.set("stats", "请求 0 · 成功 0")
         self.status.set("count", "经代理 0")
 
+        self._sync_action_states()
         self._tick()
         # 全局唤回热键：只在真的注册成功时存在，界面文案据此决定要不要提它
         self.root.after(300, self._start_hotkey)
@@ -593,10 +597,7 @@ class MainWindow:
                 f"{Icon.CHECK} {DETECTION.button_label(DETECTION.scope_of(self.settings))}",
                 kind="soft")
         self.btn_oneshot.rebuild(f"{Icon.ONESHOT} 快速开始 ▾", kind="primary")
-        self.btn_toggle.rebuild(
-            (f"{Icon.STOP} 停止本地代理" if self.server and self.server.is_running()
-             else f"{Icon.START} 启动本地代理"),
-            kind=("danger" if self.server and self.server.is_running() else "primary"))
+        self._sync_action_states()
 
     # ---------- 视图切换 ----------
     def _switch_view(self, name):
@@ -656,12 +657,18 @@ class MainWindow:
         row2 = tk.Frame(tb, bg=theme.COLOR_CARD)
         row2.pack(fill="x", pady=(10, 0))
         RoundedButton(row2, f"{Icon.IMPORT} 导入", command=self._on_import, kind="ghost", padx=10).pack(side="left", padx=(0, 6))
-        RoundedButton(row2, f"{Icon.EXPORT} 导出", command=self._on_export, kind="ghost", padx=10).pack(side="left", padx=6)
+        self.btn_export = RoundedButton(row2, f"{Icon.EXPORT} 导出", command=self._on_export,
+                                        kind="ghost", padx=10)
+        self.btn_export.pack(side="left", padx=6)
         RoundedButton(row2, f"{Icon.SUBSCRIBE} 订阅导入", command=self._on_import_subscription,
                       kind="ghost", padx=10).pack(side="left", padx=6)
         self._vsep(row2)
-        RoundedButton(row2, f"{Icon.CLEAR} 清理失效", command=self._on_clear_dead, kind="ghost", padx=10).pack(side="left", padx=6)
-        RoundedButton(row2, f"{Icon.DELETE} 删除选中", command=self._on_delete, kind="danger", padx=10).pack(side="left", padx=6)
+        self.btn_clear = RoundedButton(row2, f"{Icon.CLEAR} 清理失效",
+                                       command=self._on_clear_dead, kind="ghost", padx=10)
+        self.btn_clear.pack(side="left", padx=6)
+        self.btn_delete = RoundedButton(row2, f"{Icon.DELETE} 删除选中",
+                                        command=self._on_delete, kind="danger", padx=10)
+        self.btn_delete.pack(side="left", padx=6)
         self._vsep(row2)
         RoundedButton(row2, "诊断", command=self._open_diagnostic, kind="ghost", padx=10).pack(side="left", padx=6)
         self.btn_console = RoundedButton(row2, "控制台", command=self._open_console, kind="ghost", padx=10)
@@ -953,6 +960,7 @@ class MainWindow:
 
         # 双击只绑一次：_on_double_click 内部按「行 / 表头 / 列分隔线」分区处理。
         # 以前这里又绑了一次 lambda，把分区判断整个覆盖掉，双击表头也去锁节点。
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self._sync_action_states(), add="+")
         self.tree.bind("<Double-1>", self._on_double_click)
         self.tree.bind("<Button-3>", self._on_right_click)
         self.tree.bind("<Motion>", self._on_motion)
@@ -1338,6 +1346,7 @@ class MainWindow:
         # 改为：圆点字符颜色随行 tag。简化：保留字符即可，可用行绿色。
         self._update_count(len(rows))
         self._apply_pending_selection()
+        self._sync_action_states()
         self._schedule_session_save()
 
     def _fill_countries(self):
@@ -1557,10 +1566,84 @@ class MainWindow:
                 pass
             self._hover_row = None
 
+    # ---------------- 按钮状态：能不能点、为什么不能 ----------------
+    def _action_inputs(self) -> dict:
+        """把现场状态收成判定表的输入。只读，不改任何东西。"""
+        total = len(self.proxies)
+        try:
+            pending = DETECTION.counts(self.proxies)["pending"]
+        except Exception:  # noqa: BLE001 - 计数失败就当没有待测
+            pending = 0
+        dead = sum(1 for p in self.proxies
+                   if p.get("last_check") and not store.usable(p))
+        try:
+            selected = len(self.tree.selection())
+        except Exception:  # noqa: BLE001
+            selected = 0
+        running = bool(self.server and getattr(self.server, "_running", False))
+        proxy_on = bool(getattr(self.sys_proxy_mgr, "is_applied", False))
+        kind = getattr(self, "_busy_kind", "")
+        return {
+            "busy": bool(getattr(self, "_busy", False)),
+            "fetching": kind == "fetch",
+            "checking": kind == "check",
+            "total": total, "pending": pending, "dead": dead,
+            "selected": selected, "server_running": running,
+            "system_proxy_on": proxy_on,
+        }
+
+    def _sync_action_states(self) -> None:
+        """把「此刻能不能点」刷到每个按钮：能点的按性质配色，不能点的转灰并挂原因。
+
+        之前每个按钮各自 set_enabled，忙的时候互相覆盖，结果就是「恢复」「导出」
+        永远是可点的红块，点下去只弹一句没法做。现在统一走 ui.actions 的一
+        张表，一处改口径，全行一致。
+        """
+        if not hasattr(self, "btn_fetch"):
+            return
+        inputs = self._action_inputs()
+        st = action_states(**inputs)
+        busy = inputs["busy"]
+
+        pairs = {
+            "fetch": getattr(self, "btn_fetch", None),
+            "recheck": getattr(self, "btn_recheck", None),
+            "oneshot": getattr(self, "btn_oneshot", None),
+            "export": getattr(self, "btn_export", None),
+            "clear_dead": getattr(self, "btn_clear", None),
+            "delete": getattr(self, "btn_delete", None),
+            "sys_proxy": getattr(self, "btn_sys_proxy", None),
+            "recover": getattr(self, "btn_recover", None),
+        }
+        for key, btn in pairs.items():
+            if btn is None:
+                continue
+            enabled, why = st[key]
+            btn.set_enabled(enabled, why=why)
+
+        # 验证：忙的时候这颗按钮已被 _set_busy 换成「停止检测」，不要覆盖
+        if not busy:
+            enabled, why = st["check"]
+            self.btn_check.set_enabled(enabled, why=why)
+
+        # 本地代理：文字与配色跟运行状态走；忙的时候由 _set_busy 统一禁用
+        toggle = getattr(self, "btn_toggle", None)
+        if toggle is not None:
+            if inputs["server_running"]:
+                if toggle.kind != "danger":
+                    toggle.rebuild(f"{Icon.STOP} 停止本地代理", kind="danger")
+            else:
+                if toggle.kind != "primary":
+                    toggle.rebuild(f"{Icon.START} 启动本地代理", kind="primary")
+            if not busy:
+                enabled, why = st["toggle"]
+                toggle.set_enabled(enabled, why=why)
+
     # ---------------- 抓取 ----------------
     def _set_busy(self, on, for_check: bool = False):
         """设置全局 busy 状态。for_check=True 时「验证」按钮变取消按钮。"""
         self._busy = on
+        self._busy_kind = ("check" if for_check else "fetch") if on else ""
         if on and getattr(self, "_check_cancel", None) is not None:
             # 每次进入忙状态都从干净标志开始：否则「上一轮点过停止」会让这一轮
             # 一启动就立刻自我取消，看起来像什么都没发生。
@@ -1590,6 +1673,7 @@ class MainWindow:
                 f"{Icon.CHECK} {DETECTION.button_label(DETECTION.scope_of(self.settings))}",
                 kind="soft")
             self._sync_check_buttons()
+        self._sync_action_states()
 
     def _on_fetch(self):
         if not self.sources:
@@ -2757,11 +2841,7 @@ class MainWindow:
         except Exception as e:  # 控制台坏掉不影响代理主功能
             self.console_app = None
             print(f"[console] attach failed: {e}")
-        self.btn_toggle.rebuild("停止本地代理", kind="danger")
-        self.btn_toggle.kind = "danger"
-        self.btn_toggle._fill = theme.COLOR_DANGER_STRONG
-        self.btn_toggle._fill_hover = theme.COLOR_DANGER_STRONG_HOVER
-        self.btn_toggle.itemconfigure(self.btn_toggle._shape, fill=theme.COLOR_DANGER_STRONG)
+        self._sync_action_states()
         self.status.set_dot(theme.COLOR_GOOD)
         self.status.set("local", f"本地代理 {host}:{port} 运行中")
         self._start_watchdog()
@@ -2866,7 +2946,7 @@ class MainWindow:
         except Exception:
             pass
         self._engine_key = ""
-        self.btn_toggle.rebuild("启动本地代理", kind="primary")
+        self._sync_action_states()
         self.status.set_dot(theme.COLOR_TEXT_FAINT)
         self.status.set("local", f"本地代理 {self.settings['local_host']}:{self.settings['local_port']} 未运行")
 
@@ -2908,11 +2988,16 @@ class MainWindow:
             ui_notify.info("已恢复", "系统代理已关闭，网络已恢复直连。\n如仍有问题请手动检查。")
 
     def _update_sys_proxy_btn(self):
-        """系统代理按钮：配色全部来自 token，只按状态换 kind。"""
+        """系统代理按钮：开=被接管（主色实底），关=没接管（ghost，中性）。
+
+        「开」以前是危险红，读起来像「点一下会出事」；其实它是「已生效」的
+        状态标记。危险红留给真正会破坏东西的动作（停止、删除）。
+        """
         if self.sys_proxy_mgr.is_applied:
-            self.btn_sys_proxy.rebuild("系统代理：开", kind="danger")
+            self.btn_sys_proxy.rebuild("系统代理：开", kind="soft")
         else:
-            self.btn_sys_proxy.rebuild("系统代理：关", kind="soft")
+            self.btn_sys_proxy.rebuild("系统代理：关", kind="ghost")
+        self._sync_action_states()
 
     def _fetch_limits(self) -> dict:
         """抓取三限量：并发源数、单源上限、本次总量。
