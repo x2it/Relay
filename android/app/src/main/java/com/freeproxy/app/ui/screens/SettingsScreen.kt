@@ -128,7 +128,7 @@ fun SettingsScreen(
             TNav("导出备份", "全量 JSON", onExportJson)
             TNav("导出通用链接", "TXT", onExportTxt)
             TNav("订阅源", "已登记订阅 · 刷新或停用", onOpenSubscriptions)
-            TNav("数据源", "管理公开源", onOpenSources)
+            TNav("公开源", "管理公开源", onOpenSources)
 
             // ==================== 分流 ====================
             GroupHeader("分流")
@@ -280,7 +280,7 @@ fun SettingsScreen(
                 onChange = vm::setFetchTotal,
             )
             Text(
-                "抓哪些源由「数据源」页的开关决定；这三个数只决定一次抓多少。单源上限大于总量时，以总量为准。",
+                "抓哪些源由「公开源」页的开关决定；这三个数只决定一次抓多少。单源上限大于总量时，以总量为准。",
                 fontSize = 11.sp,
                 color = OnSurfaceMute,
                 modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 2.dp),

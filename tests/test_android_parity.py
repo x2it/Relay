@@ -107,11 +107,14 @@ def test_node_counts_are_full_db_and_labelled_by_scope():
     dao = _read("data/db/ProxyDao.kt")
     assert "fun observeUsableCount(): Flow<Int>" in dao
     assert "fun observeHttpOnlyCount(): Flow<Int>" in dao
-    assert "SELECT COUNT(*) FROM proxies WHERE lastChecked > 0 AND httpsTunnel = 1" in dao
+    # 可用 = 隧道通 + 证书可信 + 成功过：证书被换掉的节点浏览器必拦，不能算可用
+    assert "httpsTunnel = 1" in dao and "failReason != 'cert'" in dao
+    assert "workCount > 0" in dao
 
     vm = _read("ui/ProxyListViewModel.kt")
     assert "repo.observeUsableCount()" in vm and "repo.observeHttpOnlyCount()" in vm
-    assert "usableAll" in vm and "httpOnlyAll" in vm
+    assert "usableAll" in vm and "httpOnlyAll" in vm and "certBadAll" in vm
+    assert "observeCertBadCount" in dao
 
     screen = _read("ui/screens/ProxyListScreen.kt")
     assert "库内 ${state.dbCount} 条 · 可用 ${state.usableAll}" in screen

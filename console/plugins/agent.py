@@ -245,7 +245,7 @@ def apply(ctx, config):
         }
         return json_res({
             "config": cfg,
-            "tools": ["relay_fetch", "relay_nodes", "relay_status", "relay_subscription"],
+            "tools": ["relay_fetch", "relay_nodes", "relay_status", "relay_subscription_export"],
             "local_api": local,
             "remote_api": remote,
             "mcp_url": mcp_url,

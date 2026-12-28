@@ -27,7 +27,7 @@ python -m relayctl status          # 节点池是否健康
 | `relay_fetch` | 取一个 URL 的正文 | `relay_fetch {url: "https://example.com"}` |
 | `relay_nodes` | 列可用节点（评分/延迟/协议/国家） | `relay_nodes {limit: 5, country: "JP"}` |
 | `relay_status` | 节点池健康度 | `relay_status {}` |
-| `relay_subscription` | 生成订阅地址 | `relay_subscription {target: "clash", top: 5}` |
+| `relay_subscription_export` | 生成订阅地址 | `relay_subscription_export {target: "clash", top: 5}` |
 
 MCP 客户端配置：
 

@@ -299,7 +299,7 @@ def apply(ctx, config):
         tags=("web",)))
 
     _add(caps.Capability(
-        id="relay.subscription", title="订阅地址", desc="生成第三方客户端可导入的订阅",
+        id="relay.subscription.export", title="导出订阅", desc="生成第三方客户端可导入的订阅",
         kind="query", handler=cap_subscription,
         schema={"type": "object", "properties": {
             "target": {"type": "string", "enum": ["clash", "surge", "surfboard",
@@ -391,7 +391,7 @@ def apply(ctx, config):
                 return error_res("bad_json", "请求体必须是对象")
             args.update({k: v for k, v in c["query"].items() if k not in args})
         try:
-            # 把请求头带进 ctx：relay.subscription 要按「访问者此刻用的主机」
+            # 把请求头带进 ctx：relay.subscription.export 要按「访问者此刻用的主机」
             # 生成可达地址，缺了它就只能退回 127.0.0.1 —— 第三方拿到的是
             # 服务端自己的回环地址，贴到自己机器上必然连不上。
             data = _registry().call(cap_id, args, {

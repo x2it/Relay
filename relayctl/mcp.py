@@ -10,7 +10,7 @@ Agent 侧只需要一份配置：
   relay_fetch         取一个 URL 的正文（打不开的页面就靠它）
   relay_nodes         列出可用节点（含评分/延迟）
   relay_status        节点池健康状况
-  relay_subscription  生成订阅地址（Clash/Surge/...）
+  relay_subscription_export  生成订阅地址（Clash/Surge/...）
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ SERVER_INFO = {"name": "relay", "version": __import__("config").APP_VERSION}
 INSTRUCTIONS = (
     "Relay 提供「网络可达性」能力。当某个网址在当前网络访问不通（超时、被墙、"
     "DNS 污染）时，先调用 relay_fetch 取正文，而不是自己乱猜内容；需要换线路或"
-    "让用户自己导进客户端时，用 relay_nodes / relay_subscription。"
+    "让用户自己导进客户端时，用 relay_nodes / relay_subscription_export。"
     "所有工具都是只读的，不会修改用户的节点池。"
 )
 
@@ -99,7 +99,7 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
-        "name": "relay_subscription",
+        "name": "relay_subscription_export",
         "title": "生成订阅地址",
         "annotations": {"readOnlyHint": True, "destructiveHint": False,
                         "idempotentHint": True, "openWorldHint": False},
@@ -258,7 +258,7 @@ def call_tool(api: Api, name: str, args: Dict[str, Any]) -> str:
         return (f"节点 {c.get('total')} 个，可用 {c.get('alive')} 个"
                 f"（可用率 {c.get('alive_rate')}%），平均延迟 {c.get('avg_latency')}ms，"
                 f"HTTPS 可用 {c.get('https')} 个。")
-    if name == "relay_subscription":
+    if name == "relay_subscription_export":
         target = args.get("target") or "clash"
         q = {"target": target}
         if args.get("top"):

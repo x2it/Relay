@@ -437,6 +437,8 @@ fun ProxyListScreen(
                                         if (state.httpOnly > 0) append(" · 仅HTTP ${state.httpOnly}")
                                         // 达标依赖当前够用标准，属于屏幕内口径，放在筛选结果旁边才不会被误读成全库
                                         if (state.qualified > 0) append(" · 达标 ${state.qualified}")
+                                        // 证书异常单列：这些节点隧道是通的，但浏览器会拦，既不算可用也不算仅 HTTP
+                                        if (state.certBadAll > 0) append(" · 证书异常 ${state.certBadAll}")
                                         // 名单上限也如实写出来：库内 3000 条时列表只载入前 1500 条
                                         if (state.dbCount > com.freeproxy.app.data.ProxyRepository.UI_LIST_LIMIT) {
                                             append(" · 列表载入前 ${com.freeproxy.app.data.ProxyRepository.UI_LIST_LIMIT} 条" +

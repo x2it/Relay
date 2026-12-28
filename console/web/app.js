@@ -1470,7 +1470,7 @@ const MCP_TOOL_DESC = {
   relay_fetch: '取一个打不开的 URL 的正文',
   relay_nodes: '列可用节点（含评分/延迟）',
   relay_status: '节点池健康状况',
-  relay_subscription: '生成订阅地址',
+  relay_subscription_export: '导出订阅地址',
 };
 async function loadAgent() {
   try {

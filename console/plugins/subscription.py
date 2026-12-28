@@ -440,11 +440,11 @@ def apply(ctx, config):
 
     from core import capabilities as caps
 
-    def cap_subshare(args, _ctx):
+    def cap_subscription_serve(args, _ctx):
         # CLI / MCP 调用走本机能力注册表，等价于本机管理员
         return _share_payload({}, peer="127.0.0.1")
 
-    def cap_subshare_set(args, _ctx):
+    def cap_subscription_serve_set(args, _ctx):
         from core import subserve
         if "enabled" in args and args["enabled"] is not None:
             subserve.set_enabled(bool(args["enabled"]))
@@ -467,8 +467,8 @@ def apply(ctx, config):
             pass
 
     _add(caps.Capability(
-        id="relay.subshare", title="对外供应", desc="把节点池当订阅对外供应的开关、钥匙、地址与取用次数",
-        kind="query", handler=cap_subshare,
+        id="relay.subscription.serve", title="订阅对外供应", desc="把节点池当订阅对外供应的开关、钥匙、地址与取用次数",
+        kind="query", handler=cap_subscription_serve,
         surfaces=("http", "cli", "mcp", "ui"),
         schema={"type": "object", "properties": {}},
         ui=[{"type": "stats", "fields": [
@@ -478,10 +478,10 @@ def apply(ctx, config):
                 {"key": "stats.last_at", "label": "最近取用"}]}],
         tags=("subs",)))
     _add(caps.Capability(
-        id="relay.subshare.set", title="设置对外供应",
+        id="relay.subscription.serve.set", title="设置对外供应",
         desc="开关对外供应；rotate=true 换钥匙（旧链接立刻失效）；"
              "sharecode_scope=read 把平台凭据降级成只读分享码",
-        kind="action", handler=cap_subshare_set,
+        kind="action", handler=cap_subscription_serve_set,
         surfaces=("http", "cli", "mcp"),
         schema={"type": "object", "properties": {
             "enabled": {"type": "boolean"},

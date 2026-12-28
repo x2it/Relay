@@ -95,7 +95,7 @@ def test_capability_subscription_url_is_public(cloud_env):
     import json
     app = _app()
     try:
-        r = app.handle("GET", "/api/v1/call/relay.subscription", {}, b"",
+        r = app.handle("GET", "/api/v1/call/relay.subscription.export", {}, b"",
                        _hdrs(), peer="203.0.113.9")
         assert r.status != 401, f"鉴权没过：{r.body[:200]}"
         data = json.loads(r.body)

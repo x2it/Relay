@@ -79,7 +79,7 @@ class FreeProxyApp : Application() {
         appScope.launch {
             com.freeproxy.app.vpn.SingBoxManager.bootstrap(this@FreeProxyApp)
         }
-        // 首次启动把内置数据源种子化到数据库（自定义源功能的基础）
+        // 首次启动把内置公开源种子化到数据库（自定义源功能的基础）
         appScope.launch {
             runCatching { repository.seedBuiltinSourcesIfEmpty() }
         }

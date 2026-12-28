@@ -102,6 +102,8 @@ data class ProxyListState(
     val filteredIds: List<Long> = emptyList(),
     /** 全库口径的可用/仅HTTP 条数（SQL 聚合，不受 1500 条展示上限影响） */
     val usableAll: Int = 0,
+    /** 全库证书异常条数（隧道通、证书被换，浏览器会拦） */
+    val certBadAll: Int = 0,
     val httpOnlyAll: Int = 0,
     /** 已锁定的节点 id（0 = 未锁定）：锁定期间出口只认它，列表里带锁标记 */
     val lockedId: Long = 0L,
@@ -152,7 +154,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
             sortKey, activeChips, countries,
             scanStage, scanAlive, scanCanCancel, scanHasMore, scanNotice,
             pageSize, repo.observeCount(), lockedId, readyBar,
-            repo.observeUsableCount(), repo.observeHttpOnlyCount(),
+            repo.observeUsableCount(), repo.observeHttpOnlyCount(), repo.observeCertBadCount(),
         ) { args ->
             val bs = args[0] as Boolean
             val pt = args[1] as String?
@@ -177,6 +179,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
             val barNow = args[20] as ReadyBar
             val usableAllNow = args[21] as Int
             val httpOnlyAllNow = args[22] as Int
+            val certBadAllNow = args[23] as Int
 
             // 过滤 + 排序可能涉及数万条，放到 Default 调度器，避免阻塞主线程造成卡顿/假死；
             // 单次重排异常只记录日志并回退空列表，绝不冒泡到 StateFlow 收集端导致闪退。
@@ -234,6 +237,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 total = filtered.size, usable = usable, httpOnly = httpOnly,
                 filteredIds = filtered.map { it.id },
                 usableAll = usableAllNow, httpOnlyAll = httpOnlyAllNow,
+                certBadAll = certBadAllNow,
                 qualified = qualified,
                 failLimit = barNow.maxFail,
                 sortHint = hint,

@@ -129,7 +129,7 @@ fun SourceManageScreen(
             TopAppBar(
                 title = {
                     Text(
-                        "数据源",
+                        "公开源",
                         style = MaterialTheme.typography.titleLarge,
                         color = OnSurface,
                         fontFamily = FontFamily.Monospace,
@@ -266,7 +266,7 @@ fun SourceManageScreen(
             onDismissRequest = { deletingItem = null },
             title = {
                 Text(
-                    "删除数据源",
+                    "删除公开源",
                     color = OnSurface,
                     fontFamily = FontFamily.Monospace,
                 )
@@ -473,7 +473,7 @@ private fun SourceEditorDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                if (item?.entity == null) "新增数据源" else "编辑数据源",
+                if (item?.entity == null) "新增公开源" else "编辑公开源",
                 color = OnSurface,
                 fontFamily = FontFamily.Monospace,
                 style = MaterialTheme.typography.titleMedium,
@@ -494,7 +494,7 @@ private fun SourceEditorDialog(
                             fontFamily = FontFamily.Monospace
                         )
                     },
-                    placeholder = { Text("输入数据源名称", color = OnSurfaceDim) },
+                    placeholder = { Text("输入公开源名称", color = OnSurfaceDim) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     shape = RoundedCornerShape(10.dp),

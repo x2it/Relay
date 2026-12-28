@@ -26,7 +26,7 @@ def call(app, method, path, query=None, body=None):
 def test_builtin_capabilities_registered(app):
     d = json.loads(call(app, "GET", "/api/v1/capabilities").body)
     ids = {c["id"] for c in d["items"]}
-    assert {"relay.status", "relay.nodes", "relay.fetch", "relay.subscription",
+    assert {"relay.status", "relay.nodes", "relay.fetch", "relay.subscription.export",
             "relay.bundle", "relay.pac", "relay.countries"} <= ids
     for c in d["items"]:
         assert c["title"] and c["kind"] in caps.KINDS
@@ -57,7 +57,7 @@ def test_call_bad_json_and_validation(app):
     r = call(app, "POST", "/api/v1/call/relay.status", body=b"{oops")
     assert r.status == 400 and json.loads(r.body)["error"]["code"] == "bad_json"
 
-    r = call(app, "POST", "/api/v1/call/relay.subscription", body={"target": "v2rayx"})
+    r = call(app, "POST", "/api/v1/call/relay.subscription.export", body={"target": "v2rayx"})
     assert r.status == 400
     assert json.loads(r.body)["error"]["code"] == "bad_value"
 

@@ -10,7 +10,7 @@ import com.freeproxy.app.data.model.ProxySourceEntity
 import kotlinx.coroutines.flow.Flow
 
 /**
- * 数据源 DAO：提供数据源增删改查 + 启停
+ * 公开源 DAO：提供公开源增删改查 + 启停
  */
 @Dao
 interface SourceDao {

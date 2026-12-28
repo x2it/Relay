@@ -149,7 +149,7 @@ class ProxyDiscoverer(
                             errors.add(r.error)
                         }
                         // 先按「源内全量」统计条数，再按单源上限截断入库，
-                        // 这样数据源页的「N 条」说的是这个源到底有多少，而不是被上限砍剩的数。
+                        // 这样公开源页的「N 条」说的是这个源到底有多少，而不是被上限砍剩的数。
                         val fetched: String? = body
                         var rawCount = 0
                         var failReason = ""
@@ -174,7 +174,7 @@ class ProxyDiscoverer(
                                 )
                             }
                         }
-                        // 回写抓取状态：条数是源内真实条数，失败原因一并落库供数据源页展示
+                        // 回写抓取状态：条数是源内真实条数，失败原因一并落库供公开源页展示
                         runCatching {
                             if (rawCount == 0) {
                                 repo.setSourceStatus(src.url, false, 0, failReason)
@@ -194,7 +194,7 @@ class ProxyDiscoverer(
         val (all, truncated) = mergeResults(results, totalCap.coerceIn(1, MAX_TOTAL_HARD))
         onProgress(Progress(total, total, buildString {
             append("解析完成：$okSources 家成功")
-            if (badSources > 0) append("、$badSources 家失败（原因见数据源页）")
+            if (badSources > 0) append("、$badSources 家失败（原因见公开源页）")
             append(" · 共 ${all.size} 个")
             if (truncated > 0) append("（超出本次总量，已截断 $truncated 个）")
             append("，入库中…")

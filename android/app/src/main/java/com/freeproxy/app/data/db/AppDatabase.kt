@@ -126,7 +126,7 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        /** v2 -> v3：新增 proxy_sources 表（内置 + 自定义数据源统一入库） */
+        /** v2 -> v3：新增 proxy_sources 表（内置 + 自定义公开源统一入库） */
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(

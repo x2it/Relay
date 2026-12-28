@@ -65,12 +65,24 @@ interface ProxyDao {
      * 为什么不复用界面那份列表来数：UI 列表有 1500 条展示上限，库里 3000 条时
      * 按列表数出来的「可用」只算了前 1500 条，是假数。计数必须走 SQL 聚合。
      */
-    @Query("SELECT COUNT(*) FROM proxies WHERE lastChecked > 0 AND httpsTunnel = 1 AND workCount > 0")
+    @Query("""
+        SELECT COUNT(*) FROM proxies
+        WHERE lastChecked > 0 AND httpsTunnel = 1 AND workCount > 0
+          AND (failReason IS NULL OR failReason != 'cert')
+    """)
     fun observeUsableCount(): Flow<Int>
 
     /** 全库「仅 HTTP」条数（能代理明文、建不了 HTTPS 隧道），同样是 SQL 聚合。 */
-    @Query("SELECT COUNT(*) FROM proxies WHERE lastChecked > 0 AND httpsTunnel = 0 AND workCount > 0")
+    @Query("""
+        SELECT COUNT(*) FROM proxies
+        WHERE lastChecked > 0 AND httpsTunnel = 0 AND workCount > 0
+          AND (failReason IS NULL OR failReason != 'cert')
+    """)
     fun observeHttpOnlyCount(): Flow<Int>
+
+    /** 证书被中间人换掉的条数：能建隧道，但浏览器会报「连接不是专用连接」，单列一档。 */
+    @Query("SELECT COUNT(*) FROM proxies WHERE lastChecked > 0 AND failReason = 'cert'")
+    fun observeCertBadCount(): Flow<Int>
 
     @Query("""
         SELECT * FROM proxies WHERE selected = 1

@@ -49,11 +49,18 @@ class ProxyRepository(ctx: Context) {
     /** 库中节点真实总数（不受 UI 展示上限影响） */
     fun observeCount(): Flow<Int> = dao.observeCount()
 
-    /** 全库可用条数（SQL 聚合，不受 UI 展示上限影响） */
+    /**
+     * 全库可用条数（SQL 聚合，不受 UI 展示上限影响）。
+     *
+     * 与「浏览器能不能用」同一口径：隧道通、证书可信、至少成功过一次。
+     */
     fun observeUsableCount(): Flow<Int> = dao.observeUsableCount()
 
-    /** 全库仅 HTTP 条数（SQL 聚合，不受 UI 展示上限影响） */
+    /** 全库仅 HTTP 条数（SQL 聚合，不受 UI 展示上限影响）：证书异常的节点不算在内。 */
     fun observeHttpOnlyCount(): Flow<Int> = dao.observeHttpOnlyCount()
+
+    /** 全库证书异常条数：隧道通但证书被换，浏览器会拦。 */
+    fun observeCertBadCount(): Flow<Int> = dao.observeCertBadCount()
 
     /** 分页遍历轻量实体（不含 configJson），供去重/验证/测速等内部逻辑使用 */
     suspend fun getAll(): List<ProxyInfo> {
@@ -234,7 +241,7 @@ class ProxyRepository(ctx: Context) {
     ): Flow<List<ProxyInfo>> = dao.filter(type, anon, country, host, speed)
 
     // ========================================================================
-    // 数据源：内置 + 自定义统一入库（proxy_sources 表）
+    // 公开源：内置 + 自定义统一入库（proxy_sources 表）
     // ========================================================================
 
     fun observeCustomSources(): Flow<List<ProxySourceEntity>> = sourceDao.observeAll()

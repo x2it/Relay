@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """四端一致：一条能力必须在它声明的每个界面上真的存在。
 
-真实故障：`relay.subscription` 在 CLI 和 MCP 里能调，控制台上却没有入口；
+真实故障：`relay.subscription.export` 在 CLI 和 MCP 里能调，控制台上却没有入口；
 `relay.sources` 声明了 `ui` 却没有任何面板块（manifest 里永远不出现）；
 「对外供应」整块能力只有一条 HTTP 路由，CLI / MCP / 控制台都摸不到。
 
@@ -90,12 +90,12 @@ def test_ids_and_cli_names_are_unique_and_namespaced(app):
 def test_subscription_family_is_complete(app):
     """订阅这条线四件事都要在：导入、导出、对外供应、二维码。"""
     ids = {c["id"] for c in _items(app)}
-    for want in ("relay.subscription", "relay.subshare", "relay.subshare.set"):
+    for want in ("relay.subscription.export", "relay.subscription.serve", "relay.subscription.serve.set"):
         assert want in ids, f"订阅能力缺失：{want}"
 
 
-def test_subshare_callable_and_honest(app):
-    r = app.handle("POST", "/api/v1/call/relay.subshare", {}, b"{}", {})
+def test_subscription_serve_callable_and_honest(app):
+    r = app.handle("POST", "/api/v1/call/relay.subscription.serve", {}, b"{}", {})
     d = json.loads(r.body)
     assert d["ok"], d
     data = d["data"]

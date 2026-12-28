@@ -6,7 +6,7 @@ import androidx.room.PrimaryKey
 import com.freeproxy.app.discover.ProxySource
 
 /**
- * 数据源实体：持久化所有代理源（内置源首次启动种子化 + 用户自定义源）
+ * 公开源实体：持久化所有代理源（内置源首次启动种子化 + 用户自定义源）
  * 统一存库后，内置/自定义均可开关、编辑、删除
  */
 @Entity(

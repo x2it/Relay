@@ -260,7 +260,7 @@ def test_mcp_tools_call_via_api(tmp_path, monkeypatch):
     table = mcp.call_tool(FakeApi(), "relay_nodes", {"limit": 2})
     assert "| 节点 |" in table
     assert "取数失败" in mcp.call_tool(FakeApi(), "relay_fetch", {"url": "http://x/"})
-    assert "订阅地址" in mcp.call_tool(FakeApi(), "relay_subscription", {"target": "clash"})
+    assert "订阅地址" in mcp.call_tool(FakeApi(), "relay_subscription_export", {"target": "clash"})
     a.dispose()
 
 
