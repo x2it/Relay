@@ -836,7 +836,7 @@ class SubscriptionsDialog(tk.Toplevel):
     订阅地址里带 token，属凭据：列表只显示脱敏地址，真实地址只在刷新时用。
     """
 
-    COLS = ("enabled", "name", "url", "count", "usage", "reset", "format", "updated", "status")
+    COLS = ("enabled", "name", "url", "count", "usage", "expire", "reset", "format", "updated", "status")
 
     def __init__(self, master, pull=None, on_applied=None):
         """pull(ids) 在线程里抓取并返回 (结果列表, 合并后的节点池)；
@@ -865,18 +865,19 @@ class SubscriptionsDialog(tk.Toplevel):
         tree = ttk.Treeview(tree_wrap, columns=self.COLS, show="headings", height=12)
         for c, h, w, a in [
             ("enabled", "开关", 52, "center"),
-            ("name", "名称", 150, "w"),
-            ("url", "订阅地址", 240, "w"),
-            ("count", "节点", 60, "e"),
+            ("name", "名称", 130, "w"),
+            ("url", "订阅地址", 200, "w"),
+            ("count", "节点", 56, "e"),
             # 订阅服务端只在响应头里给用量（subscription-userinfo），拿不到就空着，
             # 不填 0/0 这种编出来的数字
-            # 到期带具体日期，列宽要够放「10.8 GiB / 200.0 GiB（5%）· 2027-01-20 到期（剩 23 天）」
-            ("usage", "流量 / 到期", 300, "w"),
+            # 流量与到期各占一列：合成一句时列宽总差几十像素，被省略号砍掉的正是日期
+            ("usage", "流量", 180, "w"),
+            ("expire", "到期", 175, "w"),
             # 到期与重置是两个概念，各占一列：到期决定还能不能用，重置决定这一周期何时清零
             ("reset", "流量重置", 150, "w"),
-            ("format", "格式", 110, "w"),
-            ("updated", "上次刷新", 140, "w"),
-            ("status", "状态", 200, "w"),
+            ("format", "格式", 90, "w"),
+            ("updated", "上次刷新", 125, "w"),
+            ("status", "状态", 175, "w"),
         ]:
             # 表头与单元格同锚点，否则表头居中、内容左对齐会看起来像两套列
             tree.heading(c, text=h, anchor=a)
@@ -940,7 +941,8 @@ class SubscriptionsDialog(tk.Toplevel):
                 f.get("name") or "",
                 core_feeds.mask_url(str(f.get("url") or "")),
                 int(f.get("count") or 0),
-                core_feeds.userinfo_line(f.get("userinfo")) or "-",
+                (core_feeds.userinfo_split(f.get("userinfo"))[0] or "-"),
+                (core_feeds.userinfo_split(f.get("userinfo"))[1] or "-"),
                 core_feeds.format_reset((f.get("meta") or {}).get("reset", "")) or "-",
                 f.get("format") or "-",
                 f.get("updated_at") or "-",

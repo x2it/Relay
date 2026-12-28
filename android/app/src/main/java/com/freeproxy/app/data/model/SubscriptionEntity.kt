@@ -59,28 +59,35 @@ data class SubscriptionEntity(
             totalBytes: Long,
             expireAt: Long,
             nowSec: Long = System.currentTimeMillis() / 1000,
-        ): String {
-            if (usedBytes <= 0 && totalBytes <= 0 && expireAt <= 0) return ""
-            val parts = mutableListOf<String>()
-            if (totalBytes > 0) {
+        ): String = listOf(usagePart(usedBytes, totalBytes), expiryPart(expireAt, nowSec))
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+
+        /** 只要流量：窄屏一行放不下「用量 + 到期」时拆成两行，不用省略号砍断。 */
+        fun usagePart(usedBytes: Long, totalBytes: Long): String = when {
+            totalBytes > 0 -> {
                 val pct = usedBytes * 100.0 / totalBytes
-                parts += "${fmtBytes(usedBytes)} / ${fmtBytes(totalBytes)}（${pct.toInt()}%）"
-            } else if (usedBytes > 0) {
-                parts += "已用 ${fmtBytes(usedBytes)} · 不限量"
+                "${fmtBytes(usedBytes)} / ${fmtBytes(totalBytes)}（${pct.toInt()}%）"
             }
-            if (expireAt > 0) {
-                val days = ((expireAt - nowSec) / 86400L).toInt()
-                // 说清是哪天到期：只写「剩 N 天」的话，续费、对账都无从下手
-                val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
-                    .format(java.util.Date(expireAt * 1000L))
-                parts += when {
-                    days > 1 -> "$day 到期（剩 $days 天）"
-                    days == 1 -> "$day 到期（明天）"
-                    days == 0 -> "$day 到期（今天）"
-                    else -> "$day 已过期 ${-days} 天"
-                }
+            usedBytes > 0 -> "已用 ${fmtBytes(usedBytes)} · 不限量"
+            else -> ""
+        }
+
+        /** 只要到期：说清是哪天，续费与对账才有着落。 */
+        fun expiryPart(
+            expireAt: Long,
+            nowSec: Long = System.currentTimeMillis() / 1000,
+        ): String {
+            if (expireAt <= 0) return ""
+            val days = ((expireAt - nowSec) / 86400L).toInt()
+            val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
+                .format(java.util.Date(expireAt * 1000L))
+            return when {
+                days > 1 -> "$day 到期（剩 $days 天）"
+                days == 1 -> "$day 到期（明天）"
+                days == 0 -> "$day 到期（今天）"
+                else -> "$day 已过期 ${-days} 天"
             }
-            return parts.joinToString(" · ")
         }
 
         /** 字节转人读：1024 进位，单位写 GiB 而不是 GB（差 7%，不糊弄）。 */

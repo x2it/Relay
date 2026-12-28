@@ -945,6 +945,8 @@ input[type="checkbox"]:checked::after {
 .src-row .meta { color: var(--text-faint); font-size: 12px; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .src-row .acts { display: flex; gap: 4px; flex: none; }
+/* 订阅行信息多（地址、节点数、用量、重置、状态）：允许折行，被砍掉的往往正是到期日期 */
+.src-row.feed .meta { white-space: normal; overflow: visible; line-height: 1.55; }
 .src-row.off .nm, .src-row.off .meta { opacity: .55; }
 .src-empty { color: var(--text-faint); font-size: 12.5px; padding: 14px 0; }
 

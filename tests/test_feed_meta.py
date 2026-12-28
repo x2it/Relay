@@ -63,3 +63,16 @@ def test_android_has_same_two_concepts():
     assert "MIGRATION_8_9" in db and "ADD COLUMN resetText" in db
     screen = open(os.path.join(ANDROID, "ui", "screens", "SubscriptionsScreen.kt"), encoding="utf-8").read()
     assert "resetText" in screen
+
+
+def test_narrow_screens_show_the_date_without_ellipsis():
+    """用量与到期在安卓拆两行、在桌面拆两列：合成一句时被砍掉的正是日期。"""
+    screen = open(os.path.join(ANDROID, "ui", "screens", "SubscriptionsScreen.kt"), encoding="utf-8").read()
+    assert "SubscriptionEntity.usagePart(" in screen
+    assert "SubscriptionEntity.expiryPart(" in screen
+    for key in ("usageText,", "expiryText,"):
+        block = screen.split(key, 1)[1][:260]
+        assert "Ellipsis" not in block, f"{key} 那一行又被省略号砍了"
+    desktop = open(os.path.join(ROOT, "ui", "dialogs.py"), encoding="utf-8").read()
+    assert '("expire", "到期"' in desktop
+    assert "userinfo_split" in desktop

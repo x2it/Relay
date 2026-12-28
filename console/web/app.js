@@ -723,7 +723,7 @@ async function toggleLanShare() {
 const srcState = { feed: null, source: null };   // 正在编辑的条目；null 表示新增
 
 function srcRow(o) {
-  return `<div class="src-row${o.on ? '' : ' off'}">
+  return `<div class="src-row${o.on ? '' : ' off'}${o.cls || ''}">
     <span class="dot${o.bad ? ' bad' : (o.on ? ' on' : '')}"></span>
     <span class="nm" title="${esc(o.name)}">${esc(o.name)}</span>
     <span class="meta" title="${esc(o.meta)}">${esc(o.meta)}</span>
@@ -741,6 +741,7 @@ async function loadFeeds() {
       on: f.enabled !== false,
       bad: !!f.error,
       name: f.name || '未命名订阅',
+      cls: ' feed',                            /* 订阅行的说明允许换行，不拿省略号砍日期 */
       meta: [f.url || '', f.count ? `${f.count} 个节点` : '未刷新',
              f.usage || '',                       /* 服务端没给用量就是空串，不占位 */
              f.reset ? `流量${f.reset}` : '',      /* 到期与重置是两件事，分开写 */

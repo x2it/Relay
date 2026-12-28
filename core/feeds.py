@@ -19,7 +19,7 @@ import os
 import re
 import threading
 import urllib.request
-from typing import Any, Dict, List, Optional
+from typing import Tuple, Any, Dict, List, Optional
 
 from core import fileio
 from config import DATA_DIR
@@ -280,6 +280,22 @@ def userinfo_lines(u: Optional[Dict[str, Any]]) -> List[str]:
     elif u.get("expire") == 0 and u.get("parsed_at"):
         out.append("不过期")
     return out
+
+
+def userinfo_split(u: Optional[Dict[str, Any]]) -> Tuple[str, str]:
+    """把用量与到期拆成两格：流量一列、到期一列。
+
+    合成一句在表格里会挤到只剩省略号，被砍掉的恰好是日期；拆开后两列都放得下，
+    到期还能按「已过期」单独标色。没有数据的两格都是空串，界面写「-」，不编数字。
+    """
+    lines = userinfo_lines(u)
+    if not lines:
+        return "", ""
+    traffic, expiry = lines[0], " · ".join(lines[1:])
+    # 「不过期」不是流量，属于到期那一格
+    if traffic == "不过期":
+        return "", traffic
+    return traffic, expiry
 
 
 def userinfo_line(u: Optional[Dict[str, Any]]) -> str:

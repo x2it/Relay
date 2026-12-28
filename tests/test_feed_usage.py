@@ -79,7 +79,7 @@ def test_public_feed_carries_usage_text_and_masks_url():
 def test_surfaces_agree_on_usage_field():
     """四端都读同一个 `usage`：桌面列、Web 行、CLI 列表、Android 行。"""
     desktop = (ROOT / "ui" / "dialogs.py").read_text(encoding="utf-8")
-    assert '("usage", "流量 / 到期"' in desktop
+    assert '("usage", "流量"' in desktop and '("expire", "到期"' in desktop
     web = (ROOT / "console" / "web" / "app.js").read_text(encoding="utf-8")
     assert "f.usage" in web
     cli = (ROOT / "relayctl" / "__main__.py").read_text(encoding="utf-8")
