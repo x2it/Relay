@@ -14,11 +14,11 @@
 
 | 平台 | 直接下载 | 大小 | 运行条件 |
 |---|---|---|---|
-| Windows 10/11 x64 | [`Relay-win64.zip`](https://github.com/x2it/Relay/releases/latest/download/Relay-win64.zip) | 约 50 MB | 解压即用，包内自带 `sing-box.exe`，不需要装 Python |
+| Windows 10/11 x64 | [`Relay-win64.zip`](https://github.com/x2it/Relay/releases/latest/download/Relay-win64.zip) | 约 55 MB | 解压即用，包内自带 `sing-box.exe`，不需要装 Python |
 | Android 8.0+ | [`Relay-android.apk`](https://github.com/x2it/Relay/releases/latest/download/Relay-android.apk) | 约 40 MB | 直接安装；签名固定，可覆盖升级 |
 
 同一页面另有带版本号的 `Relay-<版本>-win64.zip` / `Relay-<版本>-android.apk` 与对应 `.sha256` 文件，用于留档与核对。
-校验：Windows 用 `certutil -hashfile Relay-win64.zip SHA256`，Linux / macOS 用 `sha256sum`。
+校验：Windows 用 `certutil -hashfile <文件> SHA256`，Linux / macOS 用 `sha256sum`，与同页 `.sha256` 比对。
 
 源码在本仓库：桌面端在根目录（`main.py`），Android 在 `android/`，Web 控制台在 `console/`。
 
@@ -158,7 +158,7 @@ python -m console --port 8765       # 独立起控制台，读本地数据目录
 
 ### 最近三版
 
-当前桌面版 **v3.14.0**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前桌面版 **v3.16.1**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 | 版本 | 主要变化 |
 |---|---|
