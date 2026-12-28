@@ -122,11 +122,13 @@ class ProxyDiscoverer(
         val total = enabledSources.size
         // 并发限流：内置源 + 自定义源可能几十个，一次全开会在收尾阶段叠加大量
         // socket / 回调与写库请求，先按小批并发，保证随时可取消且不撑爆资源。
-        val results = mutableListOf<List<ProxyInfo>>()
+        // 每个源的结局都记下来：成功几家、失败几家、失败原因，抓完一次性说清，
+        // 否则用户只看到「新增 3000 个」，不知道有几家根本没抓到。
+        val outcomes = mutableListOf<SrcOutcome>()
         val perCap = perSource.coerceIn(1, MAX_PER_SOURCE_HARD)
         for (group in enabledSources.withIndex().chunked(workers.coerceIn(1, MAX_CONCURRENCY_HARD))) {
             ensureActive()
-            results += group.map { (idx, src) ->
+            outcomes += group.map { (idx, src) ->
                 async {
                     runCatching {
                         onProgress(Progress(idx, total, "抓取: ${src.name}"))
@@ -180,22 +182,34 @@ class ProxyDiscoverer(
                                 repo.setSourceStatus(src.url, true, rawCount)
                             }
                         }
-                        parsed
-                    }.getOrDefault(emptyList())
+                        SrcOutcome(parsed, rawCount, failReason)
+                    }.getOrDefault(SrcOutcome(emptyList(), 0, "抓取异常"))
                 }
             }.awaitAll()
         }
 
+        val results = outcomes.map { it.parsed }
+        val okSources = outcomes.count { it.rawCount > 0 }
+        val badSources = outcomes.size - okSources
         val (all, truncated) = mergeResults(results, totalCap.coerceIn(1, MAX_TOTAL_HARD))
         onProgress(Progress(total, total, buildString {
-            append("解析完成，共 ${all.size} 个")
-            if (truncated > 0) append("（超出单次上限，已截断 $truncated 个）")
+            append("解析完成：$okSources 家成功")
+            if (badSources > 0) append("、$badSources 家失败（原因见数据源页）")
+            append(" · 共 ${all.size} 个")
+            if (truncated > 0) append("（超出本次总量，已截断 $truncated 个）")
             append("，入库中…")
         }))
         val added = repo.addAllIfAbsent(all)
         onProgress(Progress(total, total, "新增入库 $added 个代理"))
         all to added
     }
+
+    /** 一个源的结局：解析出的节点、源内真实条数、失败原因（原因为空且条数 0 视为空源） */
+    private data class SrcOutcome(
+        val parsed: List<ProxyInfo>,
+        val rawCount: Int,
+        val failReason: String,
+    )
 
     /** 单次抓取结果：text 非空即成功；失败时 error 是可展示的中文原因，不是异常类名 */
     private class FetchOutcome(val text: String?, val error: String)

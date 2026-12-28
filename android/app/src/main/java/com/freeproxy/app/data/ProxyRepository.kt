@@ -408,6 +408,12 @@ class ProxyRepository(ctx: Context) {
         val fetched = SubscriptionFetcher.fetch(appContext, sub.url)
         val body = fetched?.body
         val usage = SubscriptionUsage.parse(fetched?.userInfo ?: "")
+        // 到期与流量重置分开取：头里通常只有到期，重置写在正文注释里
+        val meta = if (body != null) {
+            com.freeproxy.app.discover.SubscriptionMeta.parse(body)
+        } else {
+            com.freeproxy.app.discover.SubscriptionMeta()
+        }
         if (body == null) {
             subDao.setRefreshResult(
                 id = sub.id, count = 0, format = "", at = System.currentTimeMillis(),
@@ -433,7 +439,8 @@ class ProxyRepository(ctx: Context) {
             id = sub.id, count = result.count, format = result.format,
             at = System.currentTimeMillis(), status = "OK", error = "",
             usedBytes = usage.usedBytes, totalBytes = usage.totalBytes,
-            expireAt = usage.expireAt, usageAt = System.currentTimeMillis(),
+            expireAt = if (usage.expireAt > 0) usage.expireAt else meta.expireAt,
+            usageAt = System.currentTimeMillis(), resetText = meta.resetText,
         )
         return FeedRefresh(sub.id, sub.name, added, result.count, result.format, "")
     }

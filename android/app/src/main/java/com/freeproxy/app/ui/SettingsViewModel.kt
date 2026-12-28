@@ -53,6 +53,14 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     val readyNeedCount: Flow<Int> = prefs.readyNeedCount
     val keepReady: Flow<Boolean> = prefs.keepReady
     val keepReadyIntervalSec: Flow<Int> = prefs.keepReadyIntervalSec
+    /** 验证并发：同时探测多少个节点 */
+    val validationConcurrency: Flow<Int> = prefs.validationConcurrency
+    /** 重测间隔（分钟）：上次验证未超此间隔的跳过 */
+    val retestIntervalMin: Flow<Int> = prefs.retestIntervalMin
+    /** 自动探测层级：L1 TCP / L2 HTTP / L3 目标站点 HTTPS */
+    val autoTestLevels: Flow<Set<String>> = prefs.autoTestLevels
+    /** 连接前自动挑最快的候选条数 */
+    val autoPickTopN: Flow<Int> = prefs.autoPickTopN
 
     private val _toast = MutableStateFlow<String?>(null)
     val toast: StateFlow<String?> = _toast.asStateFlow()
@@ -84,6 +92,10 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun setConnectTimeout(v: Int) = viewModelScope.launch { prefs.setConnectTimeout(v) }
     fun setAutoReconnect(v: Boolean) = viewModelScope.launch { prefs.setAutoReconnect(v) }
     fun setMaxFail(v: Int) = viewModelScope.launch { prefs.setMaxFail(v) }
+    fun setValidationConcurrency(v: Int) = viewModelScope.launch { prefs.setValidationConcurrency(v) }
+    fun setRetestIntervalMin(v: Int) = viewModelScope.launch { prefs.setRetestIntervalMin(v) }
+    fun setAutoTestLevels(v: Set<String>) = viewModelScope.launch { prefs.setAutoTestLevels(v) }
+    fun setAutoPickTopN(v: Int) = viewModelScope.launch { prefs.setAutoPickTopN(v) }
     fun setRouteMode(m: RouteMode) = viewModelScope.launch { prefs.setRouteMode(m) }
     fun setTargetSite(v: String) = viewModelScope.launch { prefs.setTargetSite(v) }
     fun setReadyMaxLatencyMs(v: Int) = viewModelScope.launch { prefs.setReadyMaxLatencyMs(v) }

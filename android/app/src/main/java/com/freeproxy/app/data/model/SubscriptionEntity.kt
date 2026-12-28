@@ -41,6 +41,11 @@ data class SubscriptionEntity(
     val expireAt: Long = 0,
     /** 用量数据的采集时间（毫秒），0 = 从未拿到过 */
     val usageAt: Long = 0,
+    /**
+     * 流量重置的说法（「每月 1 日 00:00」），空串 = 正文没写。
+     * 与到期是两件事：到期决定还能不能用，重置决定这一周期的用量什么时候清零。
+     */
+    val resetText: String = "",
     val createdAt: Long = System.currentTimeMillis(),
 ) {
     companion object {

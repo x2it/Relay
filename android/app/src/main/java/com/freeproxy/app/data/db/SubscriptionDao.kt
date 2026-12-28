@@ -46,7 +46,7 @@ interface SubscriptionDao {
         "UPDATE subscriptions SET nodeCount = :count, format = :format, " +
             "lastRefreshAt = :at, lastStatus = :status, lastError = :error, " +
             "usedBytes = :usedBytes, totalBytes = :totalBytes, expireAt = :expireAt, " +
-            "usageAt = :usageAt WHERE id = :id"
+            "usageAt = :usageAt, resetText = :resetText WHERE id = :id"
     )
     suspend fun setRefreshResult(
         id: Long,
@@ -59,13 +59,14 @@ interface SubscriptionDao {
         totalBytes: Long = 0,
         expireAt: Long = 0,
         usageAt: Long = 0,
+        resetText: String = "",
     )
 
     @Query(
         "UPDATE subscriptions SET nodeCount = :count, format = :format, " +
             "lastRefreshAt = :at, lastStatus = :status, lastError = :error, " +
             "usedBytes = :usedBytes, totalBytes = :totalBytes, expireAt = :expireAt, " +
-            "usageAt = :usageAt WHERE url = :url"
+            "usageAt = :usageAt, resetText = :resetText WHERE url = :url"
     )
     suspend fun setRefreshResultByUrl(
         url: String,
@@ -78,5 +79,6 @@ interface SubscriptionDao {
         totalBytes: Long = 0,
         expireAt: Long = 0,
         usageAt: Long = 0,
+        resetText: String = "",
     )
 }

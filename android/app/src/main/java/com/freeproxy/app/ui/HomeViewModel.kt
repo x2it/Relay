@@ -52,7 +52,10 @@ data class HomeState(
     val rateIn: Long = 0,
     val rateOut: Long = 0,
     val message: String? = null,
+    /** 全库条数（SQL 计数，不受列表展示上限影响） */
     val storedCount: Int = 0,
+    /** 全库可用条数（隧道实测通过，SQL 聚合） */
+    val usableCount: Int = 0,
     val logs: List<LogLine> = emptyList(),
     // ===== T4.2 自动挑最快 =====
     val autoPickBeforeConnect: Boolean = false,
@@ -182,6 +185,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         lockedIdFlow,
         lockNoticeFlow,
         repo.observeCount(),
+        repo.observeUsableCount(),
     ) { args: Array<Any?> ->
         @Suppress("UNCHECKED_CAST")
         val vs = args[0] as VpnStateManager.State
@@ -206,6 +210,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             rateOut = vs.rateOut,
             message = vs.lastError,
             storedCount = args[10] as Int,
+            usableCount = args[11] as Int,
             logs = logs.takeLast(8),
             autoPickBeforeConnect = ap,
             autoPickMessage = apMsg,

@@ -28,7 +28,7 @@ class Converters {
 
 @Database(
     entities = [ProxyInfo::class, ProxySourceEntity::class, SubscriptionEntity::class],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -55,6 +55,18 @@ abstract class AppDatabase : RoomDatabase() {
                 }
                 runCatching {
                     db.execSQL("ALTER TABLE subscriptions ADD COLUMN usageAt INTEGER NOT NULL DEFAULT 0")
+                }
+            }
+        }
+
+        /**
+         * v8 -> v9：订阅行加「流量重置」说法（正文注释里的那一行）。
+         * 默认空串：没写的订阅就是不显示，不拿「每月 1 日」这种通用值去凑。
+         */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                runCatching {
+                    db.execSQL("ALTER TABLE subscriptions ADD COLUMN resetText TEXT NOT NULL DEFAULT ''")
                 }
             }
         }
@@ -183,7 +195,7 @@ abstract class AppDatabase : RoomDatabase() {
             )
                 .addMigrations(
                     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-                    MIGRATION_6_7, MIGRATION_7_8
+                    MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9
                 )
                 .fallbackToDestructiveMigration() // 兜底：版本不匹配时清库重建，绝不 crash
                 .build().also { INSTANCE = it }

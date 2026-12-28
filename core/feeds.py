@@ -16,6 +16,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import threading
 import urllib.request
 from typing import Any, Dict, List, Optional
@@ -184,6 +185,53 @@ def parse_userinfo(text: str) -> Dict[str, Any]:
     return out
 
 
+# 订阅正文里的账号信息：到期与流量重置是两件事，头里通常只有到期。
+_META_EXPIRE = re.compile(r"(?:套餐到期|到期时间|过期时间)\s*[:：]?\s*(\d{4}-\d{2}-\d{2})")
+_META_RESET = re.compile(r"(?:流量重置|重置时间)\s*[:：]?\s*([^\n'\"};]{1,32})")
+_META_RESET_LEFT = re.compile(r"距离下次重置剩余\s*[:：]?\s*(\d+)\s*天")
+
+
+def parse_feed_meta(text: str) -> Dict[str, Any]:
+    """从订阅正文提取到期与流量重置。
+
+    为什么不在响应头里找：`subscription-userinfo` 只约定 upload / download / total / expire，
+    没有「下次重置」这一项。机场的实际做法是把这两句写成注释，或做成伪装成节点的信息条目
+    （`# 套餐到期：2027-06-16`、`# 流量重置：每月 1 日`、`name: '套餐到期：…'`）。
+    这里只做提取，不做推断：正文没写就留空，界面不显示这一行。
+    """
+    out: Dict[str, Any] = {"expire_at": "", "reset": ""}
+    if not (text or "").strip():
+        return out
+    m = _META_EXPIRE.search(text)
+    if m:
+        out["expire_at"] = m.group(1)
+        try:
+            out["expire"] = int(datetime.datetime.strptime(m.group(1), "%Y-%m-%d").timestamp())
+        except ValueError:
+            pass
+    m = _META_RESET.search(text)
+    tail = (m.group(1).strip().rstrip("，,。") if m else "")
+    if tail and "剩" not in tail:
+        out["reset"] = tail
+    else:
+        m2 = _META_RESET_LEFT.search(text)
+        if m2:
+            out["reset"] = f"{m2.group(1)} 天后重置"
+    return out
+
+
+def format_reset(text: str) -> str:
+    """把「每月1日00:00」这类说法规整成一句人话；空串返回空串。"""
+    t = (text or "").strip()
+    if not t:
+        return ""
+    t = re.sub(r"\s+", " ", t)
+    t = re.sub(r"^每月\s*", "每月 ", t)
+    if "重置" not in t:
+        t = t + " 重置"
+    return t
+
+
 def fmt_bytes(n: float) -> str:
     """字节转人读：按 1024 进位，单位写清是 GiB 而不是 GB（差 7%，不糊弄）。"""
     n = float(n or 0)
@@ -328,7 +376,7 @@ def set_enabled(fid: str, enabled: bool) -> bool:
 
 # ------------------------------------------------------------------ 刷新
 def _pull(url: str) -> tuple:
-    """抓取 + 解析，按候选地址逐个试；返回 (解析结果, 生效地址)。"""
+    """抓取 + 解析，按候选地址逐个试；返回 (解析结果, 生效地址, 正文账号信息)。"""
     errors: List[str] = []
     for cand in candidate_urls(url):
         try:
@@ -338,7 +386,7 @@ def _pull(url: str) -> tuple:
             continue
         res = core_importer.parse(text, source="feed")
         if res.count:
-            return res, cand
+            return res, cand, parse_feed_meta(text)
         why = res.notes[0] if res.notes else f"{res.format or '未知格式'}，没有可识别节点"
         errors.append(f"{mask_url(cand)} → {why}")
     raise RuntimeError("订阅抓取失败，已尝试 %d 个候选：%s" % (len(errors), "；".join(errors)))
@@ -385,7 +433,7 @@ def ingest(url: str = "", text: str = "", tier: str = TIER_OWN) -> Dict[str, Any
         feed = add(url, tier=tier)          # 先登记，导入成功后即可在订阅源里刷新
         out["feed"] = public_feed(feed)
         try:
-            res, used = _pull(url)
+            res, used, meta = _pull(url)
         except Exception as exc:
             out["error"] = f"{type(exc).__name__}: {exc}"
             feed.update({"updated_at": _now(), "error": out["error"], "count": 0})
@@ -396,7 +444,7 @@ def ingest(url: str = "", text: str = "", tier: str = TIER_OWN) -> Dict[str, Any
         out.update(count=res.count, format=res.format, url_used=used,
                    items=_tag(list(res.proxies), feed.get("tier", tier), feed))
         feed.update({"updated_at": _now(), "count": res.count, "format": res.format,
-                     "error": "", "resolved": used})
+                     "error": "", "resolved": used, "meta": meta})
         with _lock:
             feeds = [f if f.get("id") != feed["id"] else feed for f in load()]
             save(feeds)
@@ -410,9 +458,17 @@ def refresh_one(feed: Dict[str, Any], pool) -> Dict[str, Any]:
     """抓取单个订阅并把节点并入池；返回更新后的 feed（含 error 字段的实情）。"""
     fetch.last_userinfo = ""
     try:
-        res, used = _pull(feed["url"])
+        res, used, meta = _pull(feed["url"])
         feed["resolved"] = used
         userinfo = parse_userinfo(getattr(fetch, "last_userinfo", "") or "")
+        # 头里只有到期，没有「下次重置」；正文注释里的两句补进来，缺哪项就补哪项
+        if not userinfo.get("expire_at") and meta.get("expire_at"):
+            userinfo["expire_at"] = meta["expire_at"]
+            if meta.get("expire"):
+                userinfo["expire"] = meta["expire"]
+                userinfo["remaining_days"] = (datetime.date.fromtimestamp(meta["expire"])
+                                              - datetime.date.today()).days
+        feed["meta"] = meta
         if not res.count:
             raise ValueError(res.notes[0] if res.notes else "订阅内容里没有可识别节点")
         nodes = []
@@ -481,6 +537,8 @@ def _public(feed: Dict[str, Any]) -> Dict[str, Any]:
         if feed.get(k):
             out[k] = mask_url(str(feed.get(k)))
     out["usage"] = userinfo_line(feed.get("userinfo"))
+    # 重置与到期分开给：到期决定还能不能用，重置决定这一周期用量何时清零
+    out["reset"] = format_reset((feed.get("meta") or {}).get("reset", ""))
     return out
 
 

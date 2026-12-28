@@ -99,8 +99,9 @@ def test_surfaces_agree_on_usage_field():
 def test_android_migration_covers_new_columns():
     db = (ROOT / "android" / "app" / "src" / "main" / "java" / "com" / "freeproxy"
           / "app" / "data" / "db" / "AppDatabase.kt").read_text(encoding="utf-8")
-    assert "version = 8," in db
+    assert "version = 9," in db
     assert db.count("MIGRATION_6_7") >= 2, "既要定义也要挂到 addMigrations"
     assert db.count("MIGRATION_7_8") >= 2, "既要定义也要挂到 addMigrations"
-    for col in ("usedBytes", "totalBytes", "expireAt", "usageAt", "lastError"):
+    assert db.count("MIGRATION_8_9") >= 2, "既要定义也要挂到 addMigrations"
+    for col in ("usedBytes", "totalBytes", "expireAt", "usageAt", "lastError", "resetText"):
         assert col in db, col

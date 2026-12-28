@@ -300,6 +300,87 @@ fun SettingsScreen(
                 modifier = Modifier.padding(start = 4.dp, top = 0.dp, bottom = 4.dp),
             )
 
+            // ==================== 检测与并发 ====================
+            GroupHeader("检测与并发 · 每次测多少、隔多久再测")
+            val concurrency by vm.validationConcurrency.collectAsState(initial = 8)
+            val retestMin by vm.retestIntervalMin.collectAsState(initial = 30)
+            val topN by vm.autoPickTopN.collectAsState(initial = 10)
+            val levels by vm.autoTestLevels.collectAsState(
+                initial = setOf("L1_TCP", "L2_HTTP", "L3_HTTPS_GOOGLE")
+            )
+            TStepper(
+                label = "并发验证",
+                value = concurrency,
+                unit = " 个",
+                range = 2..24,
+                step = 1,
+                color = Seed,
+                onChange = vm::setValidationConcurrency,
+            )
+            TStepper(
+                label = "重测间隔",
+                value = retestMin,
+                unit = " 分钟",
+                range = 5..1440,
+                step = 5,
+                color = Seed,
+                onChange = vm::setRetestIntervalMin,
+            )
+            TStepper(
+                label = "自动挑最快候选",
+                value = topN,
+                unit = " 个",
+                range = 3..20,
+                step = 1,
+                color = Seed,
+                onChange = vm::setAutoPickTopN,
+            )
+            Text(
+                "自动探测层级：验证待测、全部重测、找可用共用这三档；关掉某一档就不再跑它。",
+                fontSize = 11.sp,
+                color = OnSurfaceMute,
+                modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp),
+            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf(
+                    "L1_TCP" to "TCP 连通",
+                    "L2_HTTP" to "HTTP 明文",
+                    "L3_HTTPS_GOOGLE" to "目标站点 HTTPS",
+                ).forEach { (id, label) ->
+                    val sel = id in levels
+                    Text(
+                        label,
+                        fontSize = 12.sp,
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                        color = if (sel) Seed else OnSurfaceDim,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (sel) Seed.copy(alpha = 0.12f) else Color.Transparent)
+                            .border(
+                                width = if (sel) 1.dp else 0.5.dp,
+                                color = if (sel) Seed else Outline.copy(alpha = 0.4f),
+                                shape = RoundedCornerShape(8.dp),
+                            )
+                            .clickable {
+                                // 三层是层层递进的判据，允许只留低层做快筛
+                                vm.setAutoTestLevels(if (sel) levels - id else levels + id)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
+            Text(
+                "并发验证同时探测多少个节点，越高越快也越吃网络；重测间隔内已验证过的节点会跳过，" +
+                    "「全部重测」会无视它。自动挑最快候选只在这一范围内比延迟。",
+                fontSize = 11.sp,
+                color = OnSurfaceMute,
+                modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 4.dp),
+            )
+
             // ==================== 够用标准 ====================
             GroupHeader("够用标准 · 够数即停")
             val readyMaxLatency by vm.readyMaxLatencyMs.collectAsState(initial = 1500)

@@ -433,6 +433,18 @@ private fun SubscriptionRow(
                         modifier = Modifier.padding(top = 3.dp),
                     )
                 }
+                if (sub.resetText.isNotBlank()) {
+                    // 重置与到期是两件事：到期决定还能不能用，重置决定这一周期用量何时清零
+                    Text(
+                        "流量 ${sub.resetText} 重置",
+                        color = OnSurfaceDim,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
                 Row(
                     Modifier.padding(top = 3.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

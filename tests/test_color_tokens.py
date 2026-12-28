@@ -49,4 +49,4 @@ def test_home_screen_node_count_is_database_total():
     screen = open(os.path.join(ANDROID, "ui", "screens", "HomeScreen.kt"), encoding="utf-8").read()
     assert "repo.observeCount()" in home
     assert "storedCount = proxies.size" not in home
-    assert "库内 $storedCount 个节点" in screen
+    assert "库内 $storedCount · 可用 $usableCount" in screen

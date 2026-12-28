@@ -95,7 +95,7 @@ fun HomeScreen(
         Spacer(Modifier.height(48.dp))
 
         //，顶部状态：圆点 + 主副文案，
-        StatusHeader(status = status, storedCount = state.storedCount)
+        StatusHeader(status = status, storedCount = state.storedCount, usableCount = state.usableCount)
 
         Spacer(Modifier.height(56.dp))
 
@@ -176,19 +176,19 @@ private data class HeaderUi(
 )
 
 @Composable
-private fun StatusHeader(status: VpnStatus, storedCount: Int) {
+private fun StatusHeader(status: VpnStatus, storedCount: Int, usableCount: Int) {
     // 三层信息分工：tag=状态色彩胶囊，title=完整状态词，subtitle=仅节点数
     val ui = when (status) {
         VpnStatus.CONNECTED -> HeaderUi(Good, "隧道已连接",
-            "库内 $storedCount 个节点", Good, "在线")
+            "库内 $storedCount · 可用 $usableCount", Good, "在线")
         VpnStatus.CONNECTING -> HeaderUi(Warn, "正在连接",
-            "库内 $storedCount 个节点", Warn, "连接中")
+            "库内 $storedCount · 可用 $usableCount", Warn, "连接中")
         VpnStatus.DISCONNECTING -> HeaderUi(Warn, "正在断开",
-            "库内 $storedCount 个节点", Warn, "断开中")
+            "库内 $storedCount · 可用 $usableCount", Warn, "断开中")
         VpnStatus.ERROR -> HeaderUi(Bad, "连接异常",
             "查看下方日志", Bad, "异常")
         VpnStatus.IDLE -> HeaderUi(OnSurfaceDim, "隧道未连接",
-            "库内 $storedCount 个节点", OnSurfaceDim, "未连接")
+            "库内 $storedCount · 可用 $usableCount", OnSurfaceDim, "未连接")
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         // 状态栏 TAG：显式标出"隧道在线/未连接"等，用户一眼看见

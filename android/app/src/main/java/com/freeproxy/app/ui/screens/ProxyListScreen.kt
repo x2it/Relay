@@ -218,18 +218,15 @@ fun ProxyListScreen(
                             color = OnSurface,
                         )
                         Text(
-                            buildString {
-                                // 标题栏只说全库事实：条数与可用数都走 SQL 聚合，
-                                // 不拿「受 1500 条展示上限约束的列表」去数，避免把假数当结论。
-                                append("库内 ${state.dbCount} 条 · 可用 ${state.usableAll}")
-                                if (state.httpOnlyAll > 0) append(" · 仅HTTP ${state.httpOnlyAll}")
-                                if (state.dbCount > com.freeproxy.app.data.ProxyRepository.UI_LIST_LIMIT) {
-                                    append(" · 列表显示前 ${com.freeproxy.app.data.ProxyRepository.UI_LIST_LIMIT} 条")
-                                }
-                            },
+                            // 标题栏只放全库两个数（SQL 聚合，不受展示上限影响）。
+                            // 只 HTTP / 达标 / 列表上限这些属于屏幕内口径，放到底部统计行，
+                            // 否则窄屏会把这一行折成两行再被 AppBar 裁掉，只剩「库内 2548 条 · 可」。
+                            "库内 ${state.dbCount} 条 · 可用 ${state.usableAll}",
                             style = MaterialTheme.typography.bodySmall,
                             color = OnSurfaceDim,
                             fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 },
@@ -271,27 +268,27 @@ fun ProxyListScreen(
                         onDismiss = { menuOpen = false },
                         groups = listOf(
                             TerminalGroup("抓取与验证", listOf(
-                                TAction("一键找可用", "") { menuOpen = false; onFindReady() },
-                                TAction("抓取公开节点", "") { menuOpen = false; onDiscover() },
-                                TAction("分批探测", "") { menuOpen = false; onSmartScan() },
-                                TAction("验证待测", "") { menuOpen = false; onTestPending() },
-                                TAction("全部重测", "") { menuOpen = false; onTestCurrent() },
-                                TAction("批量测速", "") { menuOpen = false; onTestAll() },
-                                TAction("链路自检", "") { menuOpen = false; onSelfTest() },
+                                TAction("一键找可用", "按够用标准逐个试，够数即停") { menuOpen = false; onFindReady() },
+                                TAction("抓取公开节点", "按设置里的并发源数 / 单源上限 / 本次总量抓") { menuOpen = false; onDiscover() },
+                                TAction("分批探测", "从低延迟往后分批，边测边出结果") { menuOpen = false; onSmartScan() },
+                                TAction("验证待测", "只测超过重测间隔还没测的") { menuOpen = false; onTestPending() },
+                                TAction("全部重测", "库内全部重测，无视重测间隔") { menuOpen = false; onTestCurrent() },
+                                TAction("批量测速", "只补速度，不改可用判定") { menuOpen = false; onTestAll() },
+                                TAction("链路自检", "体检本机到内核这一段") { menuOpen = false; onSelfTest() },
                             )),
                             TerminalGroup("清理", listOf(
-                                TAction("清理失效", "") { menuOpen = false; onClearBad8() },
-                                TAction("合并重复", "") { menuOpen = false; onDeleteDupes() },
+                                TAction("清理失效", "删连续失败的节点，达到失败次数上限才算") { menuOpen = false; onClearBad8() },
+                                TAction("合并重复", "同协议同主机同端口只留一条") { menuOpen = false; onDeleteDupes() },
                             )),
                             TerminalGroup("导入导出", listOf(
                                 // 订阅导入放在最前：这是自备节点最常用的入口
-                                TAction("订阅导入", "") { menuOpen = false; onImportSubscription() },
-                                TAction("从文件导入", "") { menuOpen = false; onImport() },
-                                TAction("导出 JSON", "") { menuOpen = false; onExportJson() },
-                                TAction("导出 TXT", "") { menuOpen = false; onExportTxt() },
+                                TAction("订阅导入", "粘贴地址或内容，导一次") { menuOpen = false; onImportSubscription() },
+                                TAction("从文件导入", "Clash / sing-box / 分享链接") { menuOpen = false; onImport() },
+                                TAction("导出 JSON", "含节点配置，可再导入") { menuOpen = false; onExportJson() },
+                                TAction("导出 TXT", "只导分享链接") { menuOpen = false; onExportTxt() },
                             )),
                             TerminalGroup("危险操作", listOf(
-                                TAction("清空全部", "") { menuOpen = false; showClearConfirm = true },
+                                TAction("清空全部", "连库一起清，不可恢复") { menuOpen = false; showClearConfirm = true },
                             )),
                         ),
                     )
@@ -440,6 +437,11 @@ fun ProxyListScreen(
                                         if (state.httpOnly > 0) append(" · 仅HTTP ${state.httpOnly}")
                                         // 达标依赖当前够用标准，属于屏幕内口径，放在筛选结果旁边才不会被误读成全库
                                         if (state.qualified > 0) append(" · 达标 ${state.qualified}")
+                                        // 名单上限也如实写出来：库内 3000 条时列表只载入前 1500 条
+                                        if (state.dbCount > com.freeproxy.app.data.ProxyRepository.UI_LIST_LIMIT) {
+                                            append(" · 列表载入前 ${com.freeproxy.app.data.ProxyRepository.UI_LIST_LIMIT} 条" +
+                                                "（已选中 / 已验证 / 低延迟优先）")
+                                        }
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = OnSurfaceDim,
