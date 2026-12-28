@@ -122,3 +122,47 @@ def test_local_only_deployment_keeps_local_address():
         assert urlsplit(url).hostname, f"地址里没有主机：{url}"
     finally:
         app.dispose()
+
+
+def test_non_default_https_port_is_kept_in_link(monkeypatch):
+    """反代在 https 8443 时，链接必须带 8443。
+
+    `public_base()` 只保留主机名，端口只在 Host 头里；旧实现统一按 443 算，
+    生成的 https://host/sub 打到 443 上必然连接被拒，而面板上没有任何异常征兆。
+    """
+    import json
+    monkeypatch.delenv("RELAY_CLOUD_PUBLIC_HOST", raising=False)
+    monkeypatch.setenv("RELAY_DATA_DIR", "/tmp/relay-sub-port-test")
+    app = _app()
+    try:
+        hdrs = {"host": f"{PUBLIC_HOST}:8443", "x-forwarded-proto": "https",
+                "x-wb-share-code": "SHARE123"}
+        r = app.handle("GET", "/api/sub/share", {}, b"", hdrs,
+                       peer="203.0.113.9")
+        assert r.status == 200, f"HTTP {r.status}：{r.body[:200]}"
+        urls = json.loads(r.body)["urls"]
+        assert urls
+        for item in urls:
+            sp = urlsplit(item["url"])
+            assert sp.scheme == "https"
+            assert sp.hostname == PUBLIC_HOST
+            assert sp.port == 8443, f"端口丢了：{item['url']}"
+    finally:
+        app.dispose()
+
+
+def test_endpoint_keeps_non_default_https_port(cloud_env):
+    """SubsService.endpoint 也不能把非默认端口砍成 443。"""
+    from console.plugins.subscription import SubsService
+
+    app = _app()
+    try:
+        svc = SubsService(app.pool, lambda: app.settings, app)
+        ep = svc.endpoint({"target": "clash"}, f"{PUBLIC_HOST}:8443")
+        sp = urlsplit(ep["url"])
+        assert sp.scheme == "https", ep
+        assert sp.hostname == PUBLIC_HOST, ep
+        assert sp.port == 8443, f"端口丢了：{ep['url']}"
+        assert ep["port"] == 8443, "回报的端口必须是链接里真正用的端口"
+    finally:
+        app.dispose()

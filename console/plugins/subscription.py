@@ -51,6 +51,30 @@ def _params(c) -> dict:
     }
 
 
+def _explicit_port(hdrs: dict) -> int:
+    """请求头里显式带的端口（X-Forwarded-Host 优先，其次 Host）。
+
+    反代挂在非默认端口上时（https 8443、http 8080），这个端口只存在于请求头里：
+    `public_base()` 只保留主机名。丢掉它，链接就会指向默认端口——第三方打开是
+    连接被拒，而控制台上看着一切正常，属于最难自查的一类废链。
+    """
+    for key in ("x-forwarded-host", "host"):
+        raw = str((hdrs or {}).get(key) or "").split(",")[0].strip()
+        if not raw:
+            continue
+        raw = raw.split("://")[-1].split("/")[0]
+        if raw.startswith("["):           # [::1]:8080
+            tail = raw.split("]", 1)[-1]
+            if tail.startswith(":") and tail[1:].isdigit():
+                return int(tail[1:])
+            continue
+        if raw.count(":") == 1:
+            port = raw.rsplit(":", 1)[1]
+            if port.isdigit():
+                return int(port)
+    return 0
+
+
 class SubsService:
     """供其它插件复用的订阅门面。"""
 
@@ -111,9 +135,12 @@ class SubsService:
                                       if request_host else {}})
         base_host = base.split("://", 1)[-1].split("/")[0]
         scheme = base.split("://", 1)[0] if "://" in base else "http"
-        use_port = 443 if scheme == "https" else port
+        # 端口以访问者实际用的为准：反代在非默认端口时，端口只在 Host 里，
+        # public_base 只留主机名；按 443 一刀切会生成打不开的链接。
+        explicit = _explicit_port({"host": request_host})
+        use_port = (explicit or 443) if scheme == "https" else port
         if base_host and not netinfo.is_loopback(base_host.split(":")[0]):
-            host, use_port = base_host, use_port
+            host = base_host
         else:
             scheme = "http"
 
@@ -125,7 +152,7 @@ class SubsService:
         return {
             "url": url,
             "host": host,
-            "port": port,
+            "port": use_port,
             "bound": bound,
             "lan_ip": netinfo.lan_ip(),
             "scan_ok": scan_ok,
@@ -277,7 +304,10 @@ def apply(ctx, config):
         if base_host and not netinfo.is_loopback(base_host.split(":")[0]):
             host = base_host
             scheme = base_scheme
-            port = 443 if scheme == "https" else port
+            # 端口以「访问者实际用的端口」为准：反代在 8443 时 Host 里带着 8443，
+            # public_base 只留主机名，这里必须找回来；头里没有端口才退回默认值。
+            explicit = _explicit_port(hdrs)
+            port = explicit or (443 if scheme == "https" else port)
 
         key = subserve.get_key() if subserve.enabled() else subserve.get_key_or_empty()
         items = []
