@@ -166,3 +166,23 @@ def test_endpoint_keeps_non_default_https_port(cloud_env):
         assert ep["port"] == 8443, "回报的端口必须是链接里真正用的端口"
     finally:
         app.dispose()
+
+
+def test_share_links_stay_loopback_when_bound_to_loopback(monkeypatch):
+    """只监听回环时，对外供应的链接不能写成局域网 IP。"""
+    import json
+    monkeypatch.delenv("RELAY_CLOUD_PUBLIC_HOST", raising=False)
+    monkeypatch.setenv("RELAY_DATA_DIR", "/tmp/relay-sub-loop-test")
+    from core import netinfo
+    # 钉住「机器有局域网 IP」这个前提，否则在没有 LAN 的机器上测不出问题
+    monkeypatch.setattr(netinfo, "lan_ip", lambda: "10.9.8.7")
+    app = _app()
+    try:
+        r = app.handle("GET", "/api/sub/share", {}, b"", {}, peer="127.0.0.1")
+        assert r.status == 200, f"HTTP {r.status}：{r.body[:200]}"
+        payload = json.loads(r.body)
+        assert payload["urls"]
+        for item in payload["urls"]:
+            assert urlsplit(item["url"]).hostname in ("127.0.0.1", "localhost"), item["url"]
+    finally:
+        app.dispose()

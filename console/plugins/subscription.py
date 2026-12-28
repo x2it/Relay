@@ -51,6 +51,16 @@ def _params(c) -> dict:
     }
 
 
+def _is_lan_address(host: str) -> bool:
+    """是不是一个私有网段的 IP 字面量（域名不算）。"""
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address((host or "").strip())
+    except ValueError:
+        return False
+    return ip.is_private and not ip.is_loopback
+
+
 def _explicit_port(hdrs: dict) -> int:
     """请求头里显式带的端口（X-Forwarded-Host 优先，其次 Host）。
 
@@ -139,6 +149,11 @@ class SubsService:
         # public_base 只留主机名；按 443 一刀切会生成打不开的链接。
         explicit = _explicit_port({"host": request_host})
         use_port = (explicit or 443) if scheme == "https" else port
+        if base_host and _is_lan_address(base_host.split(":")[0]) \
+                and not netinfo.listens_lan(bound):
+            # 只监听回环时，局域网地址在别人机器上打不开：这种链接发出去就是死链，
+            # 退回本机地址，scan_ok 也已经标成 False 提示开局域网。
+            base_host = ""
         if base_host and not netinfo.is_loopback(base_host.split(":")[0]):
             host = base_host
         else:
@@ -301,6 +316,10 @@ def apply(ctx, config):
         base = publicurl.public_base({"headers": hdrs})
         base_host = base.split("://", 1)[-1].split("/")[0]
         base_scheme = base.split("://", 1)[0] if "://" in base else "http"
+        if base_host and _is_lan_address(base_host.split(":")[0]) \
+                and not netinfo.listens_lan(bound):
+            # 只监听回环却给出局域网地址，等于给一条打不开的链接
+            base_host = ""
         if base_host and not netinfo.is_loopback(base_host.split(":")[0]):
             host = base_host
             scheme = base_scheme
