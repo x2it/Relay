@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import re
 import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -45,6 +46,48 @@ MIN_BYTES = 512
 
 # 目标站按出口 IP 拒绝的典型状态码：链路是通的，换出口即可，不算出口故障。
 BLOCKED_STATUS = (400, 401, 403, 429, 451)
+
+# 查出口公网 IP 的源：多个源互为备份，任一成功即可。
+# 为什么需要它：用户关心三件事——「我现在是什么 IP」「这个 IP 是不是被
+# 站点拉黑了」「能不能换一个」。前两件都要先知道 IP 是什么才谈得上。
+IP_SOURCES: Tuple[Tuple[str, str], ...] = (
+    ("api.ipify.org", "https://api.ipify.org/"),
+    ("ifconfig.me", "https://ifconfig.me/ip"),
+    ("icanhazip.com", "https://icanhazip.com/"),
+)
+_IP_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
+
+
+def detect_exit_ip(session_proxy: str, timeout: float = 10.0,
+                   token: str = "") -> Tuple[str, str]:
+    """查当前出口的公网 IP。返回 (ip, error)。
+
+    查不到不算失败——出口体检的主要结论不依赖它；但查不到本身就是信息
+    （比如某些出口只放行特定域名），所以把原因带回去，不静默吞掉。
+    """
+    try:
+        import requests
+    except Exception:  # noqa: BLE001
+        return "", "requests 不可用"
+    headers = {"User-Agent": UA}
+    if token:
+        headers["Proxy-Authorization"] = "Basic " + _basic(token)
+    # 代理地址为空 = 直连（云端部署没有本地代理时就是这种情况）。
+    # 传空串给 requests 会被当成无效代理，必须整个 proxies 参数省掉。
+    proxies = {"http": session_proxy, "https": session_proxy} if session_proxy else None
+    last = ""
+    for host, url in IP_SOURCES:
+        try:
+            r = requests.get(url, timeout=timeout, proxies=proxies,
+                             headers=headers, allow_redirects=True)
+            body = (r.text or "").strip()
+            m = _IP_RE.search(body)
+            if m:
+                return m.group(1), ""
+            last = f"{host} 返回了无法解析的内容"
+        except Exception as exc:  # noqa: BLE001
+            last = f"{host}: {type(exc).__name__}"
+    return "", last or "所有出口 IP 查询源都失败"
 
 
 def title_of(body: str) -> str:
@@ -112,6 +155,8 @@ class Report:
     items: List[SiteResult] = field(default_factory=list)
     error: str = ""
     elapsed: float = 0.0
+    exit_ip: str = ""          # 当前出口的公网 IP
+    exit_ip_error: str = ""    # 查不到时的原因（不掩盖：查不到本身是信息）
 
     @property
     def total(self) -> int:
@@ -148,6 +193,14 @@ class Report:
         return "出口不可用（没有任何目标能打开）"
 
     def advice(self) -> str:
+        # 有站点被按 IP 拒绝时，明确指向「换出口」而不是泛泛的「重试」——
+        # 这两件事的处置完全不同：前者要换节点，后者要等。
+        # 注意判定放在最前：即使核心站点都没过，只要有一站是「被拒绝」，
+        # 那也是「换个出口就好」，不是「出口彻底不可用」。
+        blocked = [i.site for i in self.items if i.blocked]
+        if blocked:
+            return (f"{'、'.join(blocked)} 按当前出口 IP 拒绝了请求，"
+                    f"换一个出口节点再试")
         if self.ok:
             return "浏览器代理指向本软件地址即可直接使用"
         if self.error:
@@ -155,14 +208,28 @@ class Report:
         return "换一个可用节点或导入自备订阅后重试"
 
     def lines(self) -> List[str]:
-        return [i.line() for i in self.items] + [self.conclusion()]
+        out = [i.line() for i in self.items]
+        if self.exit_ip:
+            out.append(f"出口 IP     {self.exit_ip}")
+        elif self.exit_ip_error:
+            out.append(f"出口 IP     查不到（{self.exit_ip_error}）")
+        out.append(self.conclusion())
+        return out
 
     def to_dict(self) -> Dict[str, object]:
-        return {"proxy": self.proxy, "ok": self.ok, "passed": self.passed_text,
-                "conclusion": self.conclusion(), "advice": self.advice(),
-                "elapsed": round(self.elapsed, 2),
-                "items": [i.to_dict() for i in self.items],
-                **({"error": self.error} if self.error else {})}
+        d: Dict[str, object] = {
+            "proxy": self.proxy, "ok": self.ok, "passed": self.passed_text,
+            "conclusion": self.conclusion(), "advice": self.advice(),
+            "elapsed": round(self.elapsed, 2),
+            "items": [i.to_dict() for i in self.items],
+        }
+        if self.exit_ip:
+            d["exit_ip"] = self.exit_ip
+        if self.exit_ip_error:
+            d["exit_ip_error"] = self.exit_ip_error
+        if self.error:
+            d["error"] = self.error
+        return d
 
 
 def proxy_url(host: str, port: int, token: str = "") -> str:
@@ -327,6 +394,14 @@ def verify(proxy: str, targets: Optional[Iterable[Tuple[str, str]]] = None,
                 lambda t: _probe(proxy, t[0], t[1], timeout, token), items))
     else:
         rep.items = [_probe(proxy, s, u, timeout, token) for s, u in items]
+    # 出口公网 IP：与站点探测并发跑，不额外拖时间。
+    # 拿它是因为用户真正要判断的是「我现在是哪个 IP、这个 IP 被站点拉黑没有」。
+    try:
+        with ThreadPoolExecutor(max_workers=1) as ex:
+            fut = ex.submit(detect_exit_ip, proxy, min(timeout, 10.0), token)
+            rep.exit_ip, rep.exit_ip_error = fut.result(timeout=timeout + 2)
+    except Exception as exc:  # noqa: BLE001
+        rep.exit_ip, rep.exit_ip_error = "", f"查询失败：{type(exc).__name__}"
     rep.elapsed = round(time.time() - t0, 2)
     return rep
 

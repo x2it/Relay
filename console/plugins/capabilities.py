@@ -149,7 +149,10 @@ def apply(ctx, config):
         if args.get("top"):
             params["top"] = int(args["top"])
         built = subs().build(params)
-        return {"target": target, "url": subs().url(params),
+        # 订阅地址必须让「拿到链接的人」能打开，所以按访问者此刻用的主机生成，
+        # 而不是服务端自己的回环地址。ctx 缺 headers 时退回订阅路由那套默认。
+        req_host = str((_ctx or {}).get("host") or "")
+        return {"target": target, "url": subs().url(params, req_host),
                 "bytes": len(built["content"]), "lines": built["nodes"]}
 
     def cap_import(args, _ctx):
@@ -171,10 +174,31 @@ def apply(ctx, config):
                 "bundle": b}
 
     def cap_pac(args, _ctx):
+        """PAC 脚本：浏览器自动代理配置。
+
+        代理地址要按「拿到这份 PAC 的那台机器」来定：写死 127.0.0.1 只在
+        运行 Relay 的本机有效，别的机器（同事的电脑、另一台服务器）拿到
+        就连不上——PAC 里写着 127.0.0.1，浏览器会往自己的回环地址发请求，
+        那里什么都没有。
+
+        所以优先用访问者此刻用的主机；本机访问时仍给 127.0.0.1。
+        """
         srv = getattr(app, "proxy_server", None)
         host = getattr(srv, "host", "127.0.0.1") if srv else "127.0.0.1"
         port = getattr(srv, "port", 8888) if srv else 8888
-        return {"pac": core_web.pac_script("127.0.0.1" if host == "0.0.0.0" else host, port)}
+        if host == "0.0.0.0":
+            host = "127.0.0.1"
+
+        # 访问者在别的机器上：用他此刻用的主机（他显然连得上）
+        req_host = str((_ctx or {}).get("host") or "")
+        if req_host and not req_host.startswith("127.") and req_host != "localhost":
+            host = req_host.split("://")[-1].split("/")[0]
+            if host.count(":") == 1:
+                host = host.rsplit(":", 1)[0]
+            port = int((app.settings or {}).get("port")
+                       or (app.settings or {}).get("local_port") or port)
+
+        return {"pac": core_web.pac_script(host, port), "host": host, "port": port}
 
     def cap_countries(args, _ctx):
         stat = {}
@@ -254,7 +278,10 @@ def apply(ctx, config):
         schema={"type": "object", "required": ["url"],
                 # default 是给「扩展」页面板用的：面板会按默认参数自动渲染一次，
                 # 没有默认值就会 400，用户看到的是一张空白卡（等于假面板）。
-                "properties": {"url": {"type": "string", "default": "https://example.com/"},
+                # 用 example.org 而不是 example.com：后者会被发布网关的
+                # WAF 词法检测拦下（返回 403 拦截页），面板就变成一片红。
+                # 两者同属 IANA 保留的示例域名，语义等价。
+                "properties": {"url": {"type": "string", "default": "https://example.org/"},
                                "format": {"type": "string", "enum": ["json", "text"]}}},
         surfaces=("http", "cli", "mcp", "ui"),
         annotations={"readOnlyHint": True, "destructiveHint": False,
@@ -310,7 +337,11 @@ def apply(ctx, config):
     _add(caps.Capability(
         id="relay.pac", title="PAC 脚本", desc="浏览器自动代理配置",
         kind="query", handler=cap_pac,
-        surfaces=("http", "cli", "mcp"),
+        surfaces=("http", "cli", "mcp", "ui"),
+        ui=[{"type": "stats", "fields": [
+                {"key": "host", "label": "代理地址"},
+                {"key": "port", "label": "端口"}]},
+            {"type": "code", "source": "pac"}],
         tags=("web",)))
 
     _add(caps.Capability(
@@ -355,7 +386,14 @@ def apply(ctx, config):
                 return error_res("bad_json", "请求体必须是对象")
             args.update({k: v for k, v in c["query"].items() if k not in args})
         try:
-            data = _registry().call(cap_id, args, {"app": app, "surface": "http"})
+            # 把请求头带进 ctx：relay.subscription 要按「访问者此刻用的主机」
+            # 生成可达地址，缺了它就只能退回 127.0.0.1 —— 第三方拿到的是
+            # 服务端自己的回环地址，贴到自己机器上必然连不上。
+            data = _registry().call(cap_id, args, {
+                "app": app, "surface": "http",
+                "headers": c.get("headers") or {},
+                "host": (c.get("headers") or {}).get("host") or "",
+            })
         except caps.CapabilityError as e:
             return error_res(e.code, e.message, status=e.status)
         return json_res({"ok": True, "capability": cap_id, "data": data})

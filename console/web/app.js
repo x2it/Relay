@@ -923,11 +923,24 @@ async function loadShare() {
         <span class="meta mono" title="${esc(u.url)}">${esc(u.url)}</span>
         <span class="acts"><button class="btn ghost sm" data-copy="${esc(u.url)}">复制</button></span>
       </div>`).join('');
+    // 谁在取：把订阅转发给别人后，光看总次数不知道有谁在用。
+    // 按客户端聚合的标签（Clash Verge / Shadowrocket / curl / Python 脚本…）
+    // 让人一眼看出是谁在消耗这把钥匙。
+    const clients = Object.entries(st.by_client || {})
+      .sort((a, b) => (b[1]?.hits || 0) - (a[1]?.hits || 0));
+    const clientRows = clients.length ? `
+      <div class="share-clients">
+        <div class="share-clients-title">谁在取（${clients.length}）</div>
+        ${clients.map(([name, row]) => `
+          <div class="kv"><span>${esc(name)}</span>
+            <b>${row?.hits || 0} 次${row?.last_at ? ` · ${esc(row.last_at)}` : ''}</b></div>`).join('')}
+      </div>` : '';
     box.innerHTML = rows + `
       <p class="share-foot">${d.reachable
         ? `地址用的是本机局域网 IP（${esc(d.host)}:${d.port}），同一网络里的设备可直接订阅`
         : '当前只监听本机，外部设备连不上，先在「设置」里开启局域网监听'}</p>
-      <p class="share-foot">被取用 <b>${st.hits || 0}</b> 次${st.last_at ? `，最近 ${esc(st.last_at)}` : ''}${st.last_client ? `（${esc(st.last_client)}）` : ''}</p>`;
+      <p class="share-foot">被取用 <b>${st.hits || 0}</b> 次${st.last_at ? `，最近 ${esc(st.last_at)}` : ''}${st.last_client ? `（${esc(st.last_client)}）` : ''}</p>
+      ${clientRows}`;
   } catch (e) {
     box.innerHTML = `<div class="src-empty">${esc(e.message)}</div>`;
   }

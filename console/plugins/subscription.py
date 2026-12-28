@@ -79,6 +79,11 @@ class SubsService:
 
         凭据要成套：平台那一层（sharecode）+ Relay 那一层（订阅钥匙）。
         只带一把，在对方环境里都连不上。
+
+        地址基址走 publicurl.public_base：它认发布平台声明的公网域名与反代
+        透传的协议/主机，能得出「https://公网域名」这种第三方真连得上的地址。
+        早前这里只取 host+port，拼出的是 http://内网IP:8765 —— 公网部署时
+        外部根本连不上，订阅发出去等于废链。
         """
         from core import netinfo
 
@@ -99,8 +104,21 @@ class SubsService:
                 token = ""
         if not token:
             token = str(s.get("auth_token") or s.get("token") or "")
-        url = core_sub.subscription_url(host, port, params.get("target", "clash"),
-                                        token=token, **opts)
+
+        # 基址：能用公网地址就用公网地址（第三方才连得上），
+        # 否则退回本机主机 + 本地端口（桌面端自用）。
+        base = publicurl.public_base({"headers": {"host": request_host}
+                                      if request_host else {}})
+        base_host = base.split("://", 1)[-1].split("/")[0]
+        scheme = base.split("://", 1)[0] if "://" in base else "http"
+        use_port = 443 if scheme == "https" else port
+        if base_host and not netinfo.is_loopback(base_host.split(":")[0]):
+            host, use_port = base_host, use_port
+        else:
+            scheme = "http"
+
+        url = core_sub.subscription_url(host, use_port, params.get("target", "clash"),
+                                        token=token, scheme=scheme, **opts)
         # 再补上平台那一层的凭据（sharecode）：两把钥匙缺一不可
         url = publicurl.with_credentials(url, self._app)
         scan_ok = (not netinfo.is_loopback(host)) and netinfo.listens_lan(bound)
@@ -249,6 +267,18 @@ def apply(ctx, config):
         port = 443 if forwarded_https else int(s.get("port") or s.get("local_port") or 8888)
         bound = s.get("host") or s.get("local_host") or "127.0.0.1"
         host = netinfo.pick_host(bound, hdrs.get("host") or "")
+
+        # 公网部署时，链接必须用公网域名 + https，不能是内网地址：
+        # 第三方拿到 http://内网IP:8765 根本连不上。public_base 认发布平台
+        # 声明的域名与反代透传的协议/主机；拿不到公网地址才退回本机地址。
+        base = publicurl.public_base({"headers": hdrs})
+        base_host = base.split("://", 1)[-1].split("/")[0]
+        base_scheme = base.split("://", 1)[0] if "://" in base else "http"
+        if base_host and not netinfo.is_loopback(base_host.split(":")[0]):
+            host = base_host
+            scheme = base_scheme
+            port = 443 if scheme == "https" else port
+
         key = subserve.get_key() if subserve.enabled() else subserve.get_key_or_empty()
         items = []
         for tid in ("clash", "v2ray", "links"):

@@ -1102,6 +1102,28 @@ input[type="checkbox"]:checked::after {
 .share-foot { margin: 8px 0 0; font-size: 12px; color: var(--text-faint); }
 .share-foot b { color: var(--text-muted); font-weight: 550; }
 
+/* 「谁在取」：按客户端聚合的取用统计。
+   转发订阅给别人后，光看总次数不知道有谁在用；这里把客户端列出来，
+   让「谁在消耗这把钥匙」一眼可见。 */
+.share-clients {
+  margin-top: 10px; padding: 10px 12px;
+  border: 1px solid var(--divider); border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.share-clients-title {
+  font-size: 11.5px; color: var(--text-faint);
+  margin-bottom: 6px; letter-spacing: .02em;
+}
+.share-clients .kv {
+  display: flex; justify-content: space-between; align-items: baseline;
+  gap: 10px; font-size: 12.5px; padding: 3px 0;
+}
+.share-clients .kv span { color: var(--text); }
+.share-clients .kv b {
+  color: var(--text-muted); font-weight: 550; text-align: right;
+  overflow-wrap: anywhere;
+}
+
 /* ---------------- 访问凭据门禁 ---------------- */
 /* 手机从别的设备打开控制台时需要访问口令。用整页门禁代替弹窗：
    理由是弹窗会打断正在做的事，且用户根本没有「口令在哪」的上下文。 */

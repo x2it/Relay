@@ -112,6 +112,34 @@ def _shell_page(url: str, inner: str, hint: str = "") -> str:
     )
 
 
+def _current_exit_ip(app) -> tuple:
+    """查当前出口的公网 IP，返回 (ip, error)。
+
+    走 core/egress 的多源查询（任一成功即可）。查不到不算失败——
+    出口体检的主要结论不依赖它——但原因要带回去：某些出口只放行
+    特定域名，这时「查不到 IP」本身就是有用的信息。
+
+    云端部署没有本地代理（proxy_server 为 None），此时 web.fetch 走的是
+    直连，出口 IP 就是这台服务器自己的——照样要报出来，否则用户看到的
+    是「本地代理未运行」，误以为出口坏了。
+    """
+    try:
+        from core import egress as egress_mod
+        srv = getattr(app, "proxy_server", None)
+        if srv is None:
+            # 无本地代理：直连出口（空代理串 = 不走代理）
+            return egress_mod.detect_exit_ip("", timeout=10.0)
+        host = getattr(srv, "client_host", lambda: getattr(srv, "host", "127.0.0.1"))()
+        port = getattr(srv, "port", 0)
+        if not port:
+            return "", "本地代理未运行"
+        token = getattr(srv, "auth_token", "") or ""
+        return egress_mod.detect_exit_ip(
+            egress_mod.proxy_url(host, port, token), timeout=10.0, token=token)
+    except Exception as exc:  # noqa: BLE001
+        return "", f"查询失败：{type(exc).__name__}"
+
+
 def apply(ctx, config):
     router = ctx.require("router")
     app = ctx.require("app")
@@ -351,8 +379,24 @@ p{{margin:8px 0;color:#b9bfd0}}</style>
         with ThreadPoolExecutor(max_workers=limit) as ex:
             rows = list(ex.map(one, urls))
         rows.sort(key=lambda r: (not r.get("ok"), r.get("ms") or 0))
-        return {"checked": len(rows), "reachable": sum(1 for r in rows if r.get("ok")),
-                "rows": rows}
+
+        # 出口公网 IP：用户判断「我现在是哪个 IP」「这个 IP 是不是被拉黑了」
+        # 「能不能换一个」都得先知道 IP 是什么。与站点探测并发跑，不额外拖时间。
+        exit_ip, ip_err = _current_exit_ip(app)
+
+        out = {"checked": len(rows), "reachable": sum(1 for r in rows if r.get("ok")),
+               "rows": rows}
+        if exit_ip:
+            out["exit_ip"] = exit_ip
+        if ip_err:
+            out["exit_ip_error"] = ip_err
+        # 有站点按当前出口拒绝时，明确指向「换出口」而不是泛泛的「重试」
+        blocked = [r for r in rows if r.get("status") in (401, 403, 429)]
+        if blocked:
+            out["advice"] = ("有站点按当前出口拒绝了请求（"
+                             + "、".join(str(r.get("url")) for r in blocked[:3])
+                             + "）；链路是通的，换一个出口节点再试")
+        return out
 
     from core import capabilities as caps
     REGISTRY = caps.REGISTRY
@@ -364,11 +408,15 @@ p{{margin:8px 0;color:#b9bfd0}}</style>
         schema={"type": "object", "properties": {
             "urls": {"type": "array"}, "workers": {"type": "integer"},
             "timeout": {"type": "number"}}},
-        ui=[{"type": "table", "source": "rows", "columns": [
-            {"key": "url", "label": "站点"}, {"key": "status", "label": "状态"},
-            {"key": "ms", "label": "耗时", "suffix": "ms"},
-            {"key": "bytes", "label": "字节"},
-            {"key": "title", "label": "标题"}]}],
+        ui=[{"type": "stats", "fields": [
+                {"key": "exit_ip", "label": "出口 IP"},
+                {"key": "reachable", "label": "可达站点"},
+                {"key": "checked", "label": "已检站点"}]},
+            {"type": "table", "source": "rows", "columns": [
+                {"key": "url", "label": "站点"}, {"key": "status", "label": "状态"},
+                {"key": "ms", "label": "耗时", "suffix": "ms"},
+                {"key": "bytes", "label": "字节"},
+                {"key": "title", "label": "标题"}]}],
     ))
     ctx.effect(lambda: None, lambda _=None: REGISTRY.remove("relay.egress.check"))
 

@@ -479,6 +479,53 @@ def check_one(proxy: Dict, test_url: str = CHECK_TEST_URL,
     return proxy
 
 
+def _measure_batch_speeds(nodes: List[Dict], cancel=None,
+                          workers: int = 8) -> None:
+    """给批量探测通过的加密节点补测速。
+
+    为什么必须单独补：批量路径（BatchProber）只探延迟，不做下载测速。
+    而订阅导出按「延迟 ≤ 门槛 且 速度 ≥ 门槛」双条件筛节点——速度值缺失时
+    全部节点被滤掉，第三方拉到的订阅是空的，而节点明明「可用」。
+
+    测速比延迟探测慢得多（要真下载一段数据），所以放在延迟阶段之后单独跑，
+    并发压到 8 以免把带宽和目标站压垮；每个节点只测一次，失败即记 0。
+    """
+    from core import speedtest
+    from core.store import update_proxy_status
+
+    targets = [p for p in nodes
+               if p.get("alive") and p.get("https_ok")
+               and (p.get("protocol") or "").lower() in ENCRYPTED_PROTOCOLS]
+    if not targets:
+        return
+
+    def _one(p):
+        if cancel and cancel():
+            return
+        try:
+            kbps = speedtest.measure(
+                p, want_bytes=SPEED_SAMPLE_BYTES, timeout=max(CHECK_TIMEOUT, 8.0))
+        except Exception:  # noqa: BLE001 - 测速失败只是「没测得」，不是节点不可用
+            kbps = 0.0
+        p["speed_kbps"] = float(kbps or 0.0)
+        try:
+            update_proxy_status(p, bool(p.get("alive")),
+                                int(p.get("latency_ms") or 0),
+                                p["speed_kbps"])
+        except Exception:  # noqa: BLE001
+            pass
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+        list(ex.map(_one, targets))
+
+    # update_proxy_status 只改内存字典，落盘要显式调 save_proxies()——
+    # 少了这一步，速度值停在内存里，订阅导出时读到的仍是磁盘上的 0。
+    try:
+        store.save_proxies(nodes)
+    except Exception:  # noqa: BLE001 - 存盘失败不该让整轮验证崩掉
+        pass
+
+
 def _priority_key(p: Dict) -> tuple:
     """验证顺序：自备订阅 > 历史可用 > 历史快 > 其余。
 
@@ -591,6 +638,13 @@ def check_batch(proxies: List[Dict],
                 except Exception:
                     _mark_dead(p)
                 _report(p)
+
+        # 2a-2 批量路径只探延迟，不测速；订阅导出按「延迟 + 速度」双门槛筛，
+        # 没有速度值就整批被挡在外面，订阅永远是空的（用户侧表现为
+        # 「节点都可用，但订阅拉下来一个节点都没有」）。
+        # 这里对通过 TLS 的加密节点补一次真实下载测速。
+        if not _is_cancel():
+            _measure_batch_speeds(enc, cancel=lambda: _is_cancel())
 
     # 2b 明文协议：轻量 HTTP/SOCKS 探测，并发跑
     if plain and not _is_cancel():

@@ -99,8 +99,62 @@ def check(token: str) -> bool:
     return bool(key) and secrets.compare_digest(token, key)
 
 
+def client_label(user_agent: str) -> str:
+    """把 UA 归一化成「哪个客户端」的短标签。
+
+    目的：把订阅转发给别人用时，要能看出「现在有谁在取」——光看总量和
+    最近一次 UA 没用（最后一次可能是你自己刷新了一下）。
+
+    归一化只取产品名与主版本，不留完整 UA：
+    完整 UA 里带操作系统版本、构建号，既冗余又会随客户端升级漂移，
+    让同一类客户端在统计里裂成好几行。
+    """
+    ua = (user_agent or "").strip()
+    if not ua:
+        return "未知客户端"
+    low = ua.lower()
+    # 常见客户端的关键词 → 稳定标签
+    table = (
+        ("clash-verge", "Clash Verge"),
+        ("clash-meta", "Clash Meta"),
+        ("mihomo", "Mihomo"),
+        ("clash", "Clash"),
+        ("shadowrocket", "Shadowrocket"),
+        ("surge", "Surge"),
+        ("quantumult", "Quantumult X"),
+        ("sing-box", "sing-box"),
+        ("v2ray", "v2rayN"),
+        ("nekoray", "NekoRay"),
+        ("hiddify", "Hiddify"),
+        ("loon", "Loon"),
+        ("stash", "Stash"),
+        ("sub-store", "Sub-Store"),
+        ("curl", "curl"),
+        ("wget", "wget"),
+        ("python", "Python 脚本"),
+        ("node", "Node 脚本"),
+        ("go-http", "Go 客户端"),
+        ("okhttp", "OkHttp"),
+    )
+    for key, label in table:
+        if key in low:
+            return label
+    if "mozilla" in low:
+        return "浏览器"
+    return ua.split()[0][:24] if ua.split() else "未知客户端"
+
+
 def record(user_agent: str, target: str) -> dict:
-    """记一次取用。只留时间、客户端 UA 和格式，不留 IP。"""
+    """记一次取用。
+
+    三个维度：
+      · 总量 hits      —— 一共被取过几次
+      · by_target      —— 按订阅格式分（Clash/Surge/…）
+      · by_client      —— 按客户端分（谁在用）
+
+    只留客户端标签与时间，不留 IP：IP 属于个人信息，而「哪个客户端在用」
+    才是转发订阅时真正要看的。
+    """
     with _lock:
         st = _load_stats()
         st["hits"] = int(st.get("hits") or 0) + 1
@@ -110,16 +164,34 @@ def record(user_agent: str, target: str) -> dict:
         by = by if isinstance(by, dict) else {}
         by[target or "clash"] = int(by.get(target or "clash") or 0) + 1
         st["by_target"] = by
+
+        label = client_label(user_agent)
+        clients = st.get("by_client")
+        clients = clients if isinstance(clients, dict) else {}
+        row = clients.get(label)
+        row = row if isinstance(row, dict) else {"hits": 0, "last_at": ""}
+        row["hits"] = int(row.get("hits") or 0) + 1
+        row["last_at"] = st["last_at"]
+        clients[label] = row
+        # 只留取用最多的若干个，避免统计文件无限膨胀
+        if len(clients) > 20:
+            clients = dict(sorted(clients.items(),
+                                  key=lambda kv: -int(kv[1].get("hits") or 0))[:20])
+        st["by_client"] = clients
+
         _save_stats(st)
         return st
 
 
 def stats() -> dict:
     st = _load_stats()
+    clients = st.get("by_client")
+    clients = clients if isinstance(clients, dict) else {}
     return {
         "hits": int(st.get("hits") or 0),
         "last_at": st.get("last_at") or "",
         "last_client": st.get("last_client") or "",
         "rotated_at": st.get("rotated_at") or "",
         "by_target": st.get("by_target") or {},
+        "by_client": clients,
     }
