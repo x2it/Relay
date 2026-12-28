@@ -181,6 +181,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         localProxyRunningFlow,
         lockedIdFlow,
         lockNoticeFlow,
+        repo.observeCount(),
     ) { args: Array<Any?> ->
         @Suppress("UNCHECKED_CAST")
         val vs = args[0] as VpnStateManager.State
@@ -204,7 +205,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             rateIn = vs.rateIn,
             rateOut = vs.rateOut,
             message = vs.lastError,
-            storedCount = proxies.size,
+            storedCount = args[10] as Int,
             logs = logs.takeLast(8),
             autoPickBeforeConnect = ap,
             autoPickMessage = apMsg,

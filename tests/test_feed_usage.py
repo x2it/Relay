@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import datetime
+import re
 import sys
 from pathlib import Path
 
@@ -47,7 +48,10 @@ def test_zero_total_means_unlimited_not_zero_quota():
 
 def test_days_left_wording():
     assert "剩" in feeds.userinfo_line(feeds.parse_userinfo(f"total=100; expire={_ts(10)}"))
-    assert "今天到期" in feeds.userinfo_line(feeds.parse_userinfo(f"total=100; expire={_ts(0)}"))
+    assert "到期（今天）" in feeds.userinfo_line(feeds.parse_userinfo(f"total=100; expire={_ts(0)}"))
+    # 到期要写清具体日期，只写「剩 N 天」无法续费与对账
+    line10 = feeds.userinfo_line(feeds.parse_userinfo(f"total=100; expire={_ts(10)}"))
+    assert re.search(r"\d{4}-\d{2}-\d{2} 到期（剩 10 天）", line10), line10
     assert "已过期" in feeds.userinfo_line(feeds.parse_userinfo(f"total=100; expire={_ts(-3)}"))
 
 

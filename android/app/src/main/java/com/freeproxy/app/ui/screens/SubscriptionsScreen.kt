@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -143,13 +145,6 @@ fun SubscriptionsScreen(
                 fontSize = 11.sp,
                 color = OnSurfaceDim,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-            )
-            Text(
-                "刷新后立即合并入池并生效 · 导入动作在首页工具栏",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                color = OnSurfaceMute,
-                modifier = Modifier.padding(horizontal = 20.dp),
             )
             if (progress.isNotBlank()) {
                 Text(
@@ -459,39 +454,38 @@ private fun SubscriptionRow(
                     )
                 }
             }
-            Spacer(Modifier.width(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Spacer(Modifier.width(4.dp))
+            // 三个动作收进行尾「更多」：常驻三个文字按钮会吃掉约 150dp，
+            // 把信息列压到只剩一半，地址与用量全被省略号砍断。
+            Box {
+                var menuOpen by remember { mutableStateOf(false) }
                 Text(
-                    "刷新",
-                    color = if (busy || !sub.enabled) OnSurfaceMute else Seed,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(enabled = !busy && sub.enabled, onClick = onRefresh)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                )
-                Text(
-                    "编辑",
+                    "⋯",
                     color = if (busy) OnSurfaceMute else OnSurfaceDim,
-                    fontSize = 12.sp,
+                    fontSize = 18.sp,
                     fontFamily = FontFamily.Monospace,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(enabled = !busy, onClick = onEdit)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = !busy) { menuOpen = true }
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
                 )
-                Text(
-                    "移除",
-                    color = if (busy) OnSurfaceMute else Bad,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(enabled = !busy, onClick = onRemove)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                )
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("刷新", color = Seed, fontSize = 13.sp,
+                            fontFamily = FontFamily.Monospace) },
+                        onClick = { menuOpen = false; onRefresh() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("编辑", color = OnSurface, fontSize = 13.sp,
+                            fontFamily = FontFamily.Monospace) },
+                        onClick = { menuOpen = false; onEdit() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("移除", color = Bad, fontSize = 13.sp,
+                            fontFamily = FontFamily.Monospace) },
+                        onClick = { menuOpen = false; onRemove() },
+                    )
+                }
             }
         }
         Box(

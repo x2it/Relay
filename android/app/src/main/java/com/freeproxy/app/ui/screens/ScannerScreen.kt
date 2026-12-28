@@ -48,6 +48,7 @@ import androidx.core.content.ContextCompat
 import com.freeproxy.app.ui.theme.Bad
 import com.freeproxy.app.ui.theme.OnSurfaceDim
 import com.freeproxy.app.ui.theme.Seed
+import com.freeproxy.app.ui.theme.Surface
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -139,7 +140,7 @@ fun ScannerScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF0B0E12))) {
+    Box(Modifier.fillMaxSize().background(Surface)) {
         if (hasPermission) {
             CameraAnalyzer(
                 paused = paused,

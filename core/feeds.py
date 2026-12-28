@@ -215,14 +215,20 @@ def userinfo_lines(u: Optional[Dict[str, Any]]) -> List[str]:
         out.append(f"已用 {fmt_bytes(used)} · 不限量")
     days = u.get("remaining_days")
     if isinstance(days, int):
+        # 说清是哪天到期：只写「剩 N 天」的话，续费、对账都无从下手
+        day = u.get("expire_at")
+        if not day:
+            exp = int(u.get("expire") or 0)
+            day = datetime.datetime.fromtimestamp(exp).strftime("%Y-%m-%d") if exp > 0 else ""
+        pre = f"{day} 到期" if day else "到期"
         if days > 1:
-            out.append(f"剩 {days} 天到期")
+            out.append(f"{pre}（剩 {days} 天）")
         elif days == 1:
-            out.append("明天到期")
+            out.append(f"{pre}（明天）")
         elif days == 0:
-            out.append("今天到期")
+            out.append(f"{pre}（今天）")
         else:
-            out.append(f"已过期 {-days} 天")
+            out.append(f"{day or ''} 已过期 {(-days)} 天".strip())
     elif u.get("expire") == 0 and u.get("parsed_at"):
         out.append("不过期")
     return out

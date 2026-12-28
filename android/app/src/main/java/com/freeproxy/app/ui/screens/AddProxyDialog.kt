@@ -43,6 +43,7 @@ import com.freeproxy.app.ui.theme.OnSurface
 import com.freeproxy.app.ui.theme.OnSurfaceDim
 import com.freeproxy.app.ui.theme.Outline
 import com.freeproxy.app.ui.theme.Seed
+import com.freeproxy.app.ui.theme.Surface2
 
 /**
  * 手动添加代理对话框
@@ -271,7 +272,7 @@ fun AddProxyDialog(
             }
         },
         shape = RoundedCornerShape(18.dp),
-        containerColor = Color.White,
+        containerColor = Surface2,
     )
 }
 

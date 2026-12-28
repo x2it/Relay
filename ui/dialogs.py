@@ -866,11 +866,12 @@ class SubscriptionsDialog(tk.Toplevel):
         for c, h, w, a in [
             ("enabled", "开关", 52, "center"),
             ("name", "名称", 150, "w"),
-            ("url", "订阅地址", 280, "w"),
+            ("url", "订阅地址", 240, "w"),
             ("count", "节点", 60, "e"),
             # 订阅服务端只在响应头里给用量（subscription-userinfo），拿不到就空着，
             # 不填 0/0 这种编出来的数字
-            ("usage", "流量 / 到期", 210, "w"),
+            # 到期带具体日期，列宽要够放「10.8 GiB / 200.0 GiB（5%）· 2027-01-20 到期（剩 23 天）」
+            ("usage", "流量 / 到期", 310, "w"),
             ("format", "格式", 110, "w"),
             ("updated", "上次刷新", 140, "w"),
             ("status", "状态", 200, "w"),

@@ -245,7 +245,8 @@ def test_android_has_subscription_domain_like_desktop():
         assert token in repo, f"ProxyRepository 缺少 {token}"
 
     screen = _read(java, "ui", "screens", "SubscriptionsScreen.kt")
-    for token in ("刷新全部", "刷新", "移除", "还没有登记订阅", "导入动作在首页工具栏"):
+    # 行内动作收进「更多」菜单后，仍要求三个动作词与空态文案在页面里
+    for token in ("刷新全部", '"刷新"', '"移除"', "还没有登记订阅", "DropdownMenuItem"):
         assert token in screen, f"订阅源页缺少 {token}"
 
     main = _read(java, "ui", "MainActivity.kt")

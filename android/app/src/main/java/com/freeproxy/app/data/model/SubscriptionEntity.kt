@@ -65,11 +65,14 @@ data class SubscriptionEntity(
             }
             if (expireAt > 0) {
                 val days = ((expireAt - nowSec) / 86400L).toInt()
+                // 说清是哪天到期：只写「剩 N 天」的话，续费、对账都无从下手
+                val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
+                    .format(java.util.Date(expireAt * 1000L))
                 parts += when {
-                    days > 1 -> "剩 $days 天到期"
-                    days == 1 -> "明天到期"
-                    days == 0 -> "今天到期"
-                    else -> "已过期 ${-days} 天"
+                    days > 1 -> "$day 到期（剩 $days 天）"
+                    days == 1 -> "$day 到期（明天）"
+                    days == 0 -> "$day 到期（今天）"
+                    else -> "$day 已过期 ${-days} 天"
                 }
             }
             return parts.joinToString(" · ")
