@@ -25,11 +25,18 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 # 目标清单：桌面 / Web / CLI / 安卓共用这一份，不允许各端各写一套。
+#
+# 清单按「用户真正会打开的站」排，不按「技术上能不能测」排：
+# twitter / x / wikipedia 以前不在清单里，于是 ?sites=twitter 被静默丢掉
+# （返回的 items 里没有这一项，却没有任何提示），调用方以为测过了。
 SITES: Tuple[Tuple[str, str], ...] = (
     ("google", "https://www.google.com/"),
     ("youtube", "https://www.youtube.com/"),
     ("facebook", "https://www.facebook.com/"),
     ("github", "https://github.com/"),
+    ("twitter", "https://twitter.com/"),
+    ("x", "https://x.com/"),
+    ("wikipedia", "https://www.wikipedia.org/"),
 )
 
 # 兼容旧名（core/selftest.py 的历史调用与测试引用过 TARGETS）

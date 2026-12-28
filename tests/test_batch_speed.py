@@ -13,17 +13,30 @@ import inspect
 import os
 import sys
 
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 
 def test_batch_path_calls_speed_measurement():
-    """批量验证成功后必须调用测速补测函数。"""
+    """批量验证成功后必须真的测速。
+
+    v3.12.12 起批量路径不再「只问延迟」：改用 BatchProber.verify，
+    每个节点一个内核 socks 口，真把目标站打开、拿到正文、量出速率。
+    这样「可用」与「速度」出自同一次访问，不会再出现
+    「面板说不可用、面板又报了个漂亮速度」这种自相矛盾。
+    """
     from core import checker
     src = inspect.getsource(checker.check_batch)
-    assert "_measure_batch_speeds" in src, \
-        "check_batch 走批量路径后没有补测速：订阅导出会因速度恒 0 而全空"
+    assert "prober.verify" in src, \
+        "check_batch 走批量路径后没有做真实验证：延迟与可用性会各说各话"
+    from core import batch_probe
+    vsrc = inspect.getsource(batch_probe.BatchProber.verify)
+    assert "measure_via_socks" in vsrc, \
+        "批量真实验证里没有测速：订阅导出会因速度恒 0 而全空"
+    assert "curlprobe.probe" in vsrc, \
+        "批量真实验证里没有真的取正文：可用性又退回了「只探延迟」"
 
 
 def test_batch_speed_helper_exists_and_saves():
@@ -53,8 +66,11 @@ def test_speed_measurement_writes_value(tmp_path, monkeypatch):
 
     saved = {}
 
-    def _fake_save(proxies):
+    def _fake_save(proxies, full=True):
+        # 现在 save_proxies 有 full 参数：子集更新必须传 full=False，
+        # 否则会把整个池子覆盖成这个子集（实测 35 → 8）
         saved["n"] = len(proxies)
+        saved["full"] = full
 
     import core.speedtest as st
     import core.store as store_mod
@@ -66,6 +82,8 @@ def test_speed_measurement_writes_value(tmp_path, monkeypatch):
     assert captured.get("called"), "没有调用 speedtest.measure"
     assert node["speed_kbps"] == 512.0, f"速度没写回节点：{node.get('speed_kbps')}"
     assert saved.get("n") == 1, "没有落盘"
+    assert saved.get("full") is False, \
+        f"子集更新必须用 full=False，否则整个池子会被覆盖（实际 full={saved.get('full')}）"
 
 
 def test_failed_speed_does_not_kill_node():
@@ -121,3 +139,27 @@ def test_dead_nodes_are_not_measured():
         monkey.undo()
 
     assert not called, f"给已死节点测速了：{called}"
+
+
+def test_port_span_is_contiguous_and_bindable():
+    """批量验证要一段连续可绑端口。
+
+    只取一个随机端口再往后数，可能在 65530 附近越过 65535，也可能撞上别的进程；
+    撞上时内核起不来，整批节点会得到同一个假失败。
+    """
+    import socket
+
+    from core.batch_probe import _free_port_span
+
+    base = _free_port_span(8)
+    assert 1 <= base <= 65535
+    assert base + 8 <= 65535, f"端口段越过上界：{base}+8"
+    held = []
+    try:
+        for i in range(1, 9):
+            s = socket.socket()
+            s.bind(("127.0.0.1", base + i))
+            held.append(s)
+    finally:
+        for s in held:
+            s.close()

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from console.api import json_res, node_id
-from core import detection
+from core import detection, store
 
 
 def apply(ctx, config):
@@ -41,21 +41,38 @@ def apply(ctx, config):
             return json_res({"error": "unavailable",
                              "detail": "当前运行模式未接入验证能力（独立调试模式）"}, 409)
         data = json.loads(c["body"] or b"{}")
-        scope = data.get("scope") or "untested"
+        scope = data.get("scope") or "pending"
+        force = bool(data.get("force"))
         ids = set(data.get("ids") or [])
         nodes = pool.all()
         if scope == "ids" and ids:
             targets = [p for p in nodes if node_id(p) in ids]
-        elif scope == "all":
-            targets = nodes
+        elif scope in ("all", "force"):
+            targets = list(nodes)
         elif scope == "alive":
             targets = [p for p in nodes if p.get("alive")]
+        elif scope == "failed":
+            # 只重验「验过但不行」的：这些节点首验失败后会被永久沉底，
+            # 节点池波动（服务器临时下线、订阅换了端口）时它们其实已经好了，
+            # 却没有入口把它们捞回来重测。
+            targets = [p for p in nodes
+                       if store.verify_state(p) == store.VERIFY_FAILED]
         else:
             # 「未测」按可用性有效期判（默认 10 分钟），不是「从来没有 last_check」：
             # 半小时前测过的节点浏览器现在可能早就打不开了。
             targets = detection.pending(nodes)
+            if not targets and not force:
+                # 待测为空 ≠ 没活干：把「验过但不行」的节点拉出来重验。
+                # 以前这里直接 400「没有需要验证的节点」——新节点首验失败
+                # 就永久沉底，用户既没有入口重验，也无从知道还能重试。
+                failed = [p for p in nodes
+                          if store.verify_state(p) == store.VERIFY_FAILED]
+                if failed:
+                    targets = failed
+                    scope = "failed"
         if not targets:
-            return json_res({"error": "empty", "detail": "没有需要验证的节点"}, 400)
+            return json_res({"error": "empty", "detail": "没有需要验证的节点",
+                             "scope": scope, "total": len(nodes)}, 400)
 
         def job(task):
             def on_done(p, done, total):
@@ -67,9 +84,12 @@ def apply(ctx, config):
             alive = sum(1 for p in result if p.get("alive"))
             pool.save()
             tasks.update(task["id"], message=f"可用 {alive} / {len(result)}")
-            return {"checked": len(result), "alive": alive, "cancelled": cancelled}
+            return {"checked": len(result), "alive": alive, "cancelled": cancelled,
+                    "scope": scope}
 
-        return json_res({"task": tasks.submit("验证节点", job, meta={"total": len(targets)})})
+        return json_res({"task": tasks.submit("验证节点", job,
+                                              meta={"total": len(targets)}),
+                         "scope": scope, "targets": len(targets)})
 
     def task_list(c):
         return json_res({"items": tasks.list(), "active": tasks.active()})

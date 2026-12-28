@@ -331,6 +331,81 @@ def _error(mid: Any, code: int, message: str) -> None:
     _reply({"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}})
 
 
+def handle_message(api: Api, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """处理一条 JSON-RPC 消息，返回要回的响应（通知类返回 None）。
+
+    stdio 与 HTTP 两种传输共用这一份逻辑——协议语义不能有两个实现，
+    否则「stdio 能调的工具有，HTTP 调不了」这种割裂必然出现。
+    """
+    method = msg.get("method")
+    mid = msg.get("id")
+    if method == "initialize":
+        return _rpc_result(mid, {
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {"tools": {"listChanged": False},
+                             "resources": {"listChanged": False, "subscribe": False}},
+            "serverInfo": SERVER_INFO,
+            "instructions": INSTRUCTIONS,
+        })
+    if method in ("notifications/initialized", "initialized"):
+        return None
+    if method == "ping":
+        return _rpc_result(mid, {})
+    if method == "tools/list":
+        return _rpc_result(mid, {"tools": TOOLS + registry_tools(api)})
+    if method == "resources/list":
+        return _rpc_result(mid, {"resources": RESOURCES})
+    if method == "resources/read":
+        uri = ((msg.get("params") or {}).get("uri") or "")
+        try:
+            text = read_resource(api, uri)
+            return _rpc_result(mid, {"contents": [{"uri": uri, "mimeType": "application/json",
+                                                  "text": text}]})
+        except KeyError:
+            return _rpc_error(mid, -32602, f"unknown resource: {uri}")
+        except ApiError as e:
+            return _rpc_error(mid, -32603, str(e))
+    if method == "tools/call":
+        params = msg.get("params") or {}
+        name = params.get("name") or ""
+        args = params.get("arguments") or {}
+        curated = {t["name"] for t in TOOLS}
+        if name not in curated and name not in _REGISTRY_CACHE:
+            return _rpc_error(mid, -32602, f"unknown tool: {name}")
+        if name not in curated and name in _REGISTRY_CACHE:
+            try:
+                out = api.post(f"/api/v1/call/{_REGISTRY_CACHE[name]}", args or {})
+                ok = isinstance(out, dict) and out.get("ok")
+                text = json.dumps(out.get("data") if ok else out, ensure_ascii=False,
+                                  indent=2)
+                return _rpc_result(mid, {"content": [{"type": "text", "text": text}],
+                                         "isError": not ok})
+            except ApiError as e:
+                return _rpc_result(mid, {"content": [{"type": "text", "text": str(e)}],
+                                         "isError": True})
+        try:
+            text, struct = call_tool_structured(api, name, args)
+            payload = {"content": [{"type": "text", "text": text}], "isError": False}
+            if struct is not None:
+                payload["structuredContent"] = struct
+            return _rpc_result(mid, payload)
+        except ApiError as e:
+            return _rpc_result(mid, {"content": [{"type": "text", "text": str(e)}],
+                                     "isError": True})
+    if mid is not None:
+        return _rpc_error(mid, -32601, f"unknown method: {method}")
+    return None
+
+
+def _rpc_result(mid: Any, result: Dict[str, Any]) -> Dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": mid, "result": result}
+
+
+def _rpc_error(mid: Any, code: int, message: str) -> Dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": mid,
+            "error": {"code": code, "message": message}}
+
+
 def serve_stdio(api_base: str) -> int:
     api = Api(api_base)
     for line in sys.stdin:
@@ -342,64 +417,8 @@ def serve_stdio(api_base: str) -> int:
         except ValueError:
             _error(None, -32700, "parse error")
             continue
-        method = msg.get("method")
-        mid = msg.get("id")
-        if method == "initialize":
-            _result(mid, {
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {"tools": {"listChanged": False},
-                                 "resources": {"listChanged": False, "subscribe": False}},
-                "serverInfo": SERVER_INFO,
-                "instructions": INSTRUCTIONS,
-            })
-        elif method in ("notifications/initialized", "initialized"):
-            continue
-        elif method == "ping":
-            _result(mid, {})
-        elif method == "tools/list":
-            _result(mid, {"tools": TOOLS + registry_tools(api)})
-        elif method == "resources/list":
-            _result(mid, {"resources": RESOURCES})
-        elif method == "resources/read":
-            uri = ((msg.get("params") or {}).get("uri") or "")
-            try:
-                text = read_resource(api, uri)
-                _result(mid, {"contents": [{"uri": uri, "mimeType": "application/json",
-                                            "text": text}]})
-            except KeyError:
-                _error(mid, -32602, f"unknown resource: {uri}")
-            except ApiError as e:
-                _error(mid, -32603, str(e))
-        elif method == "tools/call":
-            params = msg.get("params") or {}
-            name = params.get("name") or ""
-            args = params.get("arguments") or {}
-            curated = {t["name"] for t in TOOLS}
-            if name not in curated and name not in _REGISTRY_CACHE:
-                _error(mid, -32602, f"unknown tool: {name}")
-                continue
-            if name not in curated and name in _REGISTRY_CACHE:
-                try:
-                    out = api.post(f"/api/v1/call/{_REGISTRY_CACHE[name]}", args or {})
-                    ok = isinstance(out, dict) and out.get("ok")
-                    text = json.dumps(out.get("data") if ok else out, ensure_ascii=False,
-                                      indent=2)
-                    _result(mid, {"content": [{"type": "text", "text": text}],
-                                  "isError": not ok})
-                except ApiError as e:
-                    _result(mid, {"content": [{"type": "text", "text": str(e)}],
-                                  "isError": True})
-                continue
-            try:
-                text, struct = call_tool_structured(api, name, args)
-                payload = {"content": [{"type": "text", "text": text}],
-                           "isError": False}
-                if struct is not None:
-                    payload["structuredContent"] = struct
-                _result(mid, payload)
-            except ApiError as e:
-                _result(mid, {"content": [{"type": "text", "text": str(e)}],
-                              "isError": True})
-        elif mid is not None:
-            _error(mid, -32601, f"unknown method: {method}")
+        resp = handle_message(api, msg)
+        if resp is not None:
+            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
     return 0

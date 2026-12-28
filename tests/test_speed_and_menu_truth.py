@@ -20,10 +20,11 @@ def test_engine_path_really_measures_speed():
     src = _read("core", "checker.py")
     body = src.split("def _check_via_engine", 1)[1].split("def _check_encrypted", 1)[0]
     # 走内核路径的测速与证书都从同一条 curl 实测里取，不再另起一套自研 SOCKS
-    assert "curlprobe.speed_kbps" in body
+    assert "measure_via_socks" in body, \
+        "内核路径的测速必须经同一个 socks 口：走内置协议栈量不出真实速率"
     assert "curlprobe.cert_verdict" in body
     # 必须在引擎 stop 之前测：端口一停就测不了
-    assert body.index("curlprobe.speed_kbps") < body.rindex("stop()")
+    assert body.index("measure_via_socks") < body.rindex("stop()")
 
 
 def test_socks_speed_measurement_exists():

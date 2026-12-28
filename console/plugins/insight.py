@@ -45,6 +45,7 @@ _SORTS = {
 
 
 def _row(p):
+    from core import store as _store
     return {
         "id": node_id(p), "ip": p.get("ip"), "port": p.get("port"),
         "protocol": p.get("protocol"), "country": p.get("country") or "",
@@ -53,6 +54,23 @@ def _row(p):
         "score": node_score(p), "source": p.get("source") or "",
         "last_check": p.get("last_check") or "",
         "name": f"{p.get('protocol', '').upper()} {p.get('ip')}:{p.get('port')}",
+        # 验证三态：没测过 / 验过可用 / 验过不行。
+        # 只给一个 alive 布尔值的话，「首验失败」和「还没来得及测」长得一样，
+        # 用户看到一排不可用却不知道为什么，也没法只挑失败的重验。
+        "verify_state": _store.verify_state(p),
+        # 出口归属（实测值）：节点名里的国家是订阅方的命名，不是事实。
+        # 真正决定「能不能打开境外站」的是这个出口 IP 落在哪。
+        "exit_ip": p.get("exit_ip") or "",
+        "exit_country": p.get("exit_country") or "",
+        "exit_country_name": p.get("exit_country_name") or "",
+        "exit_org": p.get("exit_org") or "",
+        "exit_asn": p.get("exit_asn") or "",
+        "exit_as_name": p.get("exit_as_name") or "",
+        "geo_mismatch": bool(p.get("geo_mismatch")),
+        # 同一出口 IP 上挂了几个节点：35 个节点可能只落在 2~3 个出口上，
+        # 按 35 条去试是白费自己的时间。
+        "exit_dup": bool(p.get("exit_dup")),
+        "exit_dup_count": p.get("exit_dup_count") or 0,
     }
 
 

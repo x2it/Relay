@@ -464,6 +464,9 @@ select:focus-visible, textarea:focus-visible, .nav-item:focus-visible {
 .table th.cb { padding-left: 14px; }
 .node-addr { font-family: var(--mono); font-size: 12.5px; }
 .node-sub { font-size: 11px; color: var(--text-faint); }
+/* 单元格里的一段内容：移动端两列布局时作为整体，宽度可压缩 */
+.cell-body { min-width: 0; }
+.exit-line { display: inline-flex; align-items: center; gap: 6px; }
 .score-bar { display: flex; align-items: center; gap: 7px; }
 .score-track { display: block; width: 54px; height: 5px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
 .score-fill { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--primary), var(--primary-hover)); }
@@ -836,6 +839,14 @@ input[type="checkbox"]:checked::after {
   }
   .table tbody td[data-label="节点"]::before { display: none; }
   .node-sub { white-space: normal; word-break: break-word; }
+  /* 出口格：国家与 IP 竖排。横排时两边抢宽度，IP 会被折成「209.33.166.17 / 5」，
+     看的人根本读不出这是哪个出口。 */
+  .table tbody td[data-label="出口"] .cell-body {
+    min-width: 0; display: flex; flex-direction: column; gap: 2px;
+  }
+  .table tbody td[data-label="出口"] .node-sub.mono {
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
   .table tbody td[data-label="评分"] .score-track { width: 88px; }
 
   .bulkbar { bottom: calc(8px + env(safe-area-inset-bottom)); gap: 6px; }
@@ -1401,6 +1412,7 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
         </div>
         <button class="btn ghost" id="btnQuick" title="按「快筛样本」抽一批试开隧道，60 秒内判断节点池今天能不能用">抽样试测</button>
         <button class="btn ghost" id="btnCheck">验证待测</button>
+        <button class="btn ghost" id="btnRetryFailed" title="只重验验过但不可用的节点——首验失败的节点否则会一直沉底">重验失败</button>
         <button class="btn ghost" id="btnRecheck" title="不看新鲜度，把节点池里每一条都重测一遍">全部重测</button>
         <button class="btn primary" id="btnFlow">
           <svg class="ico sm" aria-hidden="true"><use href="#i-play"></use></svg>

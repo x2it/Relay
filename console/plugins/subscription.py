@@ -79,9 +79,9 @@ def _explicit_port(hdrs: dict) -> int:
                 return int(tail[1:])
             continue
         if raw.count(":") == 1:
-            port = raw.rsplit(":", 1)[1]
-            if port.isdigit():
-                return int(port)
+            seg = raw.rsplit(":", 1)[1]
+            if seg.isdigit():
+                return int(seg)
     return 0
 
 
@@ -181,6 +181,52 @@ class SubsService:
         return self.endpoint(params, request_host)["url"]
 
 
+def _auth_summary(app) -> dict:
+    """三把钥匙各管什么、能撤销不能撤销——控制台与对外供应共用一份口径。"""
+    s = getattr(app, "settings", None) or {}
+    scope = str(s.get("sharecode_scope") or "console").lower()
+    return {
+        "sharecode_scope": scope,
+        "tiers": [
+            {"name": "sharecode", "scope": scope, "revocable": False,
+             "note": "平台网关门票；当前为"
+                     + ("只读分享码（只能取数与查看，改不了任何东西）"
+                        if scope == "read"
+                        else "控制台访问（网关放行后 Relay 也放行整个控制台）")},
+            {"name": "sub_key", "scope": "supply", "revocable": True,
+             "note": "对外供应钥匙：取数 / MCP / 订阅 / 出口体检；管不了管理操作；"
+                     "轮换后旧链接立即失效"},
+            {"name": "token", "scope": "admin", "revocable": True,
+             "note": "控制台口令：删节点、改设置、导入、触发验证"},
+        ],
+        "hint": "带了不对的凭据会被直接拒绝（403），不会被另一把正确的凭据盖过去",
+    }
+
+
+def _exit_summary(nodes) -> list:
+    """出口清单：订阅里实际有几个出口 IP，分别落在哪、挂着几个节点。
+
+    节点名里标的国家是订阅方的命名，不是事实；出口 IP 才是事实。
+    35 个节点常常只落在 2~3 个出口上——不写清楚，订阅方会以为
+    自己真的拿到了 35 条不同线路。
+    """
+    bucket: dict = {}
+    for p in nodes or []:
+        ip = str(p.get("exit_ip") or "").strip()
+        if not ip:
+            continue
+        item = bucket.setdefault(ip, {
+            "ip": ip,
+            "country": p.get("exit_country") or "",
+            "country_name": p.get("exit_country_name") or "",
+            "org": p.get("exit_org") or "",
+            "asn": p.get("exit_asn") or "",
+            "nodes": 0,
+        })
+        item["nodes"] += 1
+    return sorted(bucket.values(), key=lambda x: (-x["nodes"], x["ip"]))
+
+
 def apply(ctx, config):
     router = ctx.require("router")
     pool = ctx.require("pool")
@@ -204,6 +250,10 @@ def apply(ctx, config):
         ep = subs.endpoint(params, req_host)
         built.update({"target": params["target"], "url": ep["url"],
                       "endpoint": ep, "params": params})
+        # 出口清单：订阅里到底有几个真实出口、分别落在哪。
+        # 35 个节点可能只落在 2~3 个出口 IP 上——不写出来，订阅方会以为
+        # 自己拿到了 35 条线路。
+        built["exits"] = _exit_summary(pool.all())
         return json_res(built)
 
     def export(c):
@@ -216,8 +266,13 @@ def apply(ctx, config):
                 body = json.dumps(nodes, ensure_ascii=False, indent=2)
                 name, ctype = "relay-nodes.json", "application/json; charset=utf-8"
             elif fmt == "csv":
+                # 出口 IP 与归属一起带上：拿到这张表的人要知道每个节点
+                # 实际落在哪个国家、哪家运营商——节点名里的国家是订阅方的
+                # 命名，不是事实。
                 cols = ["ip", "port", "protocol", "country", "alive", "https_ok",
-                        "latency_ms", "speed_kbps", "last_check", "source"]
+                        "latency_ms", "speed_kbps", "last_check", "source",
+                        "exit_ip", "exit_country", "exit_country_name",
+                        "exit_org", "exit_asn", "geo_mismatch"]
                 lines = [",".join(cols)]
                 for p in nodes:
                     lines.append(",".join(str(p.get(col, "")) for col in cols))
@@ -348,6 +403,10 @@ def apply(ctx, config):
                 not netinfo.is_loopback(host) and netinfo.listens_lan(bound)),
             "urls": items,
             "stats": subserve.stats(),
+            # 凭据语义写在这里：这个面板就是「谁拿什么钥匙、能做什么」的地方。
+            # 以前只给一把供应钥匙，用户根本不知道 sharecode 也能开所有接口，
+            # 于是「轮换钥匙」看不出效果（sharecode 还在，一路畅通）。
+            "auth": _auth_summary(app),
         }
 
     def share_state(c):
@@ -368,6 +427,12 @@ def apply(ctx, config):
                 subserve.get_key()
         if body.get("rotate"):
             subserve.rotate()
+        if body.get("sharecode_scope") in ("read", "console"):
+            from core import store as core_store
+            s = dict(core_store.load_settings())
+            s["sharecode_scope"] = body["sharecode_scope"]
+            core_store.save_settings(s)
+            app.settings.update(s)
         return share_state(c)
 
     from core import capabilities as caps
@@ -383,6 +448,12 @@ def apply(ctx, config):
                 subserve.get_key()
         if args.get("rotate"):
             subserve.rotate()
+        if args.get("sharecode_scope") in ("read", "console"):
+            from core import store as core_store
+            s = dict(core_store.load_settings())
+            s["sharecode_scope"] = args["sharecode_scope"]
+            core_store.save_settings(s)
+            app.settings.update(s)
         return _share_payload({})
 
     def _add(cap):
@@ -403,12 +474,15 @@ def apply(ctx, config):
                 {"key": "stats.last_at", "label": "最近取用"}]}],
         tags=("subs",)))
     _add(caps.Capability(
-        id="relay.subshare.set", title="设置对外供应", desc="开关对外供应；rotate=true 换钥匙（旧链接立刻失效）",
+        id="relay.subshare.set", title="设置对外供应",
+        desc="开关对外供应；rotate=true 换钥匙（旧链接立刻失效）；"
+             "sharecode_scope=read 把平台凭据降级成只读分享码",
         kind="action", handler=cap_subshare_set,
         surfaces=("http", "cli", "mcp"),
         schema={"type": "object", "properties": {
             "enabled": {"type": "boolean"},
-            "rotate": {"type": "boolean", "default": False}}},
+            "rotate": {"type": "boolean", "default": False},
+            "sharecode_scope": {"type": "string", "enum": ["read", "console"]}}},
         annotations={"readOnlyHint": False, "destructiveHint": False,
                      "idempotentHint": False, "openWorldHint": False},
         tags=("subs",)))

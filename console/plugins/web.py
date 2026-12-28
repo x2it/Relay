@@ -63,7 +63,69 @@ p{{margin:8px 0;color:#b9bfd0}}
 
 
 
-def _shell_page(url: str, inner: str, hint: str = "") -> str:
+def _visible_text(html: str) -> str:
+    """把 HTML 里「人能看到的文字」抠出来（去掉脚本、样式与标签）。"""
+    import re as _re
+    t = _re.sub(r"<(script|style|noscript)\b.*?</\1>", " ", html or "",
+                _re.I | _re.S)
+    t = _re.sub(r"<!--.*?-->", " ", t, _re.S)
+    t = _re.sub(r"<[^>]+>", " ", t)
+    t = _re.sub(r"\s+", " ", t).strip()
+    return t
+
+
+def _readonly_banner(r, url: str) -> str:
+    """只读模式的顶部说明块。
+
+    为什么必须有它：Google、X.com 这类站点首页靠 JS 渲染，
+    服务端返回的 HTML 里几乎没有正文（实测 Google 220KB、X 29KB，
+    但可见文字只有几十个字）。用户打开是一片空白，
+    极易误判成「还是打不开」——其实内容已经取回来了，只是浏览器
+    没有执行脚本。这里明确写出「已取回多少字节 / 最终地址是什么 /
+    正文为什么看不见」，把「取到了」和「看得见」两件事分开。
+    """
+    from html import escape as _esc
+    text = _visible_text(r.text if r.ok else "")
+    bits = []
+    if r.redirected and r.final_url and r.final_url != url:
+        bits.append("最终地址：<code>" + _esc(r.final_url[:200]) + "</code>")
+    bits.append("已取回 <b>" + str(len(r.body)) + "</b> 字节")
+    if not r.ok:
+        state = "取数失败：" + _esc(r.error or "未知原因")
+    elif len(text) < 120:
+        state = ("正文由脚本在浏览器里生成，这里只拿到了页面骨架，"
+                 "看不到渲染后的内容（不是没取到）")
+    else:
+        state = "下面是服务端返回的正文"
+    preview = ""
+    if text:
+        preview = ("<div style='margin-top:8px;padding-top:8px;"
+                   "border-top:1px solid rgba(255,255,255,.12);"
+                   "max-height:32vh;overflow:auto;color:#b9bfd0'>"
+                   + _esc(text[:1200]) + "</div>")
+    return (
+        "<div style='font:12.5px/1.7 -apple-system,Segoe UI,Roboto,"
+        "'PingFang SC','Microsoft YaHei',sans-serif;background:#1b1f2a;"
+        "color:#e8e8ee;padding:10px 14px;border-bottom:1px solid "
+        "rgba(255,255,255,.12)'>"
+        "<div><b style='color:#a596ff'>只读模式</b> · "
+        + " · ".join(bits) + "</div>"
+        "<div style='color:#A0A8B3;margin-top:4px'>" + state + "</div>"
+        + preview + "</div>"
+    )
+
+
+def _inject_after_body(html: str, snippet: str) -> str:
+    """把一段说明块插到 <body> 之后（页面没有 <body> 就插在最前面）。"""
+    import re as _re
+    m = _re.search(r"(<body\b[^>]*>)", html or "", _re.I)
+    if not m:
+        return (snippet or "") + (html or "")
+    return html[:m.end()] + (snippet or "") + html[m.end():]
+
+
+def _shell_page(url: str, inner: str, hint: str = "", fetched: int = 0,
+                cred: str = "") -> str:
     """只读模式的外壳：一条自己的横幅 + 一个 iframe 装站点内容。
 
     这样做的好处是三方互不打扰：横幅不受站点 CSS 影响，站点也拿不到我们的样式，
@@ -103,9 +165,10 @@ def _shell_page(url: str, inner: str, hint: str = "") -> str:
         "<span class=who title='" + _esc(url) + "'>" + _esc(host) + "</span>"
         "<span class=note><span class=note-long>只读模式：样式与脚本已简化</span>"
         "<span class=note-short>只读模式</span></span>"
+        + (f"<span class=note>已取回 {fetched} 字节</span>" if fetched else "")
         + (f"<span class=note>{_esc(hint)}</span>" if hint else "")
         + "<a class=sp href='" + _esc(url) + "' target=_blank rel=noreferrer>打开原站</a>"
-        "<a href='/ui/'>控制台</a></header>"
+        "<a href='/ui/" + _esc(cred) + "'>控制台</a></header>"
         "<iframe src='" + _esc(inner) + "' referrerpolicy=no-referrer "
         "sandbox='allow-same-origin allow-popups'></iframe>"
         "</body></html>"
@@ -143,6 +206,7 @@ def _current_exit_ip(app) -> tuple:
 def apply(ctx, config):
     router = ctx.require("router")
     app = ctx.require("app")
+    pool = ctx.require("pool")
 
     def _proxy_addr():
         srv = getattr(app, "proxy_server", None)
@@ -153,7 +217,31 @@ def apply(ctx, config):
             host = "127.0.0.1"
         return (host, int(getattr(srv, "port", 8888)))
 
-    web = ctx.set_service("web", core_web.WebProxy(proxy_addr=_proxy_addr))
+    def _locked_node():
+        """用户手动锁定的节点（没有锁定就返回 None）。
+
+        锁定必须真的生效：以前取数一律「按延迟挑一个可用的」，
+        锁了也没人管——面板写着「已锁定 A」，实际出口是 B。
+        换 IP、排查反爬、验证地域全都建立在错误的前提上。
+        """
+        try:
+            nid = pool.locked()
+            if not nid:
+                return None
+            node = pool.find(nid)
+            if node and node.get("alive"):
+                return node
+        except Exception:  # noqa: BLE001
+            return None
+        return None
+
+    web = ctx.set_service("web", core_web.WebProxy(
+        proxy_addr=_proxy_addr,
+        # 云端部署没有本地代理进程，取数要走节点池里的节点建隧道；
+        # 不给的话只能直连，而直连的 DNS 在境内必然被污染。
+        node_pool=lambda: pool.all(),
+        node_prefer=_locked_node,
+    ))
 
     def _url(c):
         return (c["query"].get("url") or "").strip()
@@ -184,7 +272,11 @@ def apply(ctx, config):
     def _home_page(url: str) -> Response:
         """还不能直连打开时，说清楚缺什么，并给出可点的下一步。"""
         from urllib.parse import quote
+        from console import publicurl
+        cred = publicurl.credential_query(app)
         text_url = "/go?url=" + quote(url, safe="") + "&mode=text"
+        if cred:
+            text_url += "&" + cred.lstrip("?&")
         html = f"""<!doctype html><meta charset="utf-8">
 <title>Relay · 还没接通</title>
 <style>body{{margin:0;min-height:100vh;display:grid;place-items:center;
@@ -220,16 +312,20 @@ p{{margin:8px 0;color:#b9bfd0}}</style>
             if 300 <= r.status < 400 and r.headers.get("location"):
                 from urllib.parse import quote, urljoin
                 target = urljoin(url, r.headers["location"])
+                from console import publicurl
+                cred = publicurl.credential_query(app)
+                loc = "/go?url=" + quote(target, safe="") + "&mode=text"
+                if cred:
+                    loc += "&" + cred.lstrip("?&")
                 return Response(b"", 302, "text/plain; charset=utf-8",
-                                [("Location", "/go?url=" + quote(target, safe="")
-                                  + "&mode=text")])
+                                [("Location", loc)])
             if core_web._is_html(r.content_type):
-                html = web.rewrite_html(r.text, url)
+                # 基准地址用最终地址：跟随过重定向时，相对路径要按最终页面解析
+                html = web.rewrite_html(r.text, r.final_url or url)
                 return Response(html.encode("utf-8"), 200, "text/html; charset=utf-8",
                                 [("X-Relay-Webproxy", "rewrite")])
             ctype = r.content_type or "application/octet-stream"
             return Response(r.body, r.status, ctype, [("X-Relay-Webproxy", "raw")])
-
         # 默认：不代管页面。改写 HTML 只能拿到一个没有样式和脚本的骨架，
         # 现代站点全是 JS + 相对路径资源，越改越乱；正确做法是让浏览器直连。
         via_proxy = str(c["headers"].get("x-relay-via") or "").lower() == "proxy"
@@ -255,10 +351,19 @@ p{{margin:8px 0;color:#b9bfd0}}</style>
                               ("Cache-Control", "no-store"))])
         if core_web._is_html(r.content_type):
             frame = (c["query"].get("frame") or [""])[0] == "1"
+            # 基准地址用最终地址：跟随过重定向时，相对路径要按最终页面解析，
+            # 否则改写出来的链接全指向跳转前的地址。
+            base = r.final_url or url
             # iframe 里不挂浮标：外壳页顶部已经写了域名、原站与控制台入口
-            html = web.rewrite_html(r.text, url, chrome=not frame)
+            html = web.rewrite_html(r.text, base, chrome=not frame)
             if frame:
-                # 内容层：只有站点自己的 HTML，不再往别人的 DOM 里塞任何东西
+                # 内容层：站点自己的 HTML + 我们自己的一条说明块。
+                # 说明块不能省：Google / X 这类站点首页靠 JS 渲染，
+                # 服务端返回的几乎是空骨架，用户打开是一片空白，
+                # 极易误判成「还是打不开」。写清楚「已取回多少字节、
+                # 正文为什么看不见」，把两件事分开。
+                banner = _readonly_banner(r, url)
+                html = _inject_after_body(html, banner)
                 return Response(html.encode("utf-8"), 200, "text/html; charset=utf-8",
                                 [("X-Relay-Webproxy", "rewrite-readonly")])
             # 外壳层：横幅是我们自己的界面，放在 iframe 外面。
@@ -271,7 +376,17 @@ p{{margin:8px 0;color:#b9bfd0}}</style>
                 # 代理在跑也有出口，但请求是直连来的：浏览器大概没指向本地代理。
                 # 这时把完整页面的条件写在页面上，比让用户以为「只用能读」要清楚。
                 hint = "浏览器代理指向本地代理后，点「打开原站」即完整页面"
-            shell = _shell_page(url, "/go?url=" + _quote(url, safe="") + "&frame=1", hint)
+            # 外壳页里的 iframe 地址必须带凭据：发布平台网关会对每一个请求
+            # 校验 sharecode，iframe 是不带 Referer 的独立请求，
+            # 没凭据就 403 —— 表现就是「外壳出来了、正文一片空白」，
+            # 用户只会以为站点没取回来。
+            from console import publicurl
+            cred = publicurl.credential_query(app)
+            inner = "/go?url=" + _quote(url, safe="") + "&frame=1"
+            if cred:
+                inner += ("&" if "?" in inner else "?") + cred.lstrip("?&")
+            shell = _shell_page(url, inner, hint, fetched=len(r.body),
+                                cred=cred)
             return Response(shell.encode("utf-8"), 200, "text/html; charset=utf-8",
                             [("X-Relay-Webproxy", "rewrite-readonly")])
         ctype = r.content_type or "application/octet-stream"
@@ -289,8 +404,23 @@ p{{margin:8px 0;color:#b9bfd0}}</style>
                         [("X-Relay-Webproxy", "raw"), ("Cache-Control", "max-age=60")])
 
     def pac(c):
+        """PAC 脚本。
+
+        端口必须取「本地代理的实际监听端口」，不能拿设置里的 port
+        ——后者是控制台的 HTTP 端口。端口写错的表现极隐蔽：浏览器
+        显示「已配置代理」，但请求全发到一个没有代理监听的端口，
+        于是「配了却完全走不出去」。
+        """
         addr = _proxy_addr()
-        host, port = addr if addr else ("127.0.0.1", int((app.settings or {}).get("port") or 8888))
+        if addr:
+            host, port = addr
+        else:
+            srv = getattr(app, "proxy_server", None)
+            host = "127.0.0.1"
+            port = int(getattr(srv, "port", 0) or 0) if srv else 0
+            if not port:
+                port = int((app.settings or {}).get("proxy_port")
+                           or (app.settings or {}).get("local_proxy_port") or 8888)
         return Response(core_web.pac_script(host, port).encode("utf-8"), 200,
                         "application/x-ns-proxy-autoconfig; charset=utf-8")
 
@@ -315,25 +445,94 @@ p{{margin:8px 0;color:#b9bfd0}}</style>
         })
 
     def agent_fetch(c):
-        """Agent 用：一条 GET 拿到正文；format=json|text|base64。"""
+        """Agent 用：一条 GET 拿到正文；format=json|text|base64。
+
+        状态码语义（这条曾让大量集成方误判）：
+          · **链路通了**（拿到了一个 HTTP 响应）→ HTTP 200。
+            目标站自己回 4xx/5xx 也属于「取到了」——真正的上游状态码放在
+            body 的 status 字段里，同时用 failure_kind=upstream_status 标明
+            「是网站拒绝了我，不是代理坏了」。
+          · **链路没通**（DNS 失败、连接不通、超时、被 SSRF 拦）→ HTTP 502，
+            body 里 failure_kind=proxy_failure。
+
+        这两类失败必须分开：以前 Facebook 对非浏览器 UA 回 400（正文 1557 字节）
+        被包装成 502「代理失败」，调用方无法区分「网站拒绝了我」与「代理挂了」，
+        于是重试策略全被带偏——该换节点的重试，该改 UA 的改 UA，分不出来。
+
+        另外取数只做一次：以前 JSON 分支会再 fetch 一遍（第二次的 ok 口径
+        与第一次不同），于是同一请求出现「第一次拿到内容、第二次说失败」。
+        """
+        from core.concurrency import BUDGETS
         url = _url(c) or (c["query"].get("q") or "")
         if not url:
-            return json_res({"ok": False, "error": "缺少 url 参数"}, 400)
+            return json_res({"ok": False, "error": "缺少 url 参数",
+                             "failure_kind": "bad_request"}, 400)
         if "://" not in url:
             url = "https://" + url
         fmt = (c["query"].get("format") or "json").lower()
-        r = web.fetch(url, max_bytes=int(c["query"].get("max_bytes") or 2 * 1024 * 1024))
+
+        # 配额：拿不到槽位就是超限，直接拒（不排队——排着会让调用方以为卡住）
+        slot = BUDGETS("fetch").try_slot(2.0)
+        if slot is None:
+            return json_res(
+                {"ok": False, "error": "取数并发已满，请稍后重试",
+                 "failure_kind": "rate_limited",
+                 "limit": BUDGETS("fetch").stats().get("limit")},
+                429, headers=[("Retry-After", "2"),
+                             ("X-Relay-Result", "rate-limited")])
+        try:
+            r = web.fetch(url, max_bytes=int(c["query"].get("max_bytes") or 2 * 1024 * 1024))
+        finally:
+            slot.release()
+
+        # 链路通了没有：拿到 HTTP 响应就算通了（哪怕上游回了 400/500）
+        got = bool(r.ok)
+        result_header = (f"upstream-{r.status}" if got else
+                         (r.failure_kind or "proxy-failure"))
+        extra_headers = [("X-Relay-Result", result_header)]
+        if r.final_url and r.final_url != url:
+            extra_headers.append(("X-Relay-Final-URL", r.final_url[:400]))
+        if r.redirected:
+            extra_headers.append(("X-Relay-Redirected", "1"))
+
         if fmt == "text":
-            if not r.ok:
-                return Response(r.error.encode("utf-8"), 502, "text/plain; charset=utf-8")
-            return Response(r.body, 200, r.content_type or "text/plain; charset=utf-8")
+            if not got:
+                return Response((r.error or "取数失败").encode("utf-8"), 502,
+                                "text/plain; charset=utf-8", extra_headers)
+            return Response(r.body, 200, r.content_type or "text/plain; charset=utf-8",
+                            extra_headers)
         if fmt == "base64":
-            payload = {"ok": r.ok, "status": r.status, "content_type": r.content_type,
-                       "error": r.error,
-                       "base64": base64.b64encode(r.body).decode("ascii") if r.ok else ""}
-            return json_res(payload, 200 if r.ok else 502)
-        payload = web.fetch_text(url)
-        return json_res(payload, 200 if r.ok else 502)
+            payload = {"ok": got, "upstream_ok": r.upstream_ok, "status": r.status,
+                       "content_type": r.content_type, "error": r.error,
+                       "failure_kind": r.failure_kind,
+                       "redirected": r.redirected,
+                       "final_url": r.final_url or url,
+                       "base64": base64.b64encode(r.body).decode("ascii") if got else ""}
+            return json_res(payload, 200 if got else 502, headers=extra_headers)
+
+        payload = {
+            "ok": got,
+            "upstream_ok": r.upstream_ok,
+            "url": url,
+            "status": r.status,
+            "content_type": r.content_type,
+            "bytes": len(r.body),
+            "redirected": r.redirected,
+            "final_url": r.final_url or url,
+        }
+        if r.failure_kind:
+            payload["failure_kind"] = r.failure_kind
+        if r.redirected:
+            payload["hops"] = r.hops
+        if r.error:
+            payload["error"] = r.error
+        if got:
+            payload["text"] = (r.text if len(r.body) <= 512 * 1024
+                               else r.text[:512 * 1024])
+            payload["truncated"] = len(r.body) > 512 * 1024
+            if not r.body:
+                payload["empty"] = True
+        return json_res(payload, 200 if got else 502, headers=extra_headers)
 
     # ---------- 出口体检：经当前出口逐个站点实测（给"到底能不能用"一个答案）----------
     def egress_check(args, c):

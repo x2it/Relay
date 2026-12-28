@@ -124,29 +124,35 @@ def access_query() -> Dict[str, str]:
 def credential_query(app=None, extra: Optional[Iterable] = None) -> str:
     """拼出「这台部署在对方环境里也能用」的凭据查询串。
 
-    包含：
-    - 平台访问凭据（sharecode）：过网关那一层
-    - 应用凭据（token）：过 Relay 自己那一层，用订阅钥匙优先
-      （订阅钥匙是可轮换的对外钥匙，口令是控制台的，不该往外发）
+    三类凭据，职责不同，混在一起就会出「以为撤销了其实没撤销」的事：
 
-    返回形如 ``?sharecode=XX&token=YY``（已含前导 ?），无凭据时返回空串。
+    - ``sharecode``：平台网关的访问凭据。网关自己校验过，Relay 直接认。
+    - ``sub_key``：**对外供应钥匙**。可轮换，轮换后旧链接立即失效。
+      分发给第三方用的就是这把——所以它必须真的管用、也真的能被撤销。
+    - 控制台口令（``auth_token``）：高权限，只给本机/受信方，
+      **绝不进对外链接**（泄露等于交出控制台）。
+
+    返回形如 ``?sharecode=XX&sub_key=YY``（已含前导 ?），无凭据时返回空串。
     """
     q: Dict[str, str] = {}
     q.update(access_query())
     if app is not None:
         cfg = getattr(app, "settings", None) or {}
-        # 先看内存里的配置（桌面/控制台运行时是权威），再退回磁盘
-        token = str(cfg.get("sub_key") or "")
-        if not token:
+        # 对外供应钥匙优先：它才是「可撤销」的那把
+        sub_key = str(cfg.get("sub_key") or "")
+        if not sub_key:
             try:
                 from core import subserve
-                token = subserve.get_key_or_empty()
+                sub_key = subserve.get_key_or_empty()
             except Exception:
-                token = ""
-        if not token:
+                sub_key = ""
+        if sub_key:
+            q["sub_key"] = sub_key
+        else:
+            # 没有供应钥匙时才退回控制台口令——本机自用场景没有对外供应需求
             token = str(cfg.get("auth_token") or cfg.get("token") or "")
-        if token:
-            q["token"] = token
+            if token:
+                q["token"] = token
     if extra:
         for item in extra:
             if isinstance(item, (tuple, list)) and len(item) == 2:

@@ -64,13 +64,19 @@ def load_proxies() -> List[Dict]:
     return items
 
 
-def save_proxies(proxies: List[Dict]) -> None:
-    """落盘，但不允许"内存里的旧状态"把盘上更新的节点抹掉。
+def save_proxies(proxies: List[Dict], full: bool = True) -> None:
+    """落盘。
 
-    真实故障：界面一直在跑、内存里 0 个节点，另一个入口（导入/CLI/另一实例）
-    刚写进 35 个可用节点，界面下一次自动保存就把文件覆盖成 []，用户看到的是
-    "导入了但一会儿就没了、数字对不上"。这里写盘前先对一次盘：盘上有、内存里没有
-    的节点按原样补回来，只让内存里更新的状态覆盖同名节点。
+    full=True（默认）：``proxies`` 是**完整**的节点池，盘上多出来的节点
+    视为「已被删除」，不保留。
+
+    full=False：``proxies`` 只是**一部分**（例如只更新了某几个节点的状态），
+    盘上其余节点必须原样保留。
+
+    为什么要区分：以前靠「盘上比内存新」这个时间戳启发式来决定保不保留，
+    结果「加载 → 改其中几个 → 保存」这条极常见的路径会因为两者时间戳
+    相等而走成 full=True，把整个池子覆盖成那几个节点——
+    实测 35 个节点被 8 个子集覆盖成了 8 个，用户看到的就是「节点莫名变少」。
 
     并发：整段在 `_DB_LOCK` 里，且用 `fileio` 的唯一临时名原子替换，两个线程
     同时保存不会共用一个 `.tmp` 互相截断。
@@ -81,7 +87,11 @@ def save_proxies(proxies: List[Dict]) -> None:
         try:
             if os.path.exists(PROXY_DB):
                 mtime = os.path.getmtime(PROXY_DB)
-                if mtime > _DISK_STAMP["mtime"]:
+                # 需要保留盘上节点的情形有两种：
+                #   ① 显式声明这是子集更新（full=False）
+                #   ② 盘上比内存新（另一个入口刚写过）
+                stale_disk = mtime > _DISK_STAMP["mtime"]
+                if not full or stale_disk:
                     disk = fileio.read_json(PROXY_DB, [])
                     if isinstance(disk, list) and disk:
                         mine = {_node_key(p) for p in proxies if isinstance(p, dict)}
@@ -129,7 +139,27 @@ def update_proxy_status(proxy: Dict, alive: bool, latency_ms: int,
     proxy["latency_ms"] = latency_ms
     proxy["speed_kbps"] = round(speed_kbps, 1)
     proxy["last_check"] = _now()
+    # 验证三态跟着结论走：面板要能区分「没测过」「测过能用」「测过不行」，
+    # 只给一个 alive 布尔值的话，「首验失败就永久沉底」的节点
+    # 和「刚导入还没来得及测」的节点看起来一模一样。
+    proxy["verify_state"] = "verified" if alive else "failed"
     return proxy
+
+
+# 节点的三态（面板与 API 共用同一份口径）
+VERIFY_UNTESTED = "untested"     # 从没验过
+VERIFY_VERIFIED = "verified"     # 验过，可用
+VERIFY_FAILED = "failed"         # 验过，不可用
+
+
+def verify_state(proxy: Dict) -> str:
+    """这个节点属于「未验证 / 已验证可用 / 验证失败」哪一档。"""
+    if proxy.get("verify_state") in (VERIFY_UNTESTED, VERIFY_VERIFIED,
+                                     VERIFY_FAILED):
+        return proxy["verify_state"]
+    if not proxy.get("last_check"):
+        return VERIFY_UNTESTED
+    return VERIFY_VERIFIED if proxy.get("alive") else VERIFY_FAILED
 
 
 def _merge_default_sources(items: List[Dict]) -> List[Dict]:

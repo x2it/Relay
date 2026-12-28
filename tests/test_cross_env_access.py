@@ -51,13 +51,18 @@ def test_public_base_falls_back_to_request_host():
 
 
 def test_credential_query_carries_both_keys(cloud_env):
-    """两把钥匙都要有：平台那一层（sharecode）+ Relay 那一层（token）。"""
+    """两类凭据都要有：平台那一层（sharecode）+ 对外供应钥匙（sub_key）。
+
+    对外供应钥匙用独立参数名 sub_key=，与控制台口令 token= 分开——
+    这样「轮换供应钥匙」才真的等于撤销对外链接，而控制台口令不必外发。
+    """
     from console import publicurl
     app = _app()
     try:
         q = publicurl.credential_query(app)
         assert "sharecode=SHARE123" in q, "缺平台访问凭据"
-        assert "token=SUB-KEY" in q, "缺应用凭据（应用订阅钥匙优先于控制台口令）"
+        assert "sub_key=SUB-KEY" in q, f"缺对外供应钥匙：{q}"
+        assert "token=" not in q, f"控制台口令不该出现在对外链接里：{q}"
     finally:
         app.dispose()
 
@@ -80,12 +85,17 @@ def test_mcp_config_has_reachable_address_not_loopback(cloud_env):
         r = app.handle("GET", "/api/mcp/config", {}, b"", hdr, peer="203.0.113.9")
         assert r.status == 200, r.body[:200]
         d = json.loads(r.body)
-        args = d["config"]["mcpServers"]["relay"]["args"]
-        api = args[args.index("--api") + 1]
+        # 主配置是 HTTP 直连（外部 Agent 零依赖接入，不需要跑本地进程）
+        api = d["config"]["mcpServers"]["relay"]["url"]
         assert api.startswith("https://relay.app.workbuddy.host"), f"地址不可达：{api}"
         assert "127.0.0.1" not in api, f"配置里仍是回环地址：{api}"
         assert "sharecode=SHARE123" in api, f"缺平台凭据：{api}"
-        assert "token=" in api, f"缺应用凭据：{api}"
+        assert "sub_key=SUB-KEY" in api, f"缺对外供应钥匙：{api}"
+        # stdio 备选也要带凭据
+        largs = d["config"]["mcpServers"]["relay-local"]["args"]
+        lbase = largs[largs.index("--api") + 1]
+        assert "sharecode=SHARE123" in lbase and "sub_key=" in lbase, \
+            f"stdio 备选缺凭据：{lbase}"
     finally:
         app.dispose()
 
@@ -185,8 +195,10 @@ def test_generated_urls_have_path_before_query(cloud_env):
         urls = []
         r = app.handle("GET", "/api/mcp/config", {}, b"", hdr, peer="203.0.113.9")
         d = json.loads(r.body)
-        args = d["config"]["mcpServers"]["relay"]["args"]
-        urls.append(args[args.index("--api") + 1])
+        # MCP 主配置现在是 HTTP 直连（url 字段）；stdio 备选在 relay-local 里
+        urls.append(d["config"]["mcpServers"]["relay"]["url"])
+        local_args = d["config"]["mcpServers"]["relay-local"]["args"]
+        urls.append(local_args[local_args.index("--api") + 1])
         r2 = app.handle("GET", "/api/webproxy/presets", {}, b"", hdr, peer="203.0.113.9")
         p2 = json.loads(r2.body)
         urls += [p2["pac"], p2["go"]]

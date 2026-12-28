@@ -96,7 +96,8 @@ def test_selftest_reuses_egress_targets():
 
 def test_sites_are_unique_and_complete():
     names = [s for s, _ in egress.SITES]
-    assert names == ["google", "youtube", "facebook", "github"]
+    assert names == ["google", "youtube", "facebook", "github",
+                     "twitter", "x", "wikipedia"]
     assert len(set(names)) == len(names)
     assert all(u.startswith("https://") for _, u in egress.SITES)
 
@@ -208,8 +209,13 @@ def test_error_text_is_human_readable(monkeypatch):
     assert "连不上本地代理" in r.error
 
 
-def test_web_route_409_when_proxy_not_running():
-    """桌面端挂了控制台但没启动代理时，必须 409，不能拿死地址跑出一串假失败。"""
+def test_web_route_409_when_no_exit_at_all():
+    """既没有本地代理、也没有可用节点时，必须 409。
+
+    不能拿死地址跑出一串假失败——那会让用户以为出口坏了，
+    而真相是「压根没有出口可测」。演示模式不算出口：
+    那些节点是假的（IP 形如 10.x.x.x），拿它们自检会「测出假结果」。
+    """
     from console.api import build_default_app
 
     class Idle:
@@ -218,9 +224,11 @@ def test_web_route_409_when_proxy_not_running():
         _running = False
 
     app = build_default_app(demo=True, proxy_server=Idle())
-    res = app.handle("POST", "/api/v1/egress", {})
-    assert res.status == 409
-    app.dispose()
+    try:
+        res = app.handle("POST", "/api/v1/egress", {})
+        assert res.status == 409, f"无出口时应 409，却返回 {res.status}"
+    finally:
+        app.dispose()
 
 
 def test_explain_maps_proxy_status():

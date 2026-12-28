@@ -42,6 +42,9 @@ class LinkSelfTest(
             "youtube" to "https://www.youtube.com/",
             "facebook" to "https://www.facebook.com/",
             "github" to "https://github.com/",
+            "twitter" to "https://twitter.com/",
+            "x" to "https://x.com/",
+            "wikipedia" to "https://www.wikipedia.org/",
         )
 
         /** 判定「页面真的打开了」的最小字节数，与桌面 MIN_BYTES 同量级。 */

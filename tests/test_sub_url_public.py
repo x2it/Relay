@@ -133,12 +133,12 @@ def test_non_default_https_port_is_kept_in_link(monkeypatch):
     import json
     monkeypatch.delenv("RELAY_CLOUD_PUBLIC_HOST", raising=False)
     monkeypatch.setenv("RELAY_DATA_DIR", "/tmp/relay-sub-port-test")
+    monkeypatch.setenv("RELAY_PUBLIC_ACCESS_QUERY", "sharecode=SHARE123")
     app = _app()
     try:
         hdrs = {"host": f"{PUBLIC_HOST}:8443", "x-forwarded-proto": "https",
                 "x-wb-share-code": "SHARE123"}
-        r = app.handle("GET", "/api/sub/share", {}, b"", hdrs,
-                       peer="203.0.113.9")
+        r = app.handle("GET", "/api/sub/share", {}, b"", hdrs, peer="203.0.113.9")
         assert r.status == 200, f"HTTP {r.status}：{r.body[:200]}"
         urls = json.loads(r.body)["urls"]
         assert urls
@@ -154,7 +154,6 @@ def test_non_default_https_port_is_kept_in_link(monkeypatch):
 def test_endpoint_keeps_non_default_https_port(cloud_env):
     """SubsService.endpoint 也不能把非默认端口砍成 443。"""
     from console.plugins.subscription import SubsService
-
     app = _app()
     try:
         svc = SubsService(app.pool, lambda: app.settings, app)

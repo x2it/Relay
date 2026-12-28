@@ -293,8 +293,15 @@ def _check_via_engine(proxy: Dict, timeout: int = CHECK_TIMEOUT) -> Optional[Dic
                     ok = False
                     latency = 0
                 if ok:
-                    # 测速必须在引擎还活着的时候做：内核一停，那条 SOCKS 端口就没了。
-                    speed, used = curlprobe.speed_kbps(st.socks, timeout=budget)
+                    # 测速必须与探测走同一条链路（同一个内核 socks 口）。
+                    # 以前这里走的是内置协议栈——那条路不认识 REALITY，
+                    # 会把「连不上」记成一个漂亮的数字：面板上出现过
+                    # 「不可用」与「153KB/s」并存的自相矛盾。
+                    host, _, port = str(st.socks).rpartition(":")
+                    from core import speedtest
+                    speed = speedtest.measure_via_socks(
+                        (host, int(port)), want_bytes=SPEED_SAMPLE_BYTES,
+                        timeout=max(budget, 8.0))
                     if speed <= 0:
                         # 节点能用但没测到字节：留痕，否则整列「未测得」无从判断
                         # 是节点太慢、下载源被挡，还是测速链路自己坏了。
@@ -481,7 +488,7 @@ def check_one(proxy: Dict, test_url: str = CHECK_TEST_URL,
 
 def _measure_batch_speeds(nodes: List[Dict], cancel=None,
                           workers: int = 8) -> None:
-    """给批量探测通过的加密节点补测速。
+    """给批量探测通过的加密节点补测速，并记录真实出口 IP。
 
     为什么必须单独补：批量路径（BatchProber）只探延迟，不做下载测速。
     而订阅导出按「延迟 ≤ 门槛 且 速度 ≥ 门槛」双条件筛节点——速度值缺失时
@@ -489,6 +496,11 @@ def _measure_batch_speeds(nodes: List[Dict], cancel=None,
 
     测速比延迟探测慢得多（要真下载一段数据），所以放在延迟阶段之后单独跑，
     并发压到 8 以免把带宽和目标站压垮；每个节点只测一次，失败即记 0。
+
+    顺带记录出口 IP：节点名里标的「美国01」只是订阅方的命名，不是事实。
+    真正出去的是哪个 IP 才是事实——它决定这个节点能不能真的打开境外站。
+    同一份订阅里，出口可能随机落在境内段（那样 Google 必然 0%），
+    所以这个字段是「能不能用」的硬指标，不是装饰。
     """
     from core import speedtest
     from core.store import update_proxy_status
@@ -508,6 +520,15 @@ def _measure_batch_speeds(nodes: List[Dict], cancel=None,
         except Exception:  # noqa: BLE001 - 测速失败只是「没测得」，不是节点不可用
             kbps = 0.0
         p["speed_kbps"] = float(kbps or 0.0)
+        # 出口 IP 与归属：真实出去的是哪个地址，只有连上去问才知道。
+        # 节点名里的国家是订阅方的命名，不是事实——这个字段才是硬指标。
+        try:
+            from core import exit_geo
+            geo = exit_geo.lookup(p, timeout=12.0)
+        except Exception:  # noqa: BLE001
+            geo = None
+        if geo:
+            exit_geo.annotate(p, geo)
         try:
             update_proxy_status(p, bool(p.get("alive")),
                                 int(p.get("latency_ms") or 0),
@@ -520,9 +541,54 @@ def _measure_batch_speeds(nodes: List[Dict], cancel=None,
 
     # update_proxy_status 只改内存字典，落盘要显式调 save_proxies()——
     # 少了这一步，速度值停在内存里，订阅导出时读到的仍是磁盘上的 0。
+    #
+    # full=False：这里只更新了「部分节点」的状态（目标子集），
+    # 池子里其余节点必须原样保留。用 full=True 会把整个池子覆盖成这个子集
+    # ——实测 35 个节点被 8 个子集覆盖成了 8 个。
     try:
-        store.save_proxies(nodes)
+        store.save_proxies(nodes, full=False)
     except Exception:  # noqa: BLE001 - 存盘失败不该让整轮验证崩掉
+        pass
+
+
+def _attach_exit_geo(nodes: List[Dict], cancel=None,
+                     workers: int = 6) -> None:
+    """只补出口归属（不测速）——批量真实验证已经测过速度了。
+
+    归属与可测速分两步：测速要下载几百 KB（慢），归属只要一次小请求（快）。
+    先把「这个节点出去是哪个 IP、哪个国家」问清楚，
+    面板才能告诉用户「你标的是美国，实测出口在香港」。
+    """
+    from core import exit_geo
+    from core.store import update_proxy_status
+
+    targets = [p for p in nodes if p.get("alive")]
+    if not targets:
+        return
+
+    def _one(p):
+        if cancel and cancel():
+            return
+        try:
+            geo = exit_geo.lookup(p, timeout=12.0)
+        except Exception:  # noqa: BLE001
+            geo = None
+        if geo:
+            exit_geo.annotate(p, geo)
+        try:
+            update_proxy_status(p, bool(p.get("alive")),
+                                int(p.get("latency_ms") or 0),
+                                float(p.get("speed_kbps") or 0.0))
+        except Exception:  # noqa: BLE001
+            pass
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+        list(ex.map(_one, targets))
+
+    try:
+        exit_geo.mark_duplicate_exits(nodes)
+        store.save_proxies(nodes, full=False)
+    except Exception:  # noqa: BLE001
         pass
 
 
@@ -610,23 +676,35 @@ def check_batch(proxies: List[Dict],
         else:
             plain.append(p)
 
-    # 2a 加密协议：一个内核挂一批 outbound，Clash API 并发问延迟
+    # 2a 加密协议：一个内核挂一批 outbound，每个节点一个 socks 口，
+    #     逐个真的把目标站打开——与取数走的是同一条链路。
+    #
+    #     以前这里只问 Clash API 的延迟：那只是「内核报了个延迟」，
+    #     与取数链路（socks → 节点 → 目标站）不是同一次访问，
+    #     于是会出现「面板说不可用、面板又报了个漂亮速度」这种自相矛盾。
+    #     现在判据只有一条：这条节点能不能真的打开目标站并拿到正文。
     if enc and not _is_cancel():
         try:
             from core.batch_probe import BatchProber
             prober = BatchProber(chunk=300, concurrency=max(16, workers // 2))
 
-            def _on_batch(idx, delay):
-                if idx >= len(enc):
-                    return
+            def _on_verified(idx, r):
                 p = enc[idx]
-                if delay:
-                    _mark_alive(p, delay)
+                cert = r.get("cert") or ""
+                if cert:
+                    _mark_cert(p, cert, r.get("cert_detail") or "")
+                if r.get("ok") and cert != CERT_BAD:
+                    _mark_alive(p, int(r.get("latency") or 0))
+                    p["speed_kbps"] = float(r.get("speed") or 0.0)
+                    store.update_proxy_status(p, True, int(p.get("latency_ms") or 0),
+                                              p["speed_kbps"])
                 else:
                     _mark_dead(p)
                 _report(p)
 
-            prober.probe(enc, on_result=_on_batch, cancel=cancel_event)
+            prober.verify(enc, _on_verified, cancel=cancel_event,
+                          timeout=max(8.0, min(float(CHECK_TIMEOUT) + 4.0, 20.0)),
+                          want_bytes=SPEED_SAMPLE_BYTES)
         except Exception as exc:
             print(f"[check] 批量内核不可用，退回逐节点：{exc}")
             for p in enc:
@@ -639,12 +717,10 @@ def check_batch(proxies: List[Dict],
                     _mark_dead(p)
                 _report(p)
 
-        # 2a-2 批量路径只探延迟，不测速；订阅导出按「延迟 + 速度」双门槛筛，
-        # 没有速度值就整批被挡在外面，订阅永远是空的（用户侧表现为
-        # 「节点都可用，但订阅拉下来一个节点都没有」）。
-        # 这里对通过 TLS 的加密节点补一次真实下载测速。
+        # 2a-2 出口归属：问清楚「这条节点出去是哪个 IP、落在哪个国家」。
+        # 标注与实测不符的，面板要显式提示「地域存疑」。
         if not _is_cancel():
-            _measure_batch_speeds(enc, cancel=lambda: _is_cancel())
+            _attach_exit_geo(enc, cancel=lambda: _is_cancel())
 
     # 2b 明文协议：轻量 HTTP/SOCKS 探测，并发跑
     if plain and not _is_cancel():

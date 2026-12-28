@@ -181,22 +181,27 @@ def apply(ctx, config):
         就连不上——PAC 里写着 127.0.0.1，浏览器会往自己的回环地址发请求，
         那里什么都没有。
 
-        所以优先用访问者此刻用的主机；本机访问时仍给 127.0.0.1。
+        端口只有一个来源：**本地代理的实际监听端口**（srv.port）。
+        不能拿设置里的 port/local_port 顶替——那两个是控制台的 HTTP 端口，
+        与代理端口无关。端口错了的表现极隐蔽：浏览器显示「已配置代理」，
+        但所有请求都发到一个没有代理在监听的端口，于是「配了却完全走不出去」。
         """
         srv = getattr(app, "proxy_server", None)
         host = getattr(srv, "host", "127.0.0.1") if srv else "127.0.0.1"
-        port = getattr(srv, "port", 8888) if srv else 8888
-        if host == "0.0.0.0":
+        # 代理的真实监听端口（本地代理跑在 8888，控制台在 8765，别混）
+        port = int(getattr(srv, "port", 0) or 0) if srv else 0
+        if not port:
+            port = int((app.settings or {}).get("proxy_port")
+                       or (app.settings or {}).get("local_proxy_port") or 8888)
+        if host in ("0.0.0.0", "::"):
             host = "127.0.0.1"
 
-        # 访问者在别的机器上：用他此刻用的主机（他显然连得上）
+        # 访问者在别的机器上：用他此刻用的主机（他显然连得上），端口不变
         req_host = str((_ctx or {}).get("host") or "")
         if req_host and not req_host.startswith("127.") and req_host != "localhost":
             host = req_host.split("://")[-1].split("/")[0]
             if host.count(":") == 1:
                 host = host.rsplit(":", 1)[0]
-            port = int((app.settings or {}).get("port")
-                       or (app.settings or {}).get("local_port") or port)
 
         return {"pac": core_web.pac_script(host, port), "host": host, "port": port}
 

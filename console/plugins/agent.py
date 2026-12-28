@@ -22,6 +22,55 @@ from core import webproxy as core_web
 SCHEMA = "relay.api.v1"
 
 
+def _sharecode_scope(app) -> str:
+    """平台凭据（sharecode）当前的作用域：console（默认）或 read（只读分享码）。"""
+    try:
+        return str((getattr(app, "settings", None) or {}).get("sharecode_scope")
+                   or "console").lower()
+    except Exception:  # noqa: BLE001
+        return "console"
+
+
+def _caller_scope(c, app) -> str:
+    """这次请求拿到的是哪一档权限（admin / supply / guest）。"""
+    try:
+        query = c.get("query") or {}
+        headers = c.get("headers") or {}
+        settings = getattr(app, "settings", None) or {}
+        import hmac
+        token = str(settings.get("token") or "")
+        sub_key = str(settings.get("sub_key") or "")
+        plat = os.environ.get("RELAY_PUBLIC_ACCESS_QUERY", "").strip()
+        plat_val = ""
+        for part in plat.lstrip("?&").split("&"):
+            if "=" in part:
+                k, _, v = part.partition("=")
+                if k.strip() == "sharecode":
+                    plat_val = v.strip()
+        qtoken = str(query.get("token") or "")
+        qsub = str(query.get("sub_key") or "")
+        bearer = str(headers.get("authorization") or "").removeprefix("Bearer ").strip()
+        # 平台凭据有两个来源：查询串与 x-wb-share-code 头。
+        # 发布平台网关会**把查询串里的 sharecode 剥掉**、只把校验过的值放进头里
+        # （实测：?sharecode=... 到达服务端时已被移除），所以两处都要认，
+        # 否则接口会回报「你是 guest」——明明刚用 sharecode 访问成功。
+        qplat = str(query.get("sharecode") or "")
+        hplat = str(headers.get("x-wb-share-code") or "").strip()
+        plat_cands = [x for x in (qplat, hplat) if x]
+        if token and hmac.compare_digest(qtoken or bearer, token):
+            return "admin"
+        if sub_key and (hmac.compare_digest(qsub, sub_key)
+                        or hmac.compare_digest(qtoken, sub_key)):
+            return "supply"
+        if plat_val:
+            for cand in plat_cands:
+                if hmac.compare_digest(cand, plat_val):
+                    return "read" if _sharecode_scope(app) == "read" else "admin"
+        return "guest"
+    except Exception:  # noqa: BLE001
+        return "guest"
+
+
 def _data_dir(app) -> str:
     from config import DATA_DIR
     return DATA_DIR
@@ -86,6 +135,23 @@ def apply(ctx, config):
                 "mcp": "/api/mcp/config",
             },
             "counts": pool.stats(),
+            # 凭据语义：调用方得知道自己拿的是哪一把钥匙、能做什么。
+            # 以前这件事只存在于文档里，接口不报，调用方只能猜——
+            # 于是「轮换了供应钥匙但旧链接照样能用」这种事谁都说不清。
+            "auth": {
+                "tiers": [
+                    {"name": "sharecode", "scope": _sharecode_scope(app),
+                     "revocable": False,
+                     "note": "平台网关门票；网关放行后 Relay 也放行控制台"
+                             + ("（当前为只读分享码）" if _sharecode_scope(app) == "read" else "")},
+                    {"name": "sub_key", "scope": "supply", "revocable": True,
+                     "note": "对外供应钥匙：取数 / MCP / 订阅 / 出口体检；管不了管理操作"},
+                    {"name": "token", "scope": "admin", "revocable": True,
+                     "note": "控制台口令：删节点、改设置、导入、触发验证、轮换供应钥匙"},
+                ],
+                "your_scope": _caller_scope(c, app),
+                "hint": "带了不对的凭据会被直接拒绝（403），不会被别的凭据盖过去",
+            },
             "generated_at": int(time.time()),
         }
         body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
@@ -153,22 +219,40 @@ def apply(ctx, config):
         # 跨机器：走公网地址，并带上全部需要的凭据
         remote = publicurl.public_base(c) + publicurl.credential_query(app)
         # 两者都给出，由使用者挑：同机用 local，异机用 remote
+        # 远程 HTTP 传输：外部 Agent 填一个 URL 就能接，不需要装 relayctl、
+        # 不需要跑任何进程、cwd 指向的目录在对方机器上不存在也不影响。
+        from core import mcp_http
+        mcp_url = f"{publicurl.public_base(c).rstrip('/')}{mcp_http.MCP_PATH}"
+        # 凭据要落在 URL 上：多数 MCP 客户端不支持自定义 Authorization 头
+        cred = publicurl.credential_query(app)
+        if cred:
+            mcp_url += ("&" if "?" in mcp_url else "?") + cred.lstrip("?&")
+
         cfg = {
             "mcpServers": {
+                # 首选：HTTP 直连（零依赖，跨机器可用）
                 "relay": {
-                    "command": "python",
-                    "args": ["-m", "relayctl", "mcp", "--api", remote],
-                    "cwd": repo,
-                }
+                    "url": mcp_url,
+                    "transport": "streamable-http",
+                },
             }
+        }
+        # 备选：本机 stdio（要求对方能跑 Python，且有仓库目录）
+        cfg["mcpServers"]["relay-local"] = {
+            "command": "python",
+            "args": ["-m", "relayctl", "mcp", "--api", remote],
+            "cwd": repo,
         }
         return json_res({
             "config": cfg,
             "tools": ["relay_fetch", "relay_nodes", "relay_status", "relay_subscription"],
             "local_api": local,
             "remote_api": remote,
+            "mcp_url": mcp_url,
             "note": (
-                "把 config 整段贴进 Claude Desktop / Cursor 的 MCP 配置即可。"
+                "把 config 整段贴进 Claude Desktop / Cursor / WorkBuddy 的 MCP 配置即可。"
+                "默认走 HTTP 直连（不需要装任何东西、不需要跑进程）；"
+                "relay-local 是同机 stdio 备选。"
                 "地址已带上访问凭据，换到别的机器/别的 Agent 运行时也能连；"
                 "凭据失效时用「分发 → 对外供应」轮换钥匙后重新复制。"
             ),
@@ -304,6 +388,38 @@ def apply(ctx, config):
     ctx.effect(lambda: router.add("GET", "/api/v1/openapi.json", openapi), lambda off: off())
     ctx.effect(lambda: router.add("GET", "/api/skill", skill), lambda off: off())
     ctx.effect(lambda: router.add("GET", "/api/mcp/config", mcp_config), lambda off: off())
+
+    # ---- MCP over HTTP：外部 Agent 零依赖接入 ----
+    # 只有 stdio 传输时，客户端必须能在自己机器上跑 relayctl 进程；
+    # 部署在服务器上的 Relay 就没法让外部 Agent 直连。挂上 HTTP 传输后，
+    # Claude Desktop / Cursor / WorkBuddy 填一个 URL 就能用。
+    def _mcp_post(c):
+        from core import mcp_http
+        res = mcp_http.handle_mcp_request(c.get("body") or b"", c.get("query") or {},
+                                          c.get("headers") or {}, app=app)
+        if res is None:
+            return Response(b"", 202, "application/json; charset=utf-8")
+        status, ctype, payload, extra = res
+        return Response(payload, status, ctype, list(extra or []))
+
+    def _mcp_get(c):
+        """SSE 流：MCP 客户端连上来后，服务端用它推心跳与主动消息。"""
+        from core import mcp_http
+        # Streamable HTTP 允许客户端只发 POST；这里给一个最小可用的 SSE，
+        # 让客户端的「建流」这一步也能成功，而不是 404。
+        body = (b"event: endpoint\ndata: /mcp\n\n"
+                b": ping\n\n")
+        return Response(body, 200, "text/event-stream; charset=utf-8",
+                        [("Cache-Control", "no-cache"),
+                         ("X-MCP-Path", mcp_http.MCP_PATH)])
+
+    def _mcp_delete(c):
+        return Response(b"", 204, "application/json; charset=utf-8")
+
+    ctx.effect(lambda: router.add("POST", "/mcp", _mcp_post), lambda off: off())
+    ctx.effect(lambda: router.add("GET", "/mcp", _mcp_get), lambda off: off())
+    ctx.effect(lambda: router.add("DELETE", "/mcp", _mcp_delete), lambda off: off())
+    ctx.effect(lambda: router.add("POST", "/mcp/sse", _mcp_post), lambda off: off())
 
     ctx.set_service("identity", {"ensure": _identity, "module": ident,
                                  "webproxy": core_web})

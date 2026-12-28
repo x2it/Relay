@@ -539,7 +539,14 @@ function renderNodes() {
           <div class="node-sub">${p.last_check ? esc(p.last_check) : '未测速'}${p.source ? ' · ' + esc(p.source) : ''}</div>
         </td>
         <td data-label="协议"><span class="badge">${esc((p.protocol || '').toUpperCase())}</span></td>
-        <td data-label="国家">${esc(p.country || '—')}</td>
+        <td data-label="出口"><div class="cell-body">
+          <span class="exit-line">
+            ${p.exit_country_name ? esc(p.exit_country_name) : esc(p.country || '—')}
+            ${p.geo_mismatch ? '<span class="badge warn" title="订阅标注与实测出口不一致">存疑</span>' : ''}
+            ${p.exit_dup && p.exit_dup_count > 1 ? `<span class="badge" title="同一出口 IP 上挂了 ${p.exit_dup_count} 个节点">同出口×${p.exit_dup_count}</span>` : ''}
+          </span>
+          ${p.exit_ip ? `<div class="node-sub mono">${esc(p.exit_ip)}</div>` : ''}
+        </div></td>
         <td class="num" data-label="延迟"><span class="pill ${latClass(p.latency_ms)}"><i class="d"></i>${fmtMs(p.latency_ms)}</span></td>
         <td class="num" data-label="速度">${fmtSpeed(p.speed_kbps)}</td>
         <td data-label="评分">
@@ -551,8 +558,9 @@ function renderNodes() {
         <td data-label="状态">
           ${state.nodes.locked === p.id
             ? '<span class="badge ok">已锁定</span>'
-            : !p.last_check ? '<span class="badge">未检测</span>'
+            : p.verify_state === 'untested' ? '<span class="badge">未检测</span>'
             : p.cert === 'bad' ? '<span class="badge bad">证书异常</span>'
+            : p.verify_state === 'failed' ? '<span class="badge bad">不可用</span>'
             : p.https_ok ? '<span class="badge ok">HTTPS</span>'
             : p.alive ? '<span class="badge warn">仅 HTTP</span>'
             : '<span class="badge bad">不可用</span>'}
@@ -1049,12 +1057,18 @@ async function openDrawer(id) {
   $('#drawerBody').innerHTML = `
     <div class="kv"><span class="k">地址</span><span class="v">${esc(p.ip)}:${p.port}</span></div>
     <div class="kv"><span class="k">协议</span><span class="v">${esc(p.protocol)}</span></div>
-    <div class="kv"><span class="k">国家</span><span class="v">${esc(p.country || '—')}</span></div>
+    <div class="kv"><span class="k">订阅标注</span><span class="v">${esc(p.country || '—')}</span></div>
+    <div class="kv"><span class="k">实测出口</span><span class="v">${p.exit_country_name ? esc(p.exit_country_name) : '未核验'}${p.geo_mismatch ? ' <span class="badge warn">地域存疑</span>' : ''}</span></div>
+    <div class="kv"><span class="k">出口 IP</span><span class="v mono">${esc(p.exit_ip || '未核验')}</span></div>
+    ${p.exit_org ? `<div class="kv"><span class="k">出口运营商</span><span class="v">${esc(p.exit_org)}</span></div>` : ''}
+    ${p.exit_asn ? `<div class="kv"><span class="k">出口 ASN</span><span class="v mono">${esc(p.exit_asn)}</span></div>` : ''}
+    ${p.exit_dup && p.exit_dup_count > 1 ? `<div class="kv"><span class="k">同出口节点</span><span class="v">${p.exit_dup_count} 个（同一出口 IP）</span></div>` : ''}
     <div class="kv"><span class="k">延迟</span><span class="v">${fmtMs(p.latency_ms)}</span></div>
     <div class="kv"><span class="k">速度</span><span class="v">${fmtSpeed(p.speed_kbps)}</span></div>
     <div class="kv"><span class="k">评分</span><span class="v">${p.score}</span></div>
     <div class="kv"><span class="k">HTTPS</span><span class="v">${p.https_ok ? '可用' : '不可用'}</span></div>
     <div class="kv"><span class="k">来源</span><span class="v">${esc(p.source || '—')}</span></div>
+    <div class="kv"><span class="k">验证状态</span><span class="v">${p.verify_state === 'verified' ? '已验证可用' : p.verify_state === 'failed' ? '验证失败' : '未验证'}</span></div>
     <div class="kv"><span class="k">最近验证</span><span class="v">${esc(p.last_check || '未验证')}</span></div>
     <div style="display:flex;gap:8px;margin-top:6px">
       <button class="btn ghost sm" id="drawerLock">${state.nodes.locked === p.id ? '解锁' : '锁定'}</button>
@@ -1163,6 +1177,19 @@ function bind() {
       pollTasks();
     } catch (e) { toast(e.message, 'bad'); }
     finally { b.disabled = false; }
+  };
+  // 重验失败：只测「验过但不行」的节点。
+  // 没有这个入口时，首验失败的节点会永久沉底——节点池其实波动很大
+  // （服务器临时下线、订阅换了端口），它们往往早就好了。
+  const brf = $('#btnRetryFailed');
+  if (brf) brf.onclick = async () => {
+    brf.disabled = true;
+    try {
+      const r = await api('/ui/api/nodes/check', { method: 'POST', body: { scope: 'failed' } });
+      toast(`已提交重验 ${r.targets || 0} 个失败节点`, 'ok');
+      pollTasks();
+    } catch (e) { toast(e.message, 'bad'); }
+    finally { brf.disabled = false; }
   };
 
   // 节点筛选

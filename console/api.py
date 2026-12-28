@@ -169,8 +169,15 @@ def etag_for(payload: bytes) -> str:
     return 'W/"%s"' % hashlib.sha1(payload).hexdigest()[:16]
 
 
-def json_res(obj: Any, status: int = 200) -> Response:
-    return Response(json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8"), status)
+def json_res(obj: Any, status: int = 200,
+             headers: Optional[List[Tuple[str, str]]] = None) -> Response:
+    """JSON 响应。
+
+    headers 可选：用于跨校验用的附加头（例如 X-Relay-Result，
+    让调用方能独立核对「这次到底取到了没」，不必只看 HTTP 码）。
+    """
+    return Response(json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8"),
+                    status, "application/json; charset=utf-8", headers)
 
 
 def text_res(body: str, status: int = 200,
@@ -518,6 +525,88 @@ def _is_loopback(peer: Optional[str]) -> bool:
     return p in ("127.0.0.1", "::1", "localhost") or p.startswith("127.")
 
 
+# ---------------------------------------------------------------- 凭据分层
+#
+# 三类凭据，职责必须分清。混在一起就会出现「以为撤销了其实没撤销」：
+#
+#   sharecode —— 平台网关的门票。网关自己校验，Relay 只做二次确认。
+#                它**不是**只读票：网关放行之后 Relay 也放行整个控制台
+#                （控制台 UI 就是靠它进的）。要把它降级成只读，
+#                把设置里的 sharecode_scope 设成 read。
+#   sub_key   —— 对外供应钥匙。只管「对外供应」这件事（取数 / MCP / 订阅 /
+#                出口体检），**不能碰管理操作**。可轮换，轮换后旧链接立即失效。
+#   token     —— 控制台口令。管理面（删节点 / 改设置 / 导入 / 触发验证 /
+#                轮换供应钥匙）只有它能过。可轮换。
+#
+# 作用域：supply（对外供应面）/ admin（管理面）
+SCOPE_SUPPLY = "supply"
+SCOPE_ADMIN = "admin"
+
+# 对外供应面：读数据、拿内容。供应钥匙与只读分享码都能用。
+_SUPPLY_EXACT = {
+    "/api/agent/fetch",
+    "/api/capabilities",
+    "/api/skill",
+    "/api/mcp/config",
+    "/api/openapi.json",
+    "/api/health",
+    "/api/v1/meta",
+    "/api/v1/capabilities",
+    "/api/v1/health",
+    "/api/v1/openapi.json",
+    "/api/webproxy/presets",
+    "/api/nodes",
+    "/api/state",
+    "/api/v1/federation/bundle",
+    "/api/v1/federation/peers",
+}
+_SUPPLY_PREFIX = (
+    "/api/v1/call/",
+    "/mcp",
+    "/go",
+    "/sub",
+    "/api/sub/formats",
+    "/api/sub/preview",
+    "/api/sub/url",
+    "/api/sub/qr",
+)
+# 管理面：改状态、删东西、动设置。供应钥匙一律拒绝。
+_ADMIN_EXACT = {
+    "/api/nodes/check",
+    "/api/nodes/delete",
+    "/api/nodes/lock",
+    "/api/nodes/snapshot",
+    "/api/import",
+    "/api/import/detect",
+    "/api/fetch",
+    "/api/sub/share",
+    "/api/settings",
+    "/api/plugins",
+    "/api/lan/share",
+    "/api/engine",
+    "/api/sources",
+}
+
+
+def path_scope(path: str, method: str = "GET") -> str:
+    """这个接口属于「对外供应面」还是「管理面」。"""
+    p = (path or "").rstrip("/") or "/"
+    m = (method or "GET").upper()
+    if p in _ADMIN_EXACT:
+        return SCOPE_ADMIN
+    if p in _SUPPLY_EXACT:
+        return SCOPE_SUPPLY
+    for pre in _SUPPLY_PREFIX:
+        if p.startswith(pre):
+            # 订阅的读接口是供应面；开启/关闭分享是管理面
+            if p.startswith("/api/sub/share"):
+                return SCOPE_ADMIN
+            if p.startswith("/api/sub/preview") and m not in ("GET", "HEAD"):
+                return SCOPE_SUPPLY
+            return SCOPE_SUPPLY
+    return SCOPE_ADMIN
+
+
 def _platform_credential() -> str:
     """部署层（发布平台）的访问凭据值。
 
@@ -553,6 +642,9 @@ class ConsoleApp:
         self.hooks = {"fetch": fetcher, "check": checker, "sources": sources}
         self.on_pool_change = on_pool_change
         self.started_at = time.time()
+        # 上一次鉴权失败的原因："" / invalid（凭据不对）/ scope（权限不够）/
+        # missing（没给凭据）。用来区分 401 与 403。
+        self._auth_denial = ""
         self._plugins: List[Any] = []
         self._manifests: Dict[str, Dict] = {}
 
@@ -594,41 +686,119 @@ class ConsoleApp:
         return {"ok": True, "enabled": False, "state": "unmounted"}
 
     # ---- 请求分发 ----
-    def _auth_ok(self, query: Dict[str, List[str]], headers: Dict[str, str],
-                 peer: Optional[str] = None) -> bool:
-        """配了 token 就校验；没配 token 只允许本机访问（见 server.serve 的绑定约束）。
+    def _auth_scope(self, query: Dict[str, List[str]], headers: Dict[str, str],
+                    peer: Optional[str], path: str = "", method: str = "GET"
+                    ) -> Optional[str]:
+        """校验凭据并返回作用域（None = 放行）。
 
-        凭据逐个独立比对，不能「先到先得」，发布平台网关会往请求里注入自己的
-        authorization 头，若把它当成用户凭据先占住，后面的平台凭据分支就永远走不到。
+        三条规则，缺一不可：
+
+        1. **显式给出的凭据必须有效**。带了 ?token= 却给错了，就该被拒——
+           以前「先到先得」的比对逻辑会让一把正确凭据把一把错误凭据盖过去，
+           于是「带错误 token 也 200」，调用方以为鉴权是开着的。
+           注意：通用的 Authorization 头不算「显式给出」——
+           发布平台网关会往请求里注入它自己的 authorization，
+           把它当用户凭据会让所有请求都被判成「给了错口令」。
+
+        2. **作用域**。供应钥匙（sub_key）只管对外供应；管理操作要控制台口令。
+           平台凭据（sharecode）默认等于控制台访问；把设置里的
+           sharecode_scope 改成 read，它就降级成真正的只读分享码。
+
+        3. **本机兜底**。127.0.0.1 只有这台机器上的人能连，不必再要口令。
         """
-        token = str(self.settings.get("token") or "")
-        if not token:
-            return True
         import hmac
 
-        # 平台网关已校验过的访问凭据：与本机 token 等价，不再重复设卡。
-        # 这样从分享链接打开的人不会被要求再输一个他看不到的口令。
-        # 凭据有两个来源，都要认：
-        #   ① 查询串 ?sharecode=xxx，直连部署时用
-        #   ② 请求头 x-wb-share-code，发布平台网关会剥离查询串，
-        #      只把已校验过的凭据放进这个头（实测 query 会被清空）
+        token = str(self.settings.get("token") or "")
+        sub_key = str((self.settings or {}).get("sub_key") or "")
         plat = _platform_credential()
-        if plat:
-            for cand in ((query.get("sharecode") or [""])[0],
-                         headers.get("x-wb-share-code", "").strip()):
-                if cand and hmac.compare_digest(cand, plat):
+        self._auth_denial = ""      # 每次判定都从零开始，别把上次的结论带过来
+
+        # ---- 收集显式给出的凭据 ----
+        q = {k: (v[0] if isinstance(v, (list, tuple)) else v) or ""
+             for k, v in (query or {}).items()}
+        token_cands = [q.get("token", ""), str(headers.get("x-relay-token") or "").strip()]
+        sub_cands = [q.get("sub_key", ""), str(headers.get("x-relay-sub-key") or "").strip()]
+        plat_cands = [q.get("sharecode", ""),
+                      str(headers.get("x-wb-share-code") or "").strip()]
+
+        def _match(cands, want: str) -> bool:
+            if not want:
+                return False
+            for c in cands:
+                if c and hmac.compare_digest(str(c), want):
                     return True
+            return False
 
-        for cand in ((query.get("token") or [""])[0],
-                     headers.get("x-relay-token", "").strip(),
-                     headers.get("authorization", "").removeprefix("Bearer ").strip()):
-            if cand and hmac.compare_digest(cand, token):
-                return True
+        token_ok = _match(token_cands, token)
+        sub_ok = _match(sub_cands, sub_key)
+        # ?token= 这一个参数历史上既被当口令、也被当供应钥匙用过（MCP 配置就是
+        # 这么发的），两种都认，但认哪一种决定作用域：口令=管理，供应钥匙=供应。
+        token_is_sub = (not token_ok) and bool(sub_key) and _match(token_cands, sub_key)
+        plat_ok = bool(plat) and _match(plat_cands, plat)
+        # Authorization: Bearer 也算口令（软凭据：给了但不对，不单独拒）
+        bearer = str(headers.get("authorization") or "").removeprefix("Bearer ").strip()
+        if bearer and token and hmac.compare_digest(bearer, token):
+            token_ok = True
+        elif bearer and sub_key and hmac.compare_digest(bearer, sub_key):
+            sub_ok = True
 
-        # 本机自己开的控制台不需要口令：127.0.0.1 只有这台机器上的人能连，
-        # 之前一律要口令，用户开了「手机访问」后连自己的控制台都被拦在
-        # 一个猜口令的弹窗外面（口令存在设置里，界面上根本没处看）。
-        return _is_loopback(peer)
+        # ---- 规则 1：显式给出但无效的凭据 = 直接拒绝 ----
+        # 「带错误 token 也 200」就是这么来的：以前逐个独立比对，
+        # 一把正确凭据把一把错误凭据盖过去了。调用方以为鉴权是开着的。
+        # 注意：通用的 Authorization 头不算「显式给出」——
+        # 发布平台网关会往请求里注入它自己的 authorization。
+        for cands, want, label in ((token_cands, token, "token"),
+                                   (sub_cands, sub_key, "sub_key")):
+            if not want:
+                continue
+            for c in cands:
+                if not c:
+                    continue
+                if label == "token" and sub_key and hmac.compare_digest(str(c), sub_key):
+                    continue          # ?token=<供应钥匙>：认，但只给供应作用域
+                if not hmac.compare_digest(str(c), want):
+                    # 给了凭据但不对 → 403（Forbidden：有身份，没通过）
+                    # 而不是 401（Unauthorized：根本没给身份）。
+                    # 这个区分对调用方有用：401 = 该补凭据，403 = 该换凭据。
+                    self._auth_denial = "invalid"
+                    return None
+
+        need = path_scope(path, method)
+        if token_ok:
+            self._auth_denial = ""
+            return SCOPE_ADMIN
+        if sub_ok or token_is_sub:
+            # 供应钥匙只能用在对外供应面
+            if need != SCOPE_SUPPLY:
+                self._auth_denial = "scope"
+                return None
+            self._auth_denial = ""
+            return SCOPE_SUPPLY
+        if plat_ok:
+            # 平台凭据默认等于控制台访问；read 模式下降级成只读分享码
+            scope = str((self.settings or {}).get("sharecode_scope") or "console").lower()
+            if scope == "read":
+                if need != SCOPE_SUPPLY:
+                    self._auth_denial = "scope"
+                    return None
+                self._auth_denial = ""
+                return SCOPE_SUPPLY
+            self._auth_denial = ""
+            return SCOPE_ADMIN
+        if not token and not sub_key and not plat:
+            self._auth_denial = ""
+            return SCOPE_ADMIN      # 没配口令 = 不设卡（单机构建）
+        if _is_loopback(peer):
+            self._auth_denial = ""
+            return SCOPE_ADMIN
+        self._auth_denial = "missing"
+        return None
+
+    def _auth_ok(self, query: Dict[str, List[str]], headers: Dict[str, str],
+                 peer: Optional[str] = None, path: str = "",
+                 method: str = "GET") -> bool:
+        """配了 token 就校验；没配 token 只允许本机访问（见 server.serve 的绑定约束）。"""
+        return self._auth_scope(query, headers, peer, path, method) is not None
 
     def handle(self, method: str, path: str, query: Dict[str, List[str]],
                body: bytes = b"", headers: Optional[Dict[str, str]] = None,
@@ -651,9 +821,25 @@ class ConsoleApp:
         # 前端一律使用 /ui/...，此处剥离前缀后路由到同一份静态资源与能力接口。
         while path.startswith("/ui/"):
             path = path[3:] or "/"
-        if path.startswith("/api/") and not self._auth_ok(query, headers, peer):
+        if path.startswith("/api/") and not self._auth_ok(query, headers, peer, path, method):
+            # 给了凭据但不对 / 权限不够 → 403；根本没给 → 401。
+            # 调用方据此知道该「换凭据」还是「补凭据」。
+            if self._auth_denial in ("invalid", "scope"):
+                return json_res({"error": "forbidden",
+                                 "detail": "凭据无效或权限不足",
+                                 "hint": "带上 ?token= 或 Authorization: Bearer <token>"}, 403)
             return json_res({"error": "unauthorized",
                              "hint": "带上 ?token= 或 Authorization: Bearer <token>"}, 401)
+        # MCP 是给外部 Agent 用的接口面，同样要过凭据：
+        # 之前只有 /api/ 受保护，/mcp 裸奔（里面的工具调用倒是会失败，
+        # 但那表现为「调用报错」而不是「没权限」，容易让人以为是工具坏了）。
+        if (path == "/mcp" or path.startswith("/mcp/")) \
+                and not self._auth_ok(query, headers, peer, path, method):
+            if self._auth_denial in ("invalid", "scope"):
+                return json_res({"error": "forbidden",
+                                 "hint": "带上 ?sharecode= / ?sub_key= 或 Authorization 头"}, 403)
+            return json_res({"error": "unauthorized",
+                             "hint": "带上 ?sharecode= / ?sub_key= 或 Authorization 头"}, 401)
         hit = self.router.match(method, path)
         if hit is None and path.startswith("/api/"):
             return json_res({"error": "not_found", "path": path}, 404)
