@@ -38,8 +38,8 @@
 
 | 目标 | 平台 | 源码位置 | 版本 |
 |------|------|----------|------|
-| Relay Desktop | Windows 桌面 | 根目录（`main.py`） | v3.12.17 |
-| Relay Android | Android | `android/` | v3.12.17（versionCode 86） |
+| Relay Desktop | Windows 桌面 | 根目录（`main.py`） | v3.13.0 |
+| Relay Android | Android | `android/` | v3.13.0（versionCode 87） |
 | Relay Console | Web 控制台 / HTTP API / CLI / MCP | `console/`、`relayctl/` | 与桌面端同一版本号 |
 
 安装包见上节「下载」；逐版改动见 [`CHANGELOG.md`](CHANGELOG.md)。
@@ -158,11 +158,12 @@ python -m console --port 8765       # 独立起控制台，读本地数据目录
 
 ### 最近三版
 
-当前桌面版 **v3.12.17**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前桌面版 **v3.13.0**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 | 版本 | 主要变化 |
 |---|---|
 | v3.12.12 | 订阅地址与 PAC 按访问者主机生成（公网部署不再产出内网/回环废链）；`relay.pac` 补面板；订阅统计按客户端聚合；出口体检显示公网 IP；批量验证补测速 |
+| v3.13.0 | 按钮配色与可点状态收成一份设计规格（`assets/design/ui-states.json`），生成桌面、Web、Android 三端代码；点不动统一透明底加描边加弱化文字并给原因；清掉按钮文字前的空图标占位；文档补按钮语义与状态一节 |
 | v3.12.17 | 弹窗里「编辑选中 / 删除选中 / 测试选中 / 刷新选中 / 上移 / 下移」接选中态，没选中即置灰并说明；进度条按进行中 / 完成 / 出错 / 闲置四色；翻页到边界置灰；控制台未启动时置灰；菜单禁用项用弱化文字；清掉两处写死色值 |
 | v3.12.16 | 桌面按钮改成「动作性质 + 此刻状态」两张维度：能点按性质配色，不能点转灰底描边并说明原因；恢复不再用危险红，直连时不可点；系统代理开关按生效状态着色；补悬停与按下反馈 |
 | v3.12.15 | 供应钥匙只读、写操作必须控制台口令（平台分享码默认也只读）；节点判死按取数链路复核一次，不再出现「面板说不可用、实际能用」；按节点统计握手失败并自动降权；订阅分享面板的读接口对只读访客放行；修复跳转成环取数返回 None、批量验证端口段与连坐 |
@@ -247,11 +248,12 @@ CI 中由 GitHub Actions 执行上述两步。
 │   └── store.py          # 节点池持久化
 ├── data/                 # 内置数据源与运行时文件
 ├── tests/                # pytest
-├── ui/                   # 桌面界面（tkinter，token 化样式层）
+├── ui/                   # 桌面界面（tkinter）：style 组件、actions 判定表、dialogs、tokens/state_spec 生成物
 ├── console/              # Web 控制台（api/ 服务层、plugins/ 能力插件、web/ 前端）
 ├── relayctl/             # 命令行与 MCP stdio
-├── assets/design/        # 设计令牌源（tokens.json）
+├── assets/design/        # 设计源：tokens.json（颜色/字号）+ ui-states.json（按钮语义与状态）
 ├── assets/icons/         # 图标源（svg，四端复用）
+├── deploy/               # 服务器部署脚本与清单（DEPLOY.md / verify.sh）
 ├── tools/gen_tokens.py   # 生成各端令牌与图标产物
 ├── bin/sing-box          # 外接内核（可选，存在即启用）
 ├── skills/relay-proxy/   # Agent Skill

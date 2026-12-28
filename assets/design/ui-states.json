@@ -1,0 +1,52 @@
+{
+  "version": "1",
+  "comment": "按钮语义与状态唯一真相。四端按此生成：桌面 ui/state_spec.py、Web 内联样式、Android UiState.kt。改配色只改 tokens.json，改语义只改本文件。",
+  "states": ["normal", "hover", "press", "disabled"],
+  "pressMix": 0.12,
+  "kinds": {
+    "primary": {
+      "label": "主线",
+      "note": "一屏只有一个，点了就开始做那件事",
+      "fill": "primary",
+      "hover": "primary_hover",
+      "fg": "on_primary"
+    },
+    "soft": {
+      "label": "次级",
+      "note": "可执行但不抢主线，如抓取、测试",
+      "fill": "primary_soft",
+      "hover": "primary_soft_hover",
+      "fg": "primary"
+    },
+    "ghost": {
+      "label": "工具",
+      "note": "诊断、控制台、导入导出这类辅助入口",
+      "fill": "surface",
+      "hover": "surface_2",
+      "fg": "text"
+    },
+    "danger": {
+      "label": "破坏",
+      "note": "会删东西或断开连接，红只留给这一类",
+      "fill": "danger",
+      "hover": "danger_hover",
+      "fg": "on_primary"
+    },
+    "recover": {
+      "label": "还原",
+      "note": "把状态带回安全默认，不是破坏，用琥珀色",
+      "fill": "warn",
+      "hover": "warn",
+      "fg": "on_primary"
+    }
+  },
+  "disabled": {
+    "note": "点不动：透明底 + 1px 描边 + 弱化文字，悬停给出原因",
+    "border": "border",
+    "fg": "text_faint"
+  },
+  "android": {
+    "disabledAlpha": 0.45,
+    "pressScale": 0.98
+  }
+}

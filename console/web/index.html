@@ -134,6 +134,27 @@
   --overlay: #101319;
 }
 
+/* 按钮状态：由 assets/design/ui-states.json 生成，请勿手改。 */
+.btn { border: 1px solid transparent; }
+.btn.primary { background: var(--primary); color: var(--on-primary); border-color: transparent; }
+.btn.primary:hover { background: var(--primary-hover); }
+.btn.primary:active { background: color-mix(in srgb, var(--primary) 88%, #000); }
+.btn.soft { background: var(--primary-soft); color: var(--primary); border-color: transparent; }
+.btn.soft:hover { background: var(--primary-soft-hover); }
+.btn.soft:active { background: color-mix(in srgb, var(--primary-soft) 88%, #000); }
+.btn.soft:hover { border-color: var(--border); }
+.btn.ghost { background: var(--surface); color: var(--text); border-color: transparent; }
+.btn.ghost:hover { background: var(--surface-2); }
+.btn.ghost:active { background: color-mix(in srgb, var(--surface) 88%, #000); }
+.btn.ghost:hover { border-color: var(--border); }
+.btn.danger { background: var(--danger); color: var(--on-primary); border-color: transparent; }
+.btn.danger:hover { background: var(--danger-hover); }
+.btn.danger:active { background: color-mix(in srgb, var(--danger) 88%, #000); }
+.btn.recover { background: var(--warn); color: var(--on-primary); border-color: transparent; }
+.btn.recover:active { background: color-mix(in srgb, var(--warn) 88%, #000); }
+.btn:disabled, .btn[aria-disabled='true'] { background: transparent; border: 1px solid var(--border); color: var(--text-faint); cursor: not-allowed; box-shadow: none; opacity: 1; }
+.btn:disabled:hover, .btn[aria-disabled='true']:hover { background: transparent; }
+
 /* Relay Console · 样式
    ─────────────────────────────────────────────────────────────
    本文件只写「结构与组件」，颜色/间距/圆角一律取 tokens.css
@@ -326,24 +347,13 @@ code, .mono { font-family: var(--mono); font-size: .93em; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   height: var(--size-control); padding: 0 14px;
-  border-radius: var(--r-sm); border: 1px solid transparent;
+  border-radius: var(--r-sm);
   font-size: 13px; font-weight: 550; transition: var(--dur-fast);
   white-space: nowrap; max-width: 100%;
 }
-.btn.primary {
-  background: linear-gradient(180deg, var(--primary), var(--primary-press)); color: var(--on-primary);
-  box-shadow: 0 10px 22px -14px color-mix(in srgb, var(--primary) 95%, transparent),
-              0 1px 0 rgba(255, 255, 255, .18) inset;
-}
-.btn.primary:hover { filter: brightness(1.07); }
-.btn.primary:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
-.btn.ghost { background: var(--surface); border-color: var(--border); color: var(--text-muted); }
-.btn.ghost:hover { color: var(--text); border-color: color-mix(in srgb, var(--text) 20%, transparent); background: var(--surface-2); }
-.btn.danger { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
-.btn.danger:hover { background: color-mix(in srgb, var(--danger) 22%, transparent); }
+/* 配色与状态由 assets/design/ui-states.json 生成（见文件开头的按钮状态块），
+   这里只保留尺寸与布局，避免两套规则打架。 */
 .btn.sm { height: var(--size-control-compact); padding: 0 10px; font-size: 12px; border-radius: 8px; }
-.btn.soft { background: var(--primary-soft); color: var(--primary); border-color: transparent; }
-.btn.soft:hover { filter: brightness(1.08); }
 .btn.block { width: 100%; }
 
 .input {

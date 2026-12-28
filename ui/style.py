@@ -33,6 +33,7 @@ import tkinter.font as tkfont
 from tkinter import ttk
 
 from config import (FONT_FAMILY, FONT_SCALE, FONT_SIZE, theme)
+from ui.state_spec import DISABLED as _DISABLED, KINDS as KIND_SPEC, PRESS_MIX
 
 
 def txt(text: str) -> str:
@@ -42,7 +43,7 @@ def txt(text: str) -> str:
 
 # ---------- 标记体系（仅状态，不含操作图标） ----------
 class Icon:
-    """操作图标位次已废弃（值为空串），保留属性名以免旧调用点崩溃。"""
+    """状态标记：只表达状态，不做装饰。按钮文字前缀一律不带占位符号。"""
 
     EXPORT_ALIVE = ""
     # 状态类（规范：禁止 [x]/[X]）
@@ -57,10 +58,6 @@ class Icon:
     SEL_OFF = "○"
     SEP = "·"          # 分隔
 
-    # 操作图标位次已废弃：值为空串，仅为兼容旧调用点（文案由 txt() 规整）
-    FETCH = CHECK = CHECK_SEL = ONESHOT = START = STOP = ""
-    IMPORT = EXPORT = SETTINGS = SOURCE = SEARCH = COPY = PIN = ""
-    SUBSCRIBE = ALARM = RESTORE = CLEAR = DELETE = OP_EDIT = OP_REMOVE = ""
 
 
 class NavItem(tk.Frame):
@@ -504,6 +501,14 @@ def _round_rect(canvas, x, y, w, h, r, **kw):
         smooth=True, **kw)
 
 
+def _token(name: str) -> str:
+    """把状态源里的 token 名（如 primary_soft）解析成当前主题的色值。"""
+    try:
+        return getattr(theme, "COLOR_" + name.upper())
+    except AttributeError:
+        return ""
+
+
 def _shade(hex_color: str, factor: float) -> str:
     """把颜色提亮/压暗一档（factor>0 提亮，<0 压暗）。按需算，不写死色值。"""
     h = (hex_color or "").strip().lstrip("#")
@@ -629,41 +634,29 @@ class RoundedButton(tk.Canvas):
 
     # ---------- 配色 ----------
     def _palette(self) -> dict:
-        kind = self.kind
-        if kind == "primary":
-            return {"fill": theme.COLOR_PRIMARY,
-                    "hover": theme.COLOR_PRIMARY_HOVER,
-                    "press": getattr(theme, "COLOR_PRIMARY_DARK", _shade(theme.COLOR_PRIMARY, -0.18)),
-                    "fg": theme.COLOR_ON_PRIMARY}
-        if kind == "danger":
-            return {"fill": theme.COLOR_DANGER_STRONG,
-                    "hover": theme.COLOR_DANGER_STRONG_HOVER,
-                    "press": _shade(theme.COLOR_DANGER_STRONG, -0.22),
-                    "fg": theme.COLOR_ON_PRIMARY}
-        if kind == "recover":
-            # 还原不是破坏：用琥珀色表示「把状态带回去」，不用危险红
-            warn = getattr(theme, "COLOR_WARN", "#D9822B")
-            return {"fill": warn,
-                    "hover": _shade(warn, 0.12),
-                    "press": _shade(warn, -0.18),
-                    "fg": theme.COLOR_ON_PRIMARY}
-        if kind == "soft":
-            return {"fill": theme.COLOR_PRIMARY_SOFT,
-                    "hover": theme.COLOR_PRIMARY_SOFT_HOVER,
-                    "press": _shade(theme.COLOR_PRIMARY_SOFT, -0.10),
-                    "fg": theme.COLOR_PRIMARY}
-        return {"fill": self._bg,
-                "hover": theme.COLOR_HOVER,
-                "press": _shade(theme.COLOR_HOVER, -0.12),
-                "fg": theme.COLOR_TEXT}
+        """按 assets/design/ui-states.json 的语义取色，这里不再写死每种按钮的色值。
+
+        改按钮配色只改令牌源与状态源，桌面 / Web / Android 同时变；本文件只负责
+        把 token 名解析成当前主题的颜色，并算出按下那一档。
+        """
+        spec = KIND_SPEC.get(self.kind) or KIND_SPEC["primary"]
+        fill = _token(spec["fill"])
+        hover = _token(spec["hover"]) or fill
+        fg = _token(spec["fg"])
+        # 按下比悬停再深一档；悬停与常态同色时（如还原）按常态压暗
+        base = hover if hover.lower() != fill.lower() else fill
+        press = _shade(base, -PRESS_MIX * 1.5 if base == fill else -PRESS_MIX)
+        return {"fill": fill, "hover": hover, "press": press, "fg": fg}
 
     def _render(self):
         pal = self._palette()
         if not self._enabled:
             # 点不动：透明底 + 描边 + 灰字。和「能点的 ghost」也必须分得开
             self.itemconfigure(self._shape, fill=self._bg,
-                               outline=theme.COLOR_BORDER, width=1)
-            self.itemconfigure(self._label, fill=theme.COLOR_TEXT_FAINT)
+                               outline=_token(_DISABLED["border"]) or theme.COLOR_BORDER,
+                               width=1)
+            self.itemconfigure(self._label, fill=_token(_DISABLED["fg"])
+                               or theme.COLOR_TEXT_FAINT)
             self.configure(cursor="arrow")
             return
         fill = pal["press"] if self._pressed else (pal["hover"] if self._hover else pal["fill"])

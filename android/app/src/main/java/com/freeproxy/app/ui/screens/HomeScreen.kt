@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
@@ -49,6 +50,7 @@ import com.freeproxy.app.data.model.ProxyInfo
 import com.freeproxy.app.data.model.VpnStatus
 import com.freeproxy.app.ui.HomeState
 import com.freeproxy.app.ui.LogLine
+import com.freeproxy.app.ui.theme.DisabledAlpha
 import com.freeproxy.app.ui.theme.Bad
 import com.freeproxy.app.ui.theme.Surface2
 import com.freeproxy.app.ui.theme.Good
@@ -263,6 +265,8 @@ private fun ConnectButton(status: VpnStatus, onClick: () -> Unit) {
             )
             .clip(CircleShape)
             .background(bg)
+            // 禁用与可点的区别要看得出来：忙碌时整体压暗，与桌面/Web 的禁用口径一致
+            .alpha(if (busy) DisabledAlpha else 1f)
             .clickable(enabled = !busy, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

@@ -392,7 +392,7 @@ class MainWindow:
             side="right", padx=(2, 0), pady=9)
 
         # 紧急恢复（始终可见，小而醒目）
-        self.btn_recover = RoundedButton(top, f"{Icon.RESTORE} 恢复",
+        self.btn_recover = RoundedButton(top, "恢复",
                                          command=self._on_emergency_restore,
                                          kind="recover")
         self.btn_recover.pack(side="right", padx=(6, 14), pady=9)
@@ -597,11 +597,11 @@ class MainWindow:
         # 刷新系统代理按钮颜色
         self._update_sys_proxy_btn()
         # 刷新 4 个核心按钮颜色
-        self.btn_fetch.rebuild(f"{Icon.FETCH} 抓取节点", kind="soft")
+        self.btn_fetch.rebuild("抓取节点", kind="soft")
         self.btn_check.rebuild(
-                f"{Icon.CHECK} {DETECTION.button_label(DETECTION.scope_of(self.settings))}",
+                f"{DETECTION.button_label(DETECTION.scope_of(self.settings))}",
                 kind="soft")
-        self.btn_oneshot.rebuild(f"{Icon.ONESHOT} 快速开始 ▾", kind="primary")
+        self.btn_oneshot.rebuild("快速开始 ▾", kind="primary")
         self._sync_action_states()
 
     # ---------- 视图切换 ----------
@@ -635,7 +635,7 @@ class MainWindow:
         row1 = tk.Frame(tb, bg=theme.COLOR_CARD)
         row1.pack(fill="x")
         # 主次分明：快速开始是唯一的强调按钮，抓取/验证是它的两个步骤，其余为次要操作
-        self.btn_fetch = RoundedButton(row1, f"{Icon.FETCH} 抓取节点", command=self._on_fetch,
+        self.btn_fetch = RoundedButton(row1, "抓取节点", command=self._on_fetch,
                                        kind="soft")
         self.btn_fetch.pack(side="left", padx=(0, 6))
         # 验证放一个小组：主按钮按设置走（待测 / 全部），旁边常驻「全部重测」，
@@ -643,7 +643,7 @@ class MainWindow:
         # 自动收起，两个按钮做同一件事只会让人犹豫点哪个。
         self._check_group = tk.Frame(row1, bg=theme.COLOR_CARD)
         self._check_group.pack(side="left")
-        self.btn_check = RoundedButton(self._check_group, f"{Icon.CHECK} 验证待测",
+        self.btn_check = RoundedButton(self._check_group, "验证待测",
                                        command=self._on_check_btn_click, kind="soft")
         self.btn_check.pack(side="left", padx=(0, 6))
         self.btn_recheck = RoundedButton(self._check_group, "全部重测",
@@ -651,27 +651,27 @@ class MainWindow:
         self.btn_recheck.pack(side="left", padx=(0, 6))
         self._sync_check_buttons()
         self._vsep(row1)
-        self.btn_oneshot = RoundedButton(row1, f"{Icon.ONESHOT} 快速开始 ▾",
+        self.btn_oneshot = RoundedButton(row1, "快速开始 ▾",
                                          command=self._show_oneshot_menu)
         self.btn_oneshot.pack(side="left", padx=6)
         self._vsep(row1)
-        self.btn_toggle = RoundedButton(row1, f"{Icon.START} 启动本地代理", command=self._on_toggle_server)
+        self.btn_toggle = RoundedButton(row1, "启动本地代理", command=self._on_toggle_server)
         self.btn_toggle.pack(side="left", padx=6)
         # 诊断 / 控制台是「工具」，不是主流程：放到第二行。第一行只留
         # 抓取 → 验证 → 快速开始 → 启动本地代理 这条主线，窗口窄到 1024 也不挤掉按钮。
         row2 = tk.Frame(tb, bg=theme.COLOR_CARD)
         row2.pack(fill="x", pady=(10, 0))
-        RoundedButton(row2, f"{Icon.IMPORT} 导入", command=self._on_import, kind="ghost", padx=10).pack(side="left", padx=(0, 6))
-        self.btn_export = RoundedButton(row2, f"{Icon.EXPORT} 导出", command=self._on_export,
+        RoundedButton(row2, "导入", command=self._on_import, kind="ghost", padx=10).pack(side="left", padx=(0, 6))
+        self.btn_export = RoundedButton(row2, "导出", command=self._on_export,
                                         kind="ghost", padx=10)
         self.btn_export.pack(side="left", padx=6)
-        RoundedButton(row2, f"{Icon.SUBSCRIBE} 订阅导入", command=self._on_import_subscription,
+        RoundedButton(row2, "订阅导入", command=self._on_import_subscription,
                       kind="ghost", padx=10).pack(side="left", padx=6)
         self._vsep(row2)
-        self.btn_clear = RoundedButton(row2, f"{Icon.CLEAR} 清理失效",
+        self.btn_clear = RoundedButton(row2, "清理失效",
                                        command=self._on_clear_dead, kind="ghost", padx=10)
         self.btn_clear.pack(side="left", padx=6)
-        self.btn_delete = RoundedButton(row2, f"{Icon.DELETE} 删除选中",
+        self.btn_delete = RoundedButton(row2, "删除选中",
                                         command=self._on_delete, kind="danger", padx=10)
         self.btn_delete.pack(side="left", padx=6)
         self._vsep(row2)
@@ -1667,10 +1667,10 @@ class MainWindow:
         if toggle is not None:
             if inputs["server_running"]:
                 if toggle.kind != "danger":
-                    toggle.rebuild(f"{Icon.STOP} 停止本地代理", kind="danger")
+                    toggle.rebuild("停止本地代理", kind="danger")
             else:
                 if toggle.kind != "primary":
-                    toggle.rebuild(f"{Icon.START} 启动本地代理", kind="primary")
+                    toggle.rebuild("启动本地代理", kind="primary")
             if not busy:
                 enabled, why = st["toggle"]
                 toggle.set_enabled(enabled, why=why)
@@ -1696,17 +1696,17 @@ class MainWindow:
         if on and not for_check:
             # 抓取阶段同样要能停：以前这里直接禁用按钮，用户点了「抓取节点」就只能等
             self.btn_check.set_enabled(True)
-            self.btn_check.rebuild(f"{Icon.DELETE} 停止抓取", kind="danger")
+            self.btn_check.rebuild("停止抓取", kind="danger")
         elif on and for_check:
             self.btn_check.set_enabled(True)
-            self.btn_check.set_text(f"{Icon.DELETE} 取消验证")
+            self.btn_check.set_text("取消验证")
             self.btn_check.kind = "danger"
-            self.btn_check.rebuild(f"{Icon.DELETE} 停止检测", kind="danger")
+            self.btn_check.rebuild("停止检测", kind="danger")
         else:
             self.btn_check.set_enabled(True)
             self.btn_check.kind = "soft"
             self.btn_check.rebuild(
-                f"{Icon.CHECK} {DETECTION.button_label(DETECTION.scope_of(self.settings))}",
+                f"{DETECTION.button_label(DETECTION.scope_of(self.settings))}",
                 kind="soft")
             self._sync_check_buttons()
         self._sync_action_states()
@@ -1828,7 +1828,7 @@ class MainWindow:
         scope = DETECTION.scope_of(self.settings)
         if not getattr(self, "_busy", False):
             try:
-                self.btn_check.set_text(f"{Icon.CHECK} {DETECTION.button_label(scope)}")
+                self.btn_check.set_text(f"{DETECTION.button_label(scope)}")
             except Exception:  # noqa: BLE001 - 按钮状态同步失败不该挡住主流程
                 pass
         if not hasattr(self, "btn_recheck"):

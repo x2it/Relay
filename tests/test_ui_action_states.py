@@ -87,6 +87,6 @@ def test_button_has_distinct_disabled_and_pressed_visuals():
     src = (ROOT / "ui" / "style.py").read_text(encoding="utf-8")
     body = src.split("def _render", 1)[1].split("def _on_enter", 1)[0]
     assert "if not self._enabled:" in body
-    assert "outline=theme.COLOR_BORDER" in body      # 不可点：透明底 + 描边
+    assert "outline=" in body and "_DISABLED" in body   # 不可点：透明底 + 描边
     assert 'pal["press"]' in body                     # 按下：比悬停更深
     assert "self._pressed" in body

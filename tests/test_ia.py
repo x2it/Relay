@@ -115,7 +115,7 @@ def test_conf_rows_are_domains_not_actions():
     for action in ("订阅导入", "抓取节点", "验证全部", "快速开始", "启动本地代理", "导入", "导出"):
         assert f'"{action}"' not in items, f"配置页一级行不应出现动作「{action}」"
     # 动作的唯一入口留在首页工具栏
-    assert '"{Icon.SUBSCRIBE} 订阅导入"' in src
+    assert '"订阅导入"' in src and "self._on_import_subscription" in src
 
 
 def test_conf_page_provides_subscription_domain():

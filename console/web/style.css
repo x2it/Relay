@@ -192,24 +192,13 @@ code, .mono { font-family: var(--mono); font-size: .93em; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   height: var(--size-control); padding: 0 14px;
-  border-radius: var(--r-sm); border: 1px solid transparent;
+  border-radius: var(--r-sm);
   font-size: 13px; font-weight: 550; transition: var(--dur-fast);
   white-space: nowrap; max-width: 100%;
 }
-.btn.primary {
-  background: linear-gradient(180deg, var(--primary), var(--primary-press)); color: var(--on-primary);
-  box-shadow: 0 10px 22px -14px color-mix(in srgb, var(--primary) 95%, transparent),
-              0 1px 0 rgba(255, 255, 255, .18) inset;
-}
-.btn.primary:hover { filter: brightness(1.07); }
-.btn.primary:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
-.btn.ghost { background: var(--surface); border-color: var(--border); color: var(--text-muted); }
-.btn.ghost:hover { color: var(--text); border-color: color-mix(in srgb, var(--text) 20%, transparent); background: var(--surface-2); }
-.btn.danger { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
-.btn.danger:hover { background: color-mix(in srgb, var(--danger) 22%, transparent); }
+/* 配色与状态由 assets/design/ui-states.json 生成（见文件开头的按钮状态块），
+   这里只保留尺寸与布局，避免两套规则打架。 */
 .btn.sm { height: var(--size-control-compact); padding: 0 10px; font-size: 12px; border-radius: 8px; }
-.btn.soft { background: var(--primary-soft); color: var(--primary); border-color: transparent; }
-.btn.soft:hover { filter: brightness(1.08); }
 .btn.block { width: 100%; }
 
 .input {

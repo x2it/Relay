@@ -28,6 +28,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOKENS = os.path.join(ROOT, "assets", "design", "tokens.json")
+STATES = os.path.join(ROOT, "assets", "design", "ui-states.json")
 ICON_DIR = os.path.join(ROOT, "assets", "icons")
 WEB_DIR = os.path.join(ROOT, "console", "web")
 UI_DIR = os.path.join(ROOT, "ui")
@@ -40,6 +41,84 @@ BANNER_CSS = """/* 本文件由 tools/gen_tokens.py 生成，请勿手改。
 def _load() -> dict:
     with open(TOKENS, "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+def _load_states() -> dict:
+    with open(STATES, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+# ---------------------------------------------------------------- 按钮状态（四端同一份语义）
+def gen_desktop_states(st: dict) -> str:
+    """桌面端按钮语义表：只给 token 名，颜色运行时从主题取。"""
+    lines = [
+        "# -*- coding: utf-8 -*-",
+        '"""按钮语义与状态：由 tools/gen_tokens.py 生成，请勿手改。',
+        "",
+        "源：assets/design/ui-states.json。桌面 ui/style.py、Web 控制台、",
+        "Android UiState 读同一份定义，三端对「什么按钮、能不能点」的判断一致。",
+        '"""',
+        "",
+        f"STATES = {json.dumps(st['states'], ensure_ascii=False)}",
+        f"PRESS_MIX = {st['pressMix']}",
+        "",
+        "KINDS = " + json.dumps({k: {"label": v["label"], "note": v["note"],
+                                    "fill": v["fill"], "hover": v["hover"],
+                                    "fg": v["fg"]} for k, v in st["kinds"].items()},
+                               ensure_ascii=False, indent=4),
+        "",
+        "DISABLED = " + json.dumps({"border": st["disabled"]["border"],
+                                   "fg": st["disabled"]["fg"],
+                                   "note": st["disabled"]["note"]}, ensure_ascii=False),
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def gen_state_css(st: dict) -> str:
+    """Web 端按钮状态样式：与桌面同一套 kind 名与 disabled 画法。"""
+    def var(key: str) -> str:
+        return "--" + key.replace("_", "-")
+
+    out = ["/* 按钮状态：由 assets/design/ui-states.json 生成，请勿手改。 */",
+           ".btn { border: 1px solid transparent; }"]
+    for kind, spec in st["kinds"].items():
+        out.append(
+            f".btn.{kind} {{ background: var({var(spec['fill'])}); "
+            f"color: var({var(spec['fg'])}); border-color: transparent; }}")
+        if spec["hover"] != spec["fill"]:
+            out.append(f".btn.{kind}:hover {{ background: var({var(spec['hover'])}); }}")
+        out.append(
+            f".btn.{kind}:active {{ background: color-mix(in srgb, "
+            f"var({var(spec['fill'])}) {int((1 - st['pressMix']) * 100)}%, #000); }}")
+        if kind in ("ghost", "soft"):
+            out.append(f".btn.{kind}:hover {{ border-color: var(--border); }}")
+    out.append(
+        ".btn:disabled, .btn[aria-disabled='true'] { background: transparent; "
+        "border: 1px solid var(--border); color: var(--text-faint); "
+        "cursor: not-allowed; box-shadow: none; opacity: 1; }")
+    out.append(".btn:disabled:hover, .btn[aria-disabled='true']:hover "
+               "{ background: transparent; }")
+    return "\n".join(out) + "\n"
+
+
+def gen_android_states(st: dict) -> str:
+    """Android 端状态常量：禁用透明度与按下缩放，四端同一口径。"""
+    return "\n".join([
+        "package com.freeproxy.app.ui.theme",
+        "",
+        "/** 按钮状态：由 tools/gen_tokens.py 生成，请勿手改。",
+        "",
+        "源：assets/design/ui-states.json。与桌面 ui/state_spec.py、",
+        "Web 内联状态样式同源，禁用与按下的力度三端一致。",
+        " */",
+        "",
+        f"const val DisabledAlpha = {st['android']['disabledAlpha']}f",
+        f"const val PressScale = {st['android']['pressScale']}f",
+        "",
+        "val ButtonKinds = listOf(" + ", ".join(f'"{k}"' for k in st["kinds"]) + ")",
+        "",
+    ])
 
 
 # ---------------------------------------------------------------- Web: tokens.css
@@ -547,6 +626,12 @@ def build(check: bool = False) -> int:
     _write(os.path.join(WEB_DIR, "icons.svg"), sprite, changed, unchanged, check)
     _write(os.path.join(WEB_DIR, "icons.js"), icons_js, changed, unchanged, check)
     _write(os.path.join(UI_DIR, "tokens.py"), gen_desktop_py(t), changed, unchanged, check)
+    st = _load_states()
+    _write(os.path.join(UI_DIR, "state_spec.py"), gen_desktop_states(st),
+           changed, unchanged, check)
+    _write(os.path.join(ANDROID_RES, "..", "java", "com", "freeproxy", "app",
+                        "ui", "theme", "UiState.kt"),
+           gen_android_states(st), changed, unchanged, check)
     _write(os.path.join(UI_DIR, "icons.py"), gen_desktop_icons(), changed, unchanged, check)
     _write(os.path.join(ANDROID_RES, "values", "colors.xml"),
            gen_android_colors(t), changed, unchanged, check)
@@ -558,7 +643,7 @@ def build(check: bool = False) -> int:
 
     # 内联 sprite / 图标清单 / 样式表到 index.html：
     # 外链 sprite 在部分 WebView 不渲染；且网关后静态资源必须自带 sharecode 才不被 403。
-    css = gen_web_css(t) + "\n" + _read_style_css()
+    css = gen_web_css(t) + "\n" + gen_state_css(st) + "\n" + _read_style_css()
     html_new = patch_inline_sprite(sprite, icons_js, css)
     idx = os.path.join(WEB_DIR, "index.html")
     if html_new:
