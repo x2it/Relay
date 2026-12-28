@@ -10,7 +10,8 @@ from config import (FONT_FAMILY, FONT_SIZE, PROTOCOL_LABELS,
 from core import detection as DETECTION
 from core import fetcher
 from core import store as core_store
-from ui.style import RoundedButton, RelayEntry, DialogTitle, Select
+from ui.style import (RoundedButton, RelayEntry, DialogTitle, Select,
+                      bind_selection_tools)
 from ui import theme_service
 
 NL = chr(10)
@@ -350,10 +351,16 @@ class SourcesDialog(tk.Toplevel):
         tk.Label(row2, text="操作", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         RoundedButton(row2, "+ 添加", command=self._add, kind="soft").pack(side="left", padx=6)
-        RoundedButton(row2, "编辑选中", command=self._edit_selected, kind="soft").pack(side="left", padx=6)
-        RoundedButton(row2, "删除选中", command=self._del, kind="danger").pack(side="left", padx=6)
-        RoundedButton(row2, "测试选中", command=self._test_selected, kind="soft").pack(side="left", padx=6)
+        btn_edit = RoundedButton(row2, "编辑选中", command=self._edit_selected, kind="soft")
+        btn_edit.pack(side="left", padx=6)
+        btn_del = RoundedButton(row2, "删除选中", command=self._del, kind="danger")
+        btn_del.pack(side="left", padx=6)
+        btn_test = RoundedButton(row2, "测试选中", command=self._test_selected, kind="soft")
+        btn_test.pack(side="left", padx=6)
         RoundedButton(row2, "清理失效", command=self._clean_failed, kind="ghost").pack(side="left", padx=6)
+        bind_selection_tools(tree, [(btn_edit, "先在列表里选中要编辑的源"),
+                                    (btn_del, "先在列表里选中要删除的源"),
+                                    (btn_test, "先在列表里选中要测试的源")])
 
         # 状态回显行
         status_row = tk.Frame(body, bg=theme.COLOR_BG)
@@ -880,14 +887,23 @@ class SubscriptionsDialog(tk.Toplevel):
 
         btns = tk.Frame(body, bg=theme.COLOR_BG)
         btns.pack(fill="x", pady=(14, 0))
-        RoundedButton(btns, "刷新选中", command=lambda: self._refresh(only_selected=True),
-                      kind="soft").pack(side="left", padx=(0, 6))
+        btn_refresh_one = RoundedButton(btns, "刷新选中",
+                                       command=lambda: self._refresh(only_selected=True),
+                                       kind="soft")
+        btn_refresh_one.pack(side="left", padx=(0, 6))
         RoundedButton(btns, "刷新全部", command=lambda: self._refresh(only_selected=False),
                       kind="soft").pack(side="left", padx=6)
-        RoundedButton(btns, "编辑选中", command=self._edit, kind="soft").pack(side="left", padx=6)
-        RoundedButton(btns, "启用或停用", command=self._toggle, kind="ghost").pack(side="left", padx=6)
-        RoundedButton(btns, "移除选中", command=self._remove, kind="danger").pack(side="left", padx=6)
+        btn_edit = RoundedButton(btns, "编辑选中", command=self._edit, kind="soft")
+        btn_edit.pack(side="left", padx=6)
+        btn_toggle = RoundedButton(btns, "启用 / 停用", command=self._toggle, kind="ghost")
+        btn_toggle.pack(side="left", padx=6)
+        btn_remove = RoundedButton(btns, "删除选中", command=self._remove, kind="danger")
+        btn_remove.pack(side="left", padx=6)
         RoundedButton(btns, "添加订阅…", command=self._add, kind="ghost").pack(side="right", padx=(8, 0))
+        bind_selection_tools(tree, [(btn_refresh_one, "先在列表里选中要刷新的订阅"),
+                                    (btn_edit, "先在列表里选中要编辑的订阅"),
+                                    (btn_toggle, "先在列表里选中要启用或停用的订阅"),
+                                    (btn_remove, "先在列表里选中要删除的订阅")])
 
         self.hint = tk.Label(body, text="", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                              font=(FONT_FAMILY, FONT_SIZE - 1), anchor="w", justify="left")
@@ -1181,7 +1197,7 @@ class ShareDialog(tk.Toplevel):
             from PIL import Image, ImageTk
             buf = io.BytesIO()
             segno.make(link, error="m").save(buf, kind="png", scale=6, border=3,
-                                             dark="#000000", light="#ffffff")
+                                             dark="black", light="white")
             buf.seek(0)
             img = Image.open(buf).convert("RGB")
             img = img.resize((176, 176), Image.NEAREST)
@@ -1356,10 +1372,19 @@ class ShortcutDialog(tk.Toplevel):
         ops = tk.Frame(body, bg=theme.COLOR_BG)
         ops.pack(fill="x", pady=(12, 0))
         RoundedButton(ops, "+ 添加", command=self._add, kind="soft").pack(side="left", padx=(0, 6))
-        RoundedButton(ops, "应用修改", command=self._apply, kind="soft").pack(side="left", padx=6)
-        RoundedButton(ops, "删除", command=self._delete, kind="danger").pack(side="left", padx=6)
-        RoundedButton(ops, "↑ 上移", command=lambda: self._move(-1), kind="ghost").pack(side="left", padx=(18, 4))
-        RoundedButton(ops, "↓ 下移", command=lambda: self._move(1), kind="ghost").pack(side="left", padx=4)
+        btn_apply = RoundedButton(ops, "应用修改", command=self._apply, kind="soft")
+        btn_apply.pack(side="left", padx=6)
+        btn_delete = RoundedButton(ops, "删除选中", command=self._delete, kind="danger")
+        btn_delete.pack(side="left", padx=6)
+        btn_up = RoundedButton(ops, "↑ 上移", command=lambda: self._move(-1), kind="ghost")
+        btn_up.pack(side="left", padx=(18, 4))
+        btn_down = RoundedButton(ops, "↓ 下移", command=lambda: self._move(1), kind="ghost")
+        btn_down.pack(side="left", padx=4)
+        bind_selection_tools(tree, [(btn_apply, "先选中一条再改：名称或网址"),
+                                    (btn_delete, "先在列表里选中要删除的站点"),
+                                    (btn_up, "先在列表里选中要上移的站点"),
+                                    (btn_down, "先在列表里选中要下移的站点")],
+                             empty_list_why="清单是空的，先点「+ 添加」")
 
         self.hint = tk.Label(body, text="", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                              font=(FONT_FAMILY, FONT_SIZE - 1), anchor="w", justify="left")

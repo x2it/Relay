@@ -435,6 +435,59 @@ def apply_style(root: tk.Tk):
                 darkcolor=theme.COLOR_PRIMARY)
 
 
+def bind_selection_tools(tree, pairs, empty_why="先在列表里选中一行",
+                         empty_list_why="列表是空的，先添加一条") -> None:
+    """把「对选中项操作」的按钮接上表格选中态。
+
+    弹窗里的编辑 / 删除 / 上移 / 下移以前永远可点，没选中就弹一句
+    「请先选中」，等于让用户先失败一次。这里统一成：没选中即置灰，
+    悬停说明要先做什么；选中行数变化时立刻跟着变。
+    """
+    def sync(_event=None):
+        try:
+            has_row = bool(tree.get_children())
+            count = len(tree.selection())
+        except Exception:  # noqa: BLE001 - 表格销毁中，忽略
+            return
+        for btn, why in pairs:
+            if btn is None:
+                continue
+            if count:
+                btn.set_enabled(True)
+            elif has_row:
+                btn.set_enabled(False, why=why or empty_why)
+            else:
+                btn.set_enabled(False, why=empty_list_why)
+    try:
+        tree.bind("<<TreeviewSelect>>", sync, add="+")
+        tree.bind("<ButtonRelease-1>", sync, add="+")
+    except Exception:  # noqa: BLE001
+        pass
+    sync()
+
+
+def set_progress_state(bar, state: str) -> None:
+    """进度条用颜色说明阶段：进行中主色、完成成功色、出错危险色、闲置描边色。
+
+    以前进度条只有一种颜色，跑完和报错都停在同一条紫线上，用户得读文字
+    才知道发生了什么。
+    """
+    color = {
+        "running": theme.COLOR_PRIMARY,
+        "done": theme.COLOR_GOOD,
+        "error": theme.COLOR_DANGER_STRONG,
+        "idle": theme.COLOR_BORDER,
+    }.get(state, theme.COLOR_PRIMARY)
+    name = f"Relay{state.title()}.Horizontal.TProgressbar"
+    try:
+        st = ttk.Style()
+        st.configure(name, background=color, troughcolor=theme.COLOR_BORDER,
+                     borderwidth=0, thickness=4, lightcolor=color, darkcolor=color)
+        bar.configure(style=name)
+    except Exception:  # noqa: BLE001 - 样式失败不影响进度本身
+        pass
+
+
 def _round_rect(canvas, x, y, w, h, r, **kw):
     """在 canvas 上画圆角矩形。"""
     # 用 create_polygon + smooth 近似圆角

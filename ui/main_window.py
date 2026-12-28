@@ -8,6 +8,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk, messagebox, filedialog
 
+import config
 from config import (APP_VERSION, BRAND_NAME, BRAND_REPO, BRAND_SITE, BRAND_SUBTAGLINE,
                     BRAND_TAGLINE,
                     BRAND_URL, FONT_FAMILY, FONT_SIZE,
@@ -15,6 +16,7 @@ from config import (APP_VERSION, BRAND_NAME, BRAND_REPO, BRAND_SITE, BRAND_SUBTA
                     theme)
 from ui.actions import action_states
 from ui.style import (LinkLabel, apply_style, apply_tree_tags, apply_text_tags, RoundedButton, StatusBar, Card, Icon, NavItem,
+                     set_progress_state,
                       TermLine, RelayEntry, BrandMark, SectionTitle, Select)
 from ui import theme_service
 from ui import notify as ui_notify
@@ -470,6 +472,8 @@ class MainWindow:
             theme_service.apply(theme.name, self.root)
             # 弹出菜单不在常规控件树里走色：显式重刷一次，否则换到浅色后仍是旧配色
             self._style_menu(getattr(self, "menu", None) or tk.Menu(self.root))
+            # 进度条颜色是按状态单独配置的 style，换肤后按当前状态重算
+            self._progress(getattr(self, "_progress_state", "idle"))
             return
         except Exception as exc:
             print(f"[theme] service failed, fallback to rebuild: {exc}")
@@ -534,10 +538,11 @@ class MainWindow:
                     is_card_like = False
                     if isinstance(cur_bg, str):
                         lo = cur_bg.lower()
-                        is_card_like = (
-                            lo in ("#171b21", theme.COLOR_CARD.lower(), "#ffffff")
-                            or ("card" in lo) or ("COLOR_CARD" in lo)
-                        )
+                        # 卡片底色按当前与另一主题的 token 判定，不写死某一版的色值
+                        cards = {str(t.get("COLOR_CARD", "")).lower()
+                                 for t in config._THEMES.values()}
+                        cards.discard("")
+                        is_card_like = lo in cards or ("card" in lo) or ("COLOR_CARD" in lo)
                     w.configure(bg=(theme.COLOR_CARD if is_card_like else theme.COLOR_BG))
                 except Exception:
                     pass
@@ -881,8 +886,9 @@ class MainWindow:
 
         # 国家自检：订阅只有 IP 时不编造，也不留空，按 IP 归属地查一次，
         # 查不到就仍是「未知」。写在这里是因为它属于「筛选/整理」这一段工作。
-        RoundedButton(row2, "补全国家", kind="ghost",
-                      command=self._fill_countries).pack(side="left", padx=(4, 0))
+        self.btn_country = RoundedButton(row2, "补全国家", kind="ghost",
+                                        command=self._fill_countries)
+        self.btn_country.pack(side="left", padx=(4, 0))
 
         # 表格卡片
         table_card = Card(pad)
@@ -902,10 +908,12 @@ class MainWindow:
                                  fg=theme.COLOR_TEXT_FAINT,
                                  font=(FONT_FAMILY, FONT_SIZE - 1))
         self.page_lbl.pack(side="right", padx=(8, 0))
-        for txt, delta in (("›", 1), ("‹", -1)):
-            RoundedButton(tbar, txt, kind="ghost",
-                          command=lambda d=delta: self._turn_page(d)).pack(
-                side="right", padx=(4, 0))
+        self.btn_next = RoundedButton(tbar, "›", kind="ghost",
+                                      command=lambda: self._turn_page(1))
+        self.btn_next.pack(side="right", padx=(4, 0))
+        self.btn_prev = RoundedButton(tbar, "‹", kind="ghost",
+                                      command=lambda: self._turn_page(-1))
+        self.btn_prev.pack(side="right", padx=(4, 0))
 
         # 口径说明：延迟与速度是两件事，且都不是 ping。写在表格脚下而不是
         # 塞进表头 tooltip，是因为这里一眼能看见，也不用悬停才知道数字怎么来的。
@@ -1317,6 +1325,15 @@ class MainWindow:
         self._page = page
         if hasattr(self, "page_lbl"):
             self.page_lbl.configure(text=f"{page + 1} / {pages} 页")
+        # 翻页按钮到边界就没作用：置灰，别让人点了没反应
+        if hasattr(self, "btn_prev"):
+            self.btn_prev.set_enabled(
+                pages > 1 and page > 0,
+                why="已经是第一页" if pages > 1 else "只有一页，不需要翻页")
+        if hasattr(self, "btn_next"):
+            self.btn_next.set_enabled(
+                pages > 1 and page < pages - 1,
+                why="已经是最后一页" if pages > 1 else "只有一页，不需要翻页")
         start = page * _PAGE_SIZE
         for n, (i, p) in enumerate(rows[start:start + _PAGE_SIZE]):
             tags = []
@@ -1566,6 +1583,15 @@ class MainWindow:
                 pass
             self._hover_row = None
 
+    # ---------------- 进度条：用颜色说明阶段 ----------------
+    def _progress(self, state: str):
+        """idle / running / done / error 四态，颜色跟着阶段走；换肤后按最后状态重刷。"""
+        self._progress_state = state
+        try:
+            set_progress_state(self.prog_bar, state)
+        except Exception:  # noqa: BLE001 - 样式失败不影响进度
+            pass
+
     # ---------------- 按钮状态：能不能点、为什么不能 ----------------
     def _action_inputs(self) -> dict:
         """把现场状态收成判定表的输入。只读，不改任何东西。"""
@@ -1614,6 +1640,7 @@ class MainWindow:
             "delete": getattr(self, "btn_delete", None),
             "sys_proxy": getattr(self, "btn_sys_proxy", None),
             "recover": getattr(self, "btn_recover", None),
+            "console": getattr(self, "btn_console", None),
         }
         for key, btn in pairs.items():
             if btn is None:
@@ -1625,6 +1652,15 @@ class MainWindow:
         if not busy:
             enabled, why = st["check"]
             self.btn_check.set_enabled(enabled, why=why)
+
+        # 补全国家：每个节点都有国家时不做无意义的点击
+        country = getattr(self, "btn_country", None)
+        if country is not None:
+            try:
+                missing = len(geoip.missing(self.proxies))
+            except Exception:  # noqa: BLE001
+                missing = 0
+            country.set_enabled(missing > 0, why="每个节点都有国家，暂时不用补全")
 
         # 本地代理：文字与配色跟运行状态走；忙的时候由 _set_busy 统一禁用
         toggle = getattr(self, "btn_toggle", None)
@@ -1682,6 +1718,7 @@ class MainWindow:
         self._set_busy(True)
         self.prog_bar["maximum"] = len(self.sources)
         self.prog_bar["value"] = 0
+        self._progress("running")
         self.prog_lbl.configure(text="开始抓取…")
         self._fetch_total = 0
         self._fetch_ok = 0
@@ -1753,6 +1790,7 @@ class MainWindow:
             self._force_save()
             self._refresh_table()
             self.prog_bar["value"] = 0
+            self._progress("done")
             self.prog_lbl.configure(
                 text=self._fetch_funnel_text(items, added, stats))
             self.stat_lbl.configure(text="")
@@ -1765,6 +1803,7 @@ class MainWindow:
     def _fetch_error(self, e):
         self._set_busy(False)
         self.prog_bar["value"] = 0
+        self._progress("error")
         self.prog_lbl.configure(text="抓取出错")
         ui_notify.error("抓取没有完成", _plain_reason(e))
 
@@ -1847,6 +1886,7 @@ class MainWindow:
         self._set_busy(True, for_check=True)
         self.prog_bar["maximum"] = len(targets)
         self.prog_bar["value"] = 0
+        self._progress("running")
         alive0 = sum(1 for p in self.proxies if store.usable(p))
         total = len(targets)
 
@@ -1915,6 +1955,7 @@ class MainWindow:
             self._refresh_table()
             alive = sum(1 for p in self.proxies if store.usable(p))
             self.prog_bar["value"] = 0
+            self._progress("done" if not cancelled else "idle")
             if cancelled:
                 self.prog_lbl.configure(text=f"已取消 · 已验证 {done}/{total}")
                 self.stat_lbl.configure(
@@ -1953,6 +1994,7 @@ class MainWindow:
         self._check_running = False
         self._set_busy(False)
         self.prog_bar["value"] = 0
+        self._progress("error")
         self.prog_lbl.configure(text="验证出错")
         ui_notify.error("验证没有完成", _plain_reason(e))
 
@@ -3232,6 +3274,7 @@ class MainWindow:
             menu.configure(bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
                            activebackground=theme.COLOR_PRIMARY,
                            activeforeground=theme.COLOR_ON_PRIMARY,
+                           disabledforeground=theme.COLOR_TEXT_FAINT,
                            bd=0, relief="flat", borderwidth=0,
                            font=(FONT_FAMILY, FONT_SIZE))
         except Exception:
