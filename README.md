@@ -38,8 +38,8 @@
 
 | 目标 | 平台 | 源码位置 | 版本 |
 |------|------|----------|------|
-| Relay Desktop | Windows 桌面 | 根目录（`main.py`） | v3.12.9 |
-| Relay Android | Android | `android/` | v3.12.9（versionCode 78） |
+| Relay Desktop | Windows 桌面 | 根目录（`main.py`） | v3.12.10 |
+| Relay Android | Android | `android/` | v3.12.10（versionCode 79） |
 | Relay Console | Web 控制台 / HTTP API / CLI / MCP | `console/`、`relayctl/` | 与桌面端同一版本号 |
 
 安装包见上节「下载」；逐版改动见 [`CHANGELOG.md`](CHANGELOG.md)。
@@ -158,10 +158,11 @@ python -m console --port 8765       # 独立起控制台，读本地数据目录
 
 ### 最近三版
 
-当前桌面版 **v3.12.9**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前桌面版 **v3.12.10**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 | 版本 | 主要变化 |
 |---|---|
+| v3.12.10 | 本地代理改为「有可用出口才起监听」，没有出口写「待启动」且不占端口；验证出可用节点后自动补起；`_ensure_online` 先看出口再改系统代理 |
 | v3.12.9 | 数据源统计四态恒等（正常 + 失败 + 未测 = 源数）、失败带原因、条数改为源内条数并标「采用 N」、内置源只可停用、单源测试与清理失效；安卓 AUTO 解析补齐 Clash/sing-box/Base64 分流 |
 | v3.12.8 | 节点池上限跟随「本次总量」（原写死 1500，抓 3000 也被砍回 1500）；新增 `ProxyInfo.regionCode()` 作为唯一地区口径，列表/筛选取同一函数并在字段为空时按节点名推断，国家选择器只列库内真实地区 |
 | v3.12.7 | 数字口径整治：流量计数收敛为单一记账点，请求 = 经代理 + 直连 + 失败 + 控制台恒成立；节点池分档改为互斥（证书异常与不可用不再重复计数）；安卓节点页标题走 SQL 聚合的全库可用数，底部标「筛选后 / 库内」双分母；「全部重测」按筛选全集而非当前页；字节单位四端统一 KiB/MiB/GiB |

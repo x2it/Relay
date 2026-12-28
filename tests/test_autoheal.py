@@ -157,9 +157,13 @@ def test_status_helpers_elide_host_and_url():
 
 
 def test_failed_auto_start_is_surfaced_not_silent():
+    """自动启动不许静默失败；也不许在没有可用出口时先起监听假装「运行中」。"""
     src = _src("ui", "main_window.py")
-    assert "本地代理没能自动启动" in src
-    assert "点「启动本地代理」重试" in src
+    assert "本地代理没能启动" in src, "起不来必须写在进度行，不能静默"
+    i = src.index("def _auto_start_proxy")
+    block = src[i:i + 900]
+    assert "_start_server_if_ready" in block, "先看出口再起监听"
+    assert "本地代理 待启动 · 无可用出口" in block, "没有出口时如实写待启动"
 
 
 def test_direct_mode_consequence_is_stated():

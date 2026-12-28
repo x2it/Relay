@@ -295,21 +295,36 @@ class MainWindow:
                 else f" · 待测 {todo['pending']}"
             self.prog_lbl.configure(
                 text=f"已加载 {n['total']} 个节点 · {n['usable']} 个可用{extra}")
-        # 启动即拉起本地代理监听，省去手动点「启动本地代理」
+        # 启动即拉起本地代理，省去手动点「启动本地代理」——但只在真有出口时
         self._auto_start_proxy()
 
     def _auto_start_proxy(self):
-        """启动时自动拉起本地代理监听。
+        """启动时按需拉起本地代理：有可用出口才起，否则保持待启动。
 
-        用户期望"启动应用即可用"，而非先手动点「启动本地代理」。
-        端口被占用时弹窗提示（_start_server 内部处理），失败不阻塞主界面。
+        本地代理的价值只在于「把请求转给一个能用的出口」。池里 0 个可用节点时
+        先起监听，端口在听、状态写「运行中」，可每个请求都只能回 502——这既
+        没有价值，又占着端口，还让人误以为已经在加速。所以这里先看出口：
+        有就起（启动即可用的期望成立），没有就不起，并如实写「待启动」。
+        节点验证出可用节点后由 _check_done 自动补起，用户不需要记得回来点。
         """
+        if self._start_server_if_ready():
+            return
+        self.status.set_dot(theme.COLOR_TEXT_FAINT)
+        self.status.set("local", "本地代理 待启动 · 无可用出口（先抓取并验证）")
+
+    def _start_server_if_ready(self) -> bool:
+        """有可用出口才起监听；已在跑直接算成功。返回是否在跑。"""
+        if self.server and getattr(self.server, "_running", False):
+            return True
+        alive = sum(1 for p in self.proxies if store.usable(p))
+        if alive == 0:
+            return False
         try:
             self._start_server()
-        except Exception as exc:
-            # 静默失败 = 用户以为在加速、其实浏览器直连，正是"打不开 Google"的来源之一
-            self.prog_lbl.configure(text=f"本地代理没能自动启动：{exc}")
-            self.status.set("local", "本地代理未运行 · 点「启动本地代理」重试")
+        except Exception as exc:  # 端口占用等在 _start_server 里已提示过
+            self.prog_lbl.configure(text=f"本地代理没能启动：{exc}")
+            return False
+        return bool(self.server and getattr(self.server, "_running", False))
 
     # ---------------- UI ----------------
     def _build_ui(self):
@@ -1773,6 +1788,10 @@ class MainWindow:
             self._check_cancel.clear()
             self._check_running = False
             self._set_busy(False)
+            # 刚测出可用节点就顺手把监听拉起来：用户不需要记得回来点一次，
+            # 也不会因为「还没起监听」把刚验证好的节点又闲置着。
+            if not cancelled and self.proxies:
+                self.root.after(0, self._start_server_if_ready)
             pending = getattr(self, "_pending_open", "")
             if pending and not cancelled:
                 self._pending_open = ""
@@ -2377,7 +2396,13 @@ class MainWindow:
                 ok(f"端口 {host}:{port} 有程序在监听（但非本软件实例）")
                 w("本软件代理未在本界面启动，其他程序占了该端口，需关抢占程序或换端口")
             except Exception:
-                bad(f"端口 {host}:{port} 未被占用，需先点「启动本地代理」")
+                alive_now = sum(1 for p in self.proxies if store.usable(p))
+                if alive_now == 0:
+                    bad(f"本地代理未启动 · 端口 {host}:{port} 上没有监听")
+                    w("没有可用出口时不会先起监听（起了也只能回 502）")
+                    w("先「抓取节点」再「全部重测」，测出可用节点后会自动起监听")
+                else:
+                    bad(f"端口 {host}:{port} 未被占用，需先点「启动本地代理」")
 
         write("")
         write("3/8 可用节点检查", "h")
@@ -2581,14 +2606,18 @@ class MainWindow:
         在跑时才真的生效，代理停着的时候只改了一个指针却回一句「已锁定」。
         所有「让我能上网」的入口（启动本地代理 / 快速开始 / 锁定节点）统一走这一条。
         """
+        # 先看出口再看监听：没有可用节点时起监听只是占端口，
+        # 每个请求都只能回 502，那个「运行中」没有任何价值。
+        alive = sum(1 for p in self.proxies if store.usable(p))
+        if alive == 0:
+            self.status.set_dot(theme.COLOR_TEXT_FAINT)
+            self.status.set("local", "本地代理 待启动 · 无可用出口（先抓取并验证）")
+            return False, "没有可用出口：先抓取节点并验证"
         if not self.server or not getattr(self.server, "_running", False):
             self._start_server()
         if not self.server or not getattr(self.server, "_running", False):
             return False, (f"本地代理没起来（{self.settings['local_host']}:"
                            f"{self.settings['local_port']}）")
-        alive = sum(1 for p in self.proxies if store.usable(p))
-        if alive == 0:
-            return False, "没有可用出口：先抓取节点并验证"
         host = self.server.client_host()
         port = int(self.server.port)
         if not self.sys_proxy_mgr.is_applied:
