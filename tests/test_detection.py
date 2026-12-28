@@ -164,7 +164,7 @@ def test_fetch_limits_are_consumed():
     assert "workers: Optional[int] = None" in fsrc
     assert "per_source: Optional[int] = None" in fsrc
     assert "total: Optional[int] = None" in fsrc
-    assert "items[:per_cap]" in fsrc and "_dedup(picked)[:all_cap]" in fsrc
+    assert "items[:per_cap]" in fsrc and "deduped[:all_cap]" in fsrc
 
 
 def test_desktop_has_one_click_full_retest():

@@ -290,7 +290,8 @@ class SourcesDialog(tk.Toplevel):
         body.pack(fill="both", expand=True)
 
         DialogTitle(body, "公开源",
-                    "点首列切换启用 · 双击行编辑 · 解析器 auto 自适应订阅与明文，单源最多 500 条").pack(
+                    "点首列切换启用 · 双击行编辑 · 解析器 auto 自适应订阅与明文；"
+                    "单源条数上限在「配置 · 验证与选路」里调，默认 500").pack(
             anchor="w", pady=(0, 12))
 
         cols = ("idx", "enabled", "name", "url", "parser", "proto", "status", "count")

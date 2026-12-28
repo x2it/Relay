@@ -123,5 +123,6 @@ def test_pool_tally_buckets_partition_total():
 def test_fetch_summary_reports_three_distinct_numbers():
     """抓取结论必须区分「抓回 / 新增 / 池内」，不能只报一个「新增」冒充全部。"""
     src = (pathlib.Path(__file__).resolve().parents[1] / "ui/main_window.py").read_text(encoding="utf-8")
-    assert "抓取完成 · 抓回 {len(items)} 条 · 新增 {added} 条" in src
-    assert "池内共 {len(self.proxies)} 条" in src
+    assert "_fetch_funnel_text" in src
+    assert "入池 {kept:,} 条" in src
+    assert "池内共 {len(self.proxies):,} 条" in src

@@ -142,8 +142,26 @@ def _country_text(p):
     return (p.get("country") or "").strip().upper() or "未知"
 
 
+_INTERNAL_ERRORS = (AttributeError, TypeError, KeyError, IndexError,
+                    NameError, UnboundLocalError, ZeroDivisionError)
+
+
+def _plain_reason(exc: BaseException) -> str:
+    """把异常翻成一句用户能读的话。
+
+    Python 的内部错误（'tuple' object has no attribute 'get' 之类）对用户没有
+    任何信息量，只说明「我们写错了」；这类错误统一说「内部错误，已记入诊断」，
+    具体类名与出错位置留在 errlog 里，反馈时一并带走。其余异常多半是我们自己
+    抛出的人话（超时、格式不对、端口被占用），原样展示才不失真。
+    """
+    text = str(exc or "").strip()
+    if isinstance(exc, _INTERNAL_ERRORS) or not text:
+        return ("内部错误：这一步没有完成，详情已记入诊断（「诊断」第 7 节可复制反馈）")
+    return text
+
+
 def _traffic_line(st: dict) -> str:
-    """把流量计数写成一行可相加的等式，四个数严格分区。
+    """把流量计数写成一行四个严格分区的数，界面上不摆加法。
 
     旧写法把「请求 / 经代理 / 直连 / 失败」四个数并排放在一起，但它们是各分支
     分别累加的，同一次请求既进过「经代理」也进过「失败」，用户拿计算器一加
@@ -159,10 +177,15 @@ def _traffic_line(st: dict) -> str:
     # 界面按结案数报，等式恒成立；还有几个正在处理就单列「进行中」。
     total = proxy + direct + fail + internal
     pending = max(0, int(st.get("requests", 0)) - total)
-    tail = f" · 控制台 {internal}" if internal else ""
-    moving = f" · 进行中 {pending}" if pending else ""
-    return (f"已结案 {total} · 经代理 {proxy} · 直连 {direct} · 失败 {fail}{tail}{moving}"
-            f"（{proxy}+{direct}+{fail}{'+'+str(internal) if internal else ''}={total}）")
+    parts = [f"已结案 {total}", f"经代理 {proxy}", f"直连 {direct}", f"失败 {fail}"]
+    # 控制台与订阅接口的请求没出网，单列一项；四个数分区相加等于结案数。
+    # 早先把这道加法写进括号念给用户听（0+0+0+15+52=67），是自我解释式文案，
+    # 用户读到的不是信息而是「它在替自己做算术」。等式留给诊断面板，界面只报数。
+    if internal:
+        parts.append(f"本机控制台 {internal}")
+    if pending:
+        parts.append(f"进行中 {pending}")
+    return " · ".join(parts)
 
 
 def _speed_text(p):
@@ -310,7 +333,7 @@ class MainWindow:
         if self._start_server_if_ready():
             return
         self.status.set_dot(theme.COLOR_TEXT_FAINT)
-        self.status.set("local", "本地代理 待启动 · 无可用出口（先抓取并验证）")
+        self.status.set("local", "本地代理 待启动 · 无可用出口")
 
     def _start_server_if_ready(self) -> bool:
         """有可用出口才起监听；已在跑直接算成功。返回是否在跑。"""
@@ -726,7 +749,7 @@ class MainWindow:
         unsafe, unknown = c.get("unsafe", 0), c["unknown"]
         extra = f" · {STATUS_LABELS['unsafe']} {unsafe}" if unsafe else ""
         self.pool_counts_lbl.configure(
-            text=(f"共 {total} 个 · 可用 {ok} · 仅 HTTP {mid}{extra}"
+            text=(f"共 {total:,} 条 · 可用 {ok} · 仅 HTTP {mid}{extra}"
                   f" · 不可用 {bad} · 未检测 {unknown}"))
 
         # 比例条按容器真实像素算。以前写死 600px：窗口比它窄就溢出、比它宽就
@@ -735,12 +758,15 @@ class MainWindow:
         self._paint_pool_bar()
         if total == 0:
             note = "节点池为空：用「订阅导入」导入自己的订阅，或在控制台「节点」页抓取公开源"
-        elif ok == 0:
-            note = "还没有可用节点：先「全部重测」筛一遍，公开节点失效很快"
-        else:
+        elif ok:
             own = sum(1 for p in self.proxies
                       if str(p.get("tier") or "").lower() == "own")
             note = f"其中自备订阅 {own} 个，选路优先用你导入的节点"
+        elif unknown:
+            note = f"还有 {unknown:,} 个没测过：点「验证待测」先过一遍，公开节点失效很快"
+        else:
+            note = ("这轮节点全部连不上：换几个公开源再抓，或导入自己的订阅，"
+                    "公开源里的免费节点存活时间通常只有几小时")
         self.pool_note_lbl.configure(text=note)
 
     def _paint_pool_bar(self):
@@ -1398,7 +1424,10 @@ class MainWindow:
         rows = self._filter()
         if shown is None:
             shown = len(rows)
-        alive_in_filter = sum(1 for p in rows if store.usable(p))
+        # _filter() 返回的是 [(池内索引, 节点)]：这里必须拆包再判可用。
+        # 以前直接对 pair 调 store.usable()，于是每次刷新都抛
+        # 'tuple' object has no attribute 'get'，表头停在旧数字（「共 0 条」配 22 行）。
+        alive_in_filter = sum(1 for _i, p in rows if store.usable(p))
         alive_all = sum(1 for p in self.proxies if store.usable(p))
         total = len(self.proxies)
         if shown == total:
@@ -1572,6 +1601,7 @@ class MainWindow:
         self.prog_lbl.configure(text="开始抓取…")
         self._fetch_total = 0
         self._fetch_ok = 0
+        stats: dict = {}
 
         def work():
             try:
@@ -1585,9 +1615,10 @@ class MainWindow:
                         pass
                 items = fetcher.fetch_all(self.sources, on_progress=on_progress,
                                           cancel_event=self._check_cancel,
+                                          stats=stats,
                                           **self._fetch_limits())
                 try:
-                    self.root.after(0, lambda: self._fetch_done(items))
+                    self.root.after(0, lambda: self._fetch_done(items, dict(stats)))
                 except Exception:
                     self._ui_async(self._set_busy, False)
             except Exception as e:
@@ -1600,22 +1631,50 @@ class MainWindow:
 
     def _fetch_progress(self, done, total, name, count, ok):
         self.prog_bar["value"] = done
-        mark = Icon.OK_MARK if ok else Icon.FAIL_MARK
-        self.prog_lbl.configure(text=f"{mark} {name}  +{count}")
-        self.stat_lbl.configure(text=f"源 {done}/{total}  ·  成功 {self._fetch_ok}  ·  累计 {self._fetch_total}")
+        # 逐源一行：成功写「名字 · N 条」，失败写「名字 · 失败」，不用 OK/✗ 符号
+        # 加裸数字——那行是给眼睛扫的，不是给人猜的。
+        self.prog_lbl.configure(
+            text=f"{name} · {count:,} 条" if ok else f"{name} · 失败")
+        self.stat_lbl.configure(
+            text=f"源 {done}/{total}  ·  成功 {self._fetch_ok}  ·  "
+                 f"已读 {self._fetch_total:,} 条")
 
-    def _fetch_done(self, items):
+    def _fetch_funnel_text(self, items, added, stats=None) -> str:
+        """抓取结束那一行：读到多少 → 去重后多少 → 入池多少 → 新增多少 → 池内共多少。
+
+        以前只写「新增 N · 共 M」，旁边状态栏却写着「累计 52107」，两个数差三个
+        量级，用户只能怀疑有一半数字是编的。漏斗把每一步的损耗摆出来，数字自己
+        就能对上，不需要再补一句解释。
+        """
+        stats = stats or {}
+        raw = int(stats.get("raw") or 0)
+        deduped = int(stats.get("deduped") or len(items))
+        kept = int(stats.get("kept") or len(items))
+        parts = []
+        if raw:
+            parts.append(f"读到 {raw:,} 条")
+        parts.append(f"去重后 {deduped:,} 条")
+        parts.append(f"入池 {kept:,} 条")
+        if raw and raw > deduped:
+            parts.append(f"剔除重复/超上限 {raw - deduped:,} 条")
+        parts.append(f"新增 {added:,} 条")
+        parts.append(f"池内共 {len(self.proxies):,} 条")
+        return "抓取完成 · " + " · ".join(parts)
+
+    def _fetch_done(self, items, stats=None):
         try:
+            stats = stats or {}
             self.proxies, added = store.merge_proxies(self.proxies, items)
             store.save_sources(self.sources)   # 回写抓取状态
             self._force_save()
             self._refresh_table()
             self.prog_bar["value"] = 0
-            self.prog_lbl.configure(text=f"新增 {added} · 共 {len(self.proxies)}")
+            self.prog_lbl.configure(
+                text=self._fetch_funnel_text(items, added, stats))
             self.stat_lbl.configure(text="")
             self._quick_scan_async()          # 抓完先给结论：这批到底有没有戏
         except Exception as e:
-            ui_notify.error("处理出错", str(e))
+            ui_notify.error("操作没有完成", _plain_reason(e))
         finally:
             self._set_busy(False)
 
@@ -1623,7 +1682,7 @@ class MainWindow:
         self._set_busy(False)
         self.prog_bar["value"] = 0
         self.prog_lbl.configure(text="抓取出错")
-        ui_notify.error("抓取异常", str(e))
+        ui_notify.error("抓取没有完成", _plain_reason(e))
 
     # ---------------- 验证 ----------------
     def _on_check_btn_click(self):
@@ -1783,7 +1842,7 @@ class MainWindow:
                     text=f"{(source_label + ' · ') if source_label else ''}可用 {alive}"
                          f" · 新增 {max(0, alive - alive0)}")
         except Exception as e:
-            ui_notify.error("处理出错", str(e))
+            ui_notify.error("操作没有完成", _plain_reason(e))
         finally:
             self._check_cancel.clear()
             self._check_running = False
@@ -1811,7 +1870,7 @@ class MainWindow:
         self._set_busy(False)
         self.prog_bar["value"] = 0
         self.prog_lbl.configure(text="验证出错")
-        ui_notify.error("验证异常", str(e))
+        ui_notify.error("验证没有完成", _plain_reason(e))
 
     # ---------------- 快速开始 ----------------
     def _show_oneshot_menu(self):
@@ -2048,6 +2107,7 @@ class MainWindow:
         self.prog_lbl.configure(text="快速开始 · 抓取中…")
         self._fetch_total = 0
         self._fetch_ok = 0
+        stats: dict = {}
 
         def work():
             try:
@@ -2061,9 +2121,10 @@ class MainWindow:
                         pass
                 items = fetcher.fetch_all(self.sources, on_progress=on_progress,
                                           cancel_event=self._check_cancel,
+                                          stats=stats,
                                           **self._fetch_limits())
                 try:
-                    self.root.after(0, lambda: self._fetch_done_cb(items, cb))
+                    self.root.after(0, lambda: self._fetch_done_cb(items, cb, dict(stats)))
                 except Exception:
                     self._ui_async(self._set_busy, False)
             except Exception as e:
@@ -2074,21 +2135,19 @@ class MainWindow:
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _fetch_done_cb(self, items, cb):
+    def _fetch_done_cb(self, items, cb, stats=None):
         try:
             self.proxies, added = store.merge_proxies(self.proxies, items)
             store.save_sources(self.sources)   # 回写抓取状态
             self._force_save()
             self._refresh_table()
-            # 三个数各有含义：抓回（源里拿到多少条）、新增（合并进池的）、池内（合并后总量）。
-            # 只写「新增 N」会让用户以为抓到了 N 条，而实际抓回的可能多得多。
+            # 与「抓取节点」同一条漏斗文案：读到 → 去重后 → 入池 → 新增 → 池内。
             self.prog_lbl.configure(
-                text=(f"抓取完成 · 抓回 {len(items)} 条 · 新增 {added} 条"
-                      f" · 池内共 {len(self.proxies)} 条"))
+                text=self._fetch_funnel_text(items, added, stats))
             cb()
         except Exception as e:
             self._set_busy(False)
-            ui_notify.error("处理出错", str(e))
+            ui_notify.error("操作没有完成", _plain_reason(e))
 
     def _oneshot_after_fetch(self):
         """抓完先快筛：60 秒内定性，没戏就直说，不让用户白等 40 分钟全量验证。"""
@@ -2127,7 +2186,15 @@ class MainWindow:
     def _quick_scan_report(self, rep):
         from core import quickscan
         self.prog_lbl.configure(text=quickscan.summary_text(rep))
-        self.stat_lbl.configure(text=rep.get("advice", ""))
+        advice = rep.get("advice", "")
+        # 快筛只覆盖明文协议（加密节点快筛判不出来）。池里若已有自备订阅的可用节点，
+        # 「免费池没戏」就不能让用户以为整个软件不能用了——把这份底牌明说出来。
+        if rep.get("verdict") in (quickscan.VERDICT_NONE, quickscan.VERDICT_EMPTY):
+            own = sum(1 for p in self.proxies
+                      if store.usable(p) and str(p.get("tier") or "").lower() == "own")
+            if own:
+                advice = f"{advice}。自备订阅里已有 {own} 个可用节点，选路会优先用它们"
+        self.stat_lbl.configure(text=advice)
 
     def _oneshot_quick_done(self, rep):
         """快筛结论决定要不要继续全量验证。"""
@@ -2188,7 +2255,7 @@ class MainWindow:
             cb()
         except Exception as e:
             self._set_busy(False)
-            ui_notify.error("处理出错", str(e))
+            ui_notify.error("操作没有完成", _plain_reason(e))
 
     def _oneshot_after_check(self, reused=None):
         alive = sum(1 for p in self.proxies if store.usable(p))
@@ -2611,7 +2678,7 @@ class MainWindow:
         alive = sum(1 for p in self.proxies if store.usable(p))
         if alive == 0:
             self.status.set_dot(theme.COLOR_TEXT_FAINT)
-            self.status.set("local", "本地代理 待启动 · 无可用出口（先抓取并验证）")
+            self.status.set("local", "本地代理 待启动 · 无可用出口")
             return False, "没有可用出口：先抓取节点并验证"
         if not self.server or not getattr(self.server, "_running", False):
             self._start_server()
@@ -3419,22 +3486,22 @@ class MainWindow:
                      f"{cur.get('latency_ms', 0)}ms{lock_tag}", fg=theme.COLOR_TEXT)
         else:
             rows["当前出口"][0].configure(text="○", fg=theme.COLOR_TEXT_FAINT)
-            rows["当前出口"][1].configure(text="尚未选中（先抓取并验证节点）",
+            rows["当前出口"][1].configure(text="尚未选中 · 等待验证出可用节点",
                                           fg=theme.COLOR_TEXT_FAINT)
         alive = sum(1 for p in self.proxies if store.usable(p))
         if self.server:
             st = self.server.stats
-            text = ("请求 " + _traffic_line(st))
+            text = _traffic_line(st)
             rows["流量统计"][0].configure(text="●", fg=theme.COLOR_TEXT_MUTED)
         else:
-            text = f"节点 {len(self.proxies)} · 可用 {alive} · 本地代理未运行"
+            text = f"共 {len(self.proxies):,} 条 · 可用 {alive} · 本地代理未运行"
             rows["流量统计"][0].configure(text="○", fg=theme.COLOR_TEXT_FAINT)
         rows["流量统计"][1].configure(text=text, fg=theme.COLOR_TEXT_MUTED)
 
     def _tick(self):
         if self.server:
             st = self.server.stats
-            self.status.set("stats", "请求 " + _traffic_line(st))
+            self.status.set("stats", "流量 " + _traffic_line(st))
             cur = self.rotator.current()
             alive = sum(1 for p in self.proxies if store.usable(p))
             if cur:
@@ -3443,7 +3510,9 @@ class MainWindow:
                                 f"当前出口 {cur['ip']}:{cur['port']} · {cur['protocol']} · "
                                 f"{cur.get('latency_ms', 0)}ms{lock_tag}")
             elif alive == 0:
-                self.status.set("upstream", "无可用节点，先抓取并验证")
+                # 池内条数由右侧「全池可用 0 / N」负责，这里只说出入口状态，
+                # 不再把「先抓取并验证」这句操作指引同时挂在状态栏和卡片说明里。
+                self.status.set("upstream", "无可用出口")
             else:
                 self.status.set("upstream", f"可用 {alive} 个，等待选择出口…")
         self._update_home_overview()

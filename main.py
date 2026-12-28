@@ -696,9 +696,16 @@ def main():
             errlog.record(exc, "ui.callback", spot)
         except Exception:
             pass
+        # 界面只给一句人话：类名与英文原文（'tuple' object has no attribute
+        # 'get'）对用户没有信息量，反而像程序在把内部日志吐到脸上。
+        # 真要排查，诊断第 7 节里有 where / kind / message / 出错行，可一键复制。
         try:
-            app.prog_lbl.configure(
-                text=f"界面操作出错：{exc.__class__.__name__}: {exc}")
+            if isinstance(exc, (AttributeError, TypeError, KeyError, IndexError,
+                                NameError, UnboundLocalError)):
+                text = "界面操作出错 · 已记入诊断（第 7 节可复制反馈）"
+            else:
+                text = f"界面操作出错 · {exc}"
+            app.prog_lbl.configure(text=text)
         except Exception:
             pass
 

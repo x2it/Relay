@@ -95,7 +95,9 @@ def idle_hint(todo: int, total: int) -> str:
     if not total:
         return "就绪"
     if not todo:
-        return f"全部 {total} 个都是新的（10 分钟内测过）；要重测请点「全部重测」"
+        # todo 为 0 表示「没有待测」，也就是都在 10 分钟内测过；说成「都是新的」
+        # 正好相反（新的=没测过），用户会以为一次都没测却点不动验证。
+        return f"全部 {total} 个都在 10 分钟内测过；要重测请点「全部重测」"
     return f"待测 {todo} / 共 {total}；「全部重测」会忽略新鲜度，一条不留地重测"
 
 

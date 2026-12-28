@@ -257,7 +257,8 @@ def fetch_all(sources: List[Dict],
               cancel_event=None,
               workers: Optional[int] = None,
               per_source: Optional[int] = None,
-              total: Optional[int] = None) -> List[Dict]:
+              total: Optional[int] = None,
+              stats: Optional[dict] = None) -> List[Dict]:
     """并发抓取所有源（仅抓 enabled=True 的）。
 
     on_progress(done, total, name, count, ok)
@@ -269,18 +270,26 @@ def fetch_all(sources: List[Dict],
     workers / per_source / total 是「配置 · 抓取」里的三个可调项：并发源数、
     单源最多留多少条、本次最多留多少条。传 None 用出厂默认，界面改了就按界面的
     来，不传的地方（CLI / 云侧）行为不变。
+
+    stats 传一个空 dict 进来会填上本次的漏斗：raw（源里读到的总条数）、
+    per_source（按单源上限留下的）、deduped（跨源去重后）、kept（最终交给池子的）。
+    界面用它把「抓回 5 万条、池里 3000 条」讲清楚，而不是让两个数互相打架。
     """
     fetched: List[tuple] = []
     # 过滤掉被禁用的源
     active = [s for s in sources if s.get("enabled", True)]
-    total = len(active)
+    # 进度分母叫 sources_total，别复用参数名 total：
+    # 以前这里把形参 total（本次总量上限）覆盖成「源个数」，紧接着算 all_cap 时
+    # 拿到的就是 36，于是「本次总量 3000」实际只留 36 条——真实抓到 5 万条、
+    # 池里只有几十条，用户自然觉得数字全是乱的。
+    sources_total = len(active)
     done = 0
 
     from core.concurrency import BUDGETS, bounded_workers, isolated
     per_cap = MAX_PER_SOURCE if per_source is None else max(1, int(per_source))
     all_cap = MAX_FETCH_RESULTS if total is None else max(1, int(total))
     want = FETCH_WORKERS if workers is None else max(1, min(32, int(workers)))
-    workers = bounded_workers(min(want, total or 1), want, 1, 32)
+    workers = bounded_workers(min(want, sources_total or 1), want, 1, 32)
     fetch_budget = BUDGETS("fetch")
 
     def _fetch(src):
@@ -310,11 +319,20 @@ def fetch_all(sources: List[Dict],
                 print(f"[fetcher] {name} 抓取失败: {e}")
             done += 1
             if on_progress:
-                isolated(on_progress, done, total, name, count, ok)
+                isolated(on_progress, done, sources_total, name, count, ok)
 
     # 单源限量后再全局去重截断：避免个别上万条的大池源独占名额，
     # 保证池子规模可控、验证耗时稳定；不再依赖无实际意义的源分级标签。
     picked: List[Dict] = []
     for _src, items in fetched:
         picked.extend(items[:per_cap])
-    return _dedup(picked)[:all_cap]
+    deduped = _dedup(picked)
+    kept = deduped[:all_cap]
+    if stats is not None:
+        stats.update({
+            "raw": sum(len(items) for _src, items in fetched),
+            "per_source": len(picked),
+            "deduped": len(deduped),
+            "kept": len(kept),
+        })
+    return kept
