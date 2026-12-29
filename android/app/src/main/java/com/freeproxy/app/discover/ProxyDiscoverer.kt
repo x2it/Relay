@@ -34,7 +34,11 @@ internal object IpFilter {
         if (host.isBlank()) return true
         // IPv6 直接拒绝
         if (host.startsWith("[")) return true
-        val ipInt = hostToInt(host) ?: return true // 解析失败也视为 bogon
+        // 订阅里的节点经常写域名（node.example.com），域名不是 bogon，交给 DNS 去解析。
+        // 只有「全是数字和点」的串才按 IP 处理；这种串解析不成合法四段地址时才算 bogon。
+        val looksLikeIpv4 = host.all { it.isDigit() || it == '.' }
+        if (!looksLikeIpv4) return false
+        val ipInt = hostToInt(host) ?: return true
         val ip = ipInt.toLong() and 0xFFFFFFFFL // 转成 Long 方便无符号比较
 
         // 0.0.0.0/8      : 0.0.0.0   - 0.255.255.255
