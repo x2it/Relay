@@ -144,23 +144,33 @@ data class ProxyInfo(
      */
     fun displayTitle(): String {
         val raw = nodeName?.takeIf { it.isNotBlank() } ?: return "$host:$port"
-        var s = raw
-        // 去掉最多两段结尾方括号标签（[BGP]、【中转】、（IEPL）都算）
-        repeat(2) {
-            val m = TRAILING_TAG.find(s) ?: return@repeat
-            s = s.removeRange(m.range).trim()
-        }
-        // 中西文之间补空格：香港D -> 香港 D，US01 -> US 01 保持不变的部分不动
+        var s = peelTags().first.trim()
+        // 中西文之间补空格：香港D -> 香港 D
         s = CJK_LATIN.replace(s, "$1 $2").replace(Regex("\\s{2,}"), " ").trim()
         return s.ifBlank { raw }
     }
 
     /** 标题里摘出来的属性标签（如 BGP、中转），最多两条，供列表以 chip 呈现 */
-    fun displayTags(): List<String> {
-        val raw = nodeName?.takeIf { it.isNotBlank() } ?: return emptyList()
-        return TRAILING_TAG.findAll(raw).map { it.groupValues[1].trim() }
-            .filter { it.isNotEmpty() && it.length <= 8 }
-            .take(2).toList()
+    fun displayTags(): List<String> = peelTags().second
+
+    /**
+     * 从名字结尾逐段摘方括号标签，返回「去掉标签后的名字」与「按原顺序排好的标签」。
+     *
+     * 必须一段一段剥：正则一次找到底只会在最后一个 `]` 处匹配，
+     * 「日本B【中转】[IEPL]」会只剩 IEPL，标题里仍留着【中转】。
+     */
+    private fun peelTags(): Pair<String, List<String>> {
+        val raw = nodeName?.takeIf { it.isNotBlank() } ?: return "$host:$port" to emptyList()
+        var s = raw
+        val tags = ArrayList<String>()
+        while (tags.size < 2) {
+            val m = TRAILING_TAG.find(s) ?: break
+            val tag = m.groupValues[1].trim()
+            if (tag.isEmpty() || tag.length > 8) break
+            tags.add(0, tag)
+            s = s.removeRange(m.range).trim()
+        }
+        return s to tags
     }
 
     /** 实测下载速度，未测到返回 null（界面据此不显示速度，而不是显示「快」） */
