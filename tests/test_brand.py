@@ -118,3 +118,14 @@ def test_ico_has_all_sizes_windows_asks_for():
     have = {s for s in ico.info.get("sizes", set())}
     for need in (16, 32, 48, 256):
         assert (need, need) in have, f"ico 缺 {need}px"
+
+
+def test_release_shas_are_generated_not_pasted():
+    """v3.17.6 的 Windows 校验文件里写的是 APK 的摘要，手工复制错行。
+
+    校验文件错了比没有更糟：用户照着校验会判「下载损坏」。
+    现在由 tools/make_shas.py 逐文件计算，文件名一并写进去，`sha256sum -c` 可直接用。
+    """
+    src = (ROOT / "tools/make_shas.py").read_text(encoding="utf-8")
+    assert "hashlib.sha256" in src
+    assert 'f"{digest(p)}  {p.name}\\n"' in src, "摘要要与文件名成对写出"
