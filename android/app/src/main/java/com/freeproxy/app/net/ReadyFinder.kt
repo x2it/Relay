@@ -6,6 +6,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -141,6 +143,8 @@ class ReadyFinder(
         // 批次大小 = 内核 fleet 上限：一次把全部候选常驻进同一个内核。
         // 旧实现按并发数（8）分批 → 每批都要 reload 内核 → 反复重启，
         // 既打断用户正在用的 VPN 出口，又把前几批的内核日志抹掉。
+        // 并发闸门：整批留驻内核，但同时在跑的探测数不超过用户设定
+        val gate = Semaphore(concurrency.coerceAtLeast(1))
         var cursor = 0
         while (cursor < covers) {
             scope.ensureActive()
@@ -181,14 +185,17 @@ class ReadyFinder(
                     }
                 }
             }
+            // 同时在探测的条数由「同时探测的节点」决定。此前这里把整批一次全发出去，
+            // 设置项调了没有任何作用（用户看到的 24 只影响另一个动作，这里是 64 条齐发）。
+            // 现在整批仍然常驻同一个内核（避免反复重载），但真正并发的探测数受闸门约束。
             val defs = chunk.map { p ->
                 scope.async(Dispatchers.IO) {
                     // validate 不抛超时/网络异常（一律转 ValResult）；只有协程取消会抛出
-                    val r = tester.validate(
+                    val r = gate.withPermit { tester.validate(
                         p, levels, timeoutMs,
                         targetUrl = bar.targetUrl, targetKey = bar.targetKey,
                         useProbePort = true,
-                    )
+                    ) }
                     runCatching { repo.updateValidation(p.id, r) }
                     r.failReason?.let { failReasons.add(it) }
                     r

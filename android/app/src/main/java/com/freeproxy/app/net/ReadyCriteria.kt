@@ -1,5 +1,6 @@
 package com.freeproxy.app.net
 
+import com.freeproxy.app.data.PrefRange
 import com.freeproxy.app.data.model.AnonymityLevel
 import com.freeproxy.app.data.model.ProxyInfo
 import kotlin.math.log2
@@ -53,11 +54,17 @@ data class ReadyBar(
 
     fun normalized(): ReadyBar = copy(
         url = targetUrl,
-        maxLatencyMs = maxLatencyMs.coerceIn(100L, 30_000L),
-        // 速度下限不允许被「归一化」成 0：0 会被误当成「不限」而放行实测慢节点
-        minKbps = minKbps.coerceIn(1L, 100_000L),
-        needCount = needCount.coerceIn(1, 20),
-        maxFail = maxFail.coerceIn(1, 50),
+        // 三处共用一套区间：设置界面的上下限、这里归一化、写入存储的钳位。
+        // 速度下限不允许归一化成 0：0 会被误当成「不限」而放行实测慢节点，
+        // 所以区间从 100 起，界面也不再提供 0 这个看似能设、实际被抬回去的值。
+        maxLatencyMs = maxLatencyMs.coerceIn(
+            PrefRange.READY_LATENCY.first.toLong(), PrefRange.READY_LATENCY.last.toLong(),
+        ),
+        minKbps = minKbps.coerceIn(
+            PrefRange.READY_MIN_KBPS.first.toLong(), PrefRange.READY_MIN_KBPS.last.toLong(),
+        ),
+        needCount = needCount.coerceIn(PrefRange.READY_NEED.first, PrefRange.READY_NEED.last),
+        maxFail = maxFail.coerceIn(PrefRange.MAX_FAIL.first, PrefRange.MAX_FAIL.last),
     )
 
     fun describe(): String = buildString {
@@ -69,7 +76,8 @@ data class ReadyBar(
     }
 
     companion object {
-        const val DEFAULT_MAX_LATENCY_MS = 3000L
+        // 默认值与设置页、存储三处同源，不各写一个数
+        const val DEFAULT_MAX_LATENCY_MS = 3_000L
         const val DEFAULT_MIN_KBPS = 200L
         const val DEFAULT_NEED = 2
         const val DEFAULT_MAX_FAIL = ProxyInfo.DEFAULT_FAIL_LIMIT

@@ -17,6 +17,69 @@ import kotlinx.coroutines.flow.map
 private val Context.dataStore by preferencesDataStore(name = "user_prefs")
 
 /**
+ * 每个数值设置的唯一取值范围与默认值。
+ *
+ * 为什么要有这一处：界面上的上下限、写入存储时的钳位、判定逻辑里的归一是三份代码，
+ * 各写一个数就会互相矛盾 —— 界面允许 10000，存储按 30000 收，判定又按 3000 算，
+ * 用户调到 15000 看到的是「已生效」，实际被悄悄退回。这里只定义一次，三处都引用它。
+ *
+ * 上限不设成「看着顺眼的小数字」：同时探测的节点上限就是内核 fleet 能同时挂的节点数，
+ * 列表有 39 条时，用户就该能把它调到 39 以上一次测完，而不是卡在 24 分两批。
+ */
+object PrefRange {
+    /** 单次探测的连接与读取上限 */
+    val TEST_TIMEOUT = 2_000..30_000
+    const val TEST_TIMEOUT_DEFAULT = 8_000
+
+    /** 本地代理与切换节点时等上游建连的上限 */
+    val CONNECT_TIMEOUT = 3_000..60_000
+    const val CONNECT_TIMEOUT_DEFAULT = 10_000
+
+    /** 失败累计到它就不再选路，也是「清理失效」的删除线 */
+    val MAX_FAIL = 2..20
+    const val MAX_FAIL_DEFAULT = 5
+
+    /** 一次并发请求几个源 */
+    val FETCH_WORKERS = 1..32
+    const val FETCH_WORKERS_DEFAULT = 6
+
+    val FETCH_PER_SOURCE = 1..20_000
+    const val FETCH_PER_SOURCE_DEFAULT = 500
+
+    val FETCH_TOTAL = 1..50_000
+    const val FETCH_TOTAL_DEFAULT = 3_000
+
+    /** 同时探测的节点：上限等于内核 fleet 能同时挂载的节点数（SingBoxManager.MAX_FLEET_NODES） */
+    val CONCURRENCY = 2..64
+    const val CONCURRENCY_DEFAULT = 8
+
+    /** 已验证结论的有效期 */
+    val RETEST_MIN = 5..1_440
+    const val RETEST_MIN_DEFAULT = 30
+
+    /** 连接前自动挑最快的候选广度 */
+    val AUTO_PICK_N = 3..20
+    const val AUTO_PICK_N_DEFAULT = 10
+
+    /** 够用标准 */
+    val READY_LATENCY = 200..10_000
+    const val READY_LATENCY_DEFAULT = 3_000
+
+    val READY_MIN_KBPS = 100..5_000
+    const val READY_MIN_KBPS_DEFAULT = 200
+
+    val READY_NEED = 1..10
+    const val READY_NEED_DEFAULT = 2
+
+    /** 连接后维持：周期复测当前节点 */
+    val KEEP_INTERVAL = 30..1_800
+    const val KEEP_INTERVAL_DEFAULT = 120
+}
+
+/** 把数值夹进某个范围。区间只来自 PrefRange，留给调用方的自由度只有「夹」这一件事。 */
+internal fun Int.within(r: IntRange): Int = coerceIn(r.first, r.last)
+
+/**
  * 用户设置（DataStore）
  */
 class UserPreferences(private val ctx: Context) {
@@ -47,11 +110,11 @@ class UserPreferences(private val ctx: Context) {
     }
 
     val testTimeoutMs: Flow<Int> = ctx.dataStore.data.map {
-        it[KEY_TEST_TIMEOUT] ?: 8000
+        (it[KEY_TEST_TIMEOUT] ?: PrefRange.TEST_TIMEOUT_DEFAULT).within(PrefRange.TEST_TIMEOUT)
     }
 
     val connectTimeoutMs: Flow<Int> = ctx.dataStore.data.map {
-        it[KEY_CONNECT_TIMEOUT] ?: 10000
+        (it[KEY_CONNECT_TIMEOUT] ?: PrefRange.CONNECT_TIMEOUT_DEFAULT).within(PrefRange.CONNECT_TIMEOUT)
     }
 
     val autoReconnect: Flow<Boolean> = ctx.dataStore.data.map {
@@ -59,7 +122,8 @@ class UserPreferences(private val ctx: Context) {
     }
 
     val maxFail: Flow<Int> = ctx.dataStore.data.map {
-        it[KEY_MAX_FAIL] ?: com.freeproxy.app.data.model.ProxyInfo.DEFAULT_FAIL_LIMIT
+        (it[KEY_MAX_FAIL] ?: com.freeproxy.app.data.model.ProxyInfo.DEFAULT_FAIL_LIMIT)
+            .within(PrefRange.MAX_FAIL)
     }
 
     val routeMode: Flow<RouteMode> = ctx.dataStore.data.map {
@@ -108,48 +172,52 @@ class UserPreferences(private val ctx: Context) {
     }
     suspend fun setCustomTargetUrl(url: String) =
         ctx.dataStore.edit { it[KEY_CUSTOM_TARGET_URL] = url.trim() }
-    suspend fun setTestTimeout(ms: Int) = ctx.dataStore.edit { it[KEY_TEST_TIMEOUT] = ms }
-    suspend fun setConnectTimeout(ms: Int) = ctx.dataStore.edit { it[KEY_CONNECT_TIMEOUT] = ms }
+    suspend fun setTestTimeout(ms: Int) = ctx.dataStore.edit {
+        it[KEY_TEST_TIMEOUT] = ms.within(PrefRange.TEST_TIMEOUT)
+    }
+    suspend fun setConnectTimeout(ms: Int) = ctx.dataStore.edit {
+        it[KEY_CONNECT_TIMEOUT] = ms.within(PrefRange.CONNECT_TIMEOUT)
+    }
     suspend fun setAutoReconnect(v: Boolean) = ctx.dataStore.edit { it[KEY_AUTO_RECONNECT] = v.toString() }
-    suspend fun setMaxFail(v: Int) = ctx.dataStore.edit { it[KEY_MAX_FAIL] = v }
+    suspend fun setMaxFail(v: Int) = ctx.dataStore.edit { it[KEY_MAX_FAIL] = v.within(PrefRange.MAX_FAIL) }
     suspend fun setRouteMode(m: RouteMode) = ctx.dataStore.edit { it[KEY_ROUTE_MODE] = m.code }
     suspend fun setExcludedApps(apps: Set<String>) = ctx.dataStore.edit { it[KEY_EXCLUDED_APPS] = apps }
 
 
     /** 重测间隔（分钟）：上次验证未超此间隔的代理跳过，默认 30 分钟，范围 5..1440 */
     val retestIntervalMin: Flow<Int> = ctx.dataStore.data.map {
-        (it[KEY_RETEST_INTERVAL_MIN] ?: 30).coerceIn(5, 1440)
+        (it[KEY_RETEST_INTERVAL_MIN] ?: PrefRange.RETEST_MIN_DEFAULT).within(PrefRange.RETEST_MIN)
     }
     suspend fun setRetestIntervalMin(v: Int) =
-        ctx.dataStore.edit { it[KEY_RETEST_INTERVAL_MIN] = v.coerceIn(5, 1440) }
+        ctx.dataStore.edit { it[KEY_RETEST_INTERVAL_MIN] = v.within(PrefRange.RETEST_MIN) }
 
     /** 验证并发数：默认 8，范围 2..24（移动端不建议过高） */
     val validationConcurrency: Flow<Int> = ctx.dataStore.data.map {
-        (it[KEY_VALIDATION_CONCURRENCY] ?: 8).coerceIn(2, 24)
+        (it[KEY_VALIDATION_CONCURRENCY] ?: PrefRange.CONCURRENCY_DEFAULT).within(PrefRange.CONCURRENCY)
     }
     suspend fun setValidationConcurrency(v: Int) =
-        ctx.dataStore.edit { it[KEY_VALIDATION_CONCURRENCY] = v.coerceIn(2, 24) }
+        ctx.dataStore.edit { it[KEY_VALIDATION_CONCURRENCY] = v.within(PrefRange.CONCURRENCY) }
 
     /** 抓取并发源数：默认 6，范围 1..32（与桌面 fetch_workers 同名同义）。 */
     val fetchWorkers: Flow<Int> = ctx.dataStore.data.map {
-        (it[KEY_FETCH_WORKERS] ?: 6).coerceIn(1, 32)
+        (it[KEY_FETCH_WORKERS] ?: PrefRange.FETCH_WORKERS_DEFAULT).within(PrefRange.FETCH_WORKERS)
     }
     suspend fun setFetchWorkers(v: Int) =
-        ctx.dataStore.edit { it[KEY_FETCH_WORKERS] = v.coerceIn(1, 32) }
+        ctx.dataStore.edit { it[KEY_FETCH_WORKERS] = v.within(PrefRange.FETCH_WORKERS) }
 
     /** 单源上限：默认 500，范围 1..20000。 */
     val fetchPerSource: Flow<Int> = ctx.dataStore.data.map {
-        (it[KEY_FETCH_PER_SOURCE] ?: 500).coerceIn(1, 20_000)
+        (it[KEY_FETCH_PER_SOURCE] ?: PrefRange.FETCH_PER_SOURCE_DEFAULT).within(PrefRange.FETCH_PER_SOURCE)
     }
     suspend fun setFetchPerSource(v: Int) =
-        ctx.dataStore.edit { it[KEY_FETCH_PER_SOURCE] = v.coerceIn(1, 20_000) }
+        ctx.dataStore.edit { it[KEY_FETCH_PER_SOURCE] = v.within(PrefRange.FETCH_PER_SOURCE) }
 
     /** 本次总量上限：默认 3000，范围 1..50000；单源上限大于总量时以总量为准。 */
     val fetchTotal: Flow<Int> = ctx.dataStore.data.map {
-        (it[KEY_FETCH_TOTAL] ?: 3000).coerceIn(1, 50_000)
+        (it[KEY_FETCH_TOTAL] ?: PrefRange.FETCH_TOTAL_DEFAULT).within(PrefRange.FETCH_TOTAL)
     }
     suspend fun setFetchTotal(v: Int) =
-        ctx.dataStore.edit { it[KEY_FETCH_TOTAL] = v.coerceIn(1, 50_000) }
+        ctx.dataStore.edit { it[KEY_FETCH_TOTAL] = v.within(PrefRange.FETCH_TOTAL) }
 
     /** 自动测试等级（默认 L1+L2+L3） */
     val autoTestLevels: Flow<Set<String>> = ctx.dataStore.data.map {
@@ -160,10 +228,10 @@ class UserPreferences(private val ctx: Context) {
 
     /** 自动挑最快前 N 条（默认 10，范围 3..20） */
     val autoPickTopN: Flow<Int> = ctx.dataStore.data.map {
-        (it[KEY_AUTO_PICK_TOP_N] ?: 10).coerceIn(3, 20)
+        (it[KEY_AUTO_PICK_TOP_N] ?: PrefRange.AUTO_PICK_N_DEFAULT).within(PrefRange.AUTO_PICK_N)
     }
     suspend fun setAutoPickTopN(v: Int) =
-        ctx.dataStore.edit { it[KEY_AUTO_PICK_TOP_N] = v.coerceIn(3, 20) }
+        ctx.dataStore.edit { it[KEY_AUTO_PICK_TOP_N] = v.within(PrefRange.AUTO_PICK_N) }
 
     // ========================================================================
     // 够用标准（satisficing）：目标站点 + 达标线 + 维持
@@ -178,24 +246,24 @@ class UserPreferences(private val ctx: Context) {
 
     /** 达标延迟上限（ms），默认 1500 */
     val readyMaxLatencyMs: Flow<Int> = ctx.dataStore.data.map {
-        (it[KEY_READY_MAX_LATENCY] ?: 3000).coerceIn(100, 30_000)
+        (it[KEY_READY_MAX_LATENCY] ?: PrefRange.READY_LATENCY_DEFAULT).within(PrefRange.READY_LATENCY)
     }
     suspend fun setReadyMaxLatencyMs(v: Int) =
-        ctx.dataStore.edit { it[KEY_READY_MAX_LATENCY] = v.coerceIn(100, 30_000) }
+        ctx.dataStore.edit { it[KEY_READY_MAX_LATENCY] = v.within(PrefRange.READY_LATENCY) }
 
     /** 达标速度下限（KB/s），默认 200：连通但极慢等于不可用，不能留空或默认 0 */
     val readyMinKbps: Flow<Int> = ctx.dataStore.data.map {
-        (it[KEY_READY_MIN_KBPS] ?: 200).coerceIn(0, 100_000)
+        (it[KEY_READY_MIN_KBPS] ?: PrefRange.READY_MIN_KBPS_DEFAULT).within(PrefRange.READY_MIN_KBPS)
     }
     suspend fun setReadyMinKbps(v: Int) =
-        ctx.dataStore.edit { it[KEY_READY_MIN_KBPS] = v.coerceIn(0, 100_000) }
+        ctx.dataStore.edit { it[KEY_READY_MIN_KBPS] = v.within(PrefRange.READY_MIN_KBPS) }
 
     /** 需要几个达标节点（默认 2：留一个冗余便于失效秒切） */
     val readyNeedCount: Flow<Int> = ctx.dataStore.data.map {
-        (it[KEY_READY_NEED] ?: 2).coerceIn(1, 20)
+        (it[KEY_READY_NEED] ?: PrefRange.READY_NEED_DEFAULT).within(PrefRange.READY_NEED)
     }
     suspend fun setReadyNeedCount(v: Int) =
-        ctx.dataStore.edit { it[KEY_READY_NEED] = v.coerceIn(1, 20) }
+        ctx.dataStore.edit { it[KEY_READY_NEED] = v.within(PrefRange.READY_NEED) }
 
     /** 连接后是否自动维持（失效自动换节点） */
     val keepReady: Flow<Boolean> = ctx.dataStore.data.map {
@@ -206,10 +274,10 @@ class UserPreferences(private val ctx: Context) {
 
     /** 维持复测间隔（秒），默认 120 */
     val keepReadyIntervalSec: Flow<Int> = ctx.dataStore.data.map {
-        (it[KEY_KEEP_READY_INTERVAL] ?: 120).coerceIn(20, 3600)
+        (it[KEY_KEEP_READY_INTERVAL] ?: PrefRange.KEEP_INTERVAL_DEFAULT).within(PrefRange.KEEP_INTERVAL)
     }
     suspend fun setKeepReadyIntervalSec(v: Int) =
-        ctx.dataStore.edit { it[KEY_KEEP_READY_INTERVAL] = v.coerceIn(20, 3600) }
+        ctx.dataStore.edit { it[KEY_KEEP_READY_INTERVAL] = v.within(PrefRange.KEEP_INTERVAL) }
 
     /**
      * 代理URL快捷格式：scheme://user:pass@host:port

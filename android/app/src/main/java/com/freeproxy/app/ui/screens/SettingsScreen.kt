@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.freeproxy.app.data.PrefRange
 import com.freeproxy.app.ui.AppEntry
 import com.freeproxy.app.ui.RelayRadio
 import com.freeproxy.app.ui.SettingsViewModel
@@ -200,16 +201,16 @@ fun SettingsScreen(
 
             // ==================== 网络 ====================
             GroupHeader("网络")
-            val testTimeout by vm.testTimeout.collectAsState(initial = 8000)
-            val connTimeout by vm.connectTimeout.collectAsState(initial = 10000)
+            val testTimeout by vm.testTimeout.collectAsState(initial = PrefRange.TEST_TIMEOUT_DEFAULT)
+            val connTimeout by vm.connectTimeout.collectAsState(initial = PrefRange.CONNECT_TIMEOUT_DEFAULT)
             val autoReconnect by vm.autoReconnect.collectAsState(initial = true)
-            val maxFail by vm.maxFail.collectAsState(initial = 5)
+            val maxFail by vm.maxFail.collectAsState(initial = PrefRange.MAX_FAIL_DEFAULT)
 
             TStepper(
                 label = "检测超时",
                 value = testTimeout,
                 unit = "ms",
-                range = 2000..30000,
+                range = PrefRange.TEST_TIMEOUT,
                 step = 2000,
                 color = Seed,
                 onChange = vm::setTestTimeout,
@@ -218,7 +219,7 @@ fun SettingsScreen(
                 label = "连接超时",
                 value = connTimeout,
                 unit = "ms",
-                range = 3000..60000,
+                range = PrefRange.CONNECT_TIMEOUT,
                 step = 3000,
                 color = Warn,
                 onChange = vm::setConnectTimeout,
@@ -227,7 +228,7 @@ fun SettingsScreen(
                 label = "最大失败次数",
                 value = maxFail,
                 unit = "次",
-                range = 2..20,
+                range = PrefRange.MAX_FAIL,
                 step = 1,
                 color = Bad,
                 onChange = vm::setMaxFail,
@@ -249,14 +250,14 @@ fun SettingsScreen(
 
             // ==================== 抓取量 ====================
             GroupHeader("抓取量 · 抓多少条")
-            val fetchWorkers by vm.fetchWorkers.collectAsState(initial = 6)
-            val fetchPerSource by vm.fetchPerSource.collectAsState(initial = 500)
-            val fetchTotal by vm.fetchTotal.collectAsState(initial = 3000)
+            val fetchWorkers by vm.fetchWorkers.collectAsState(initial = PrefRange.FETCH_WORKERS_DEFAULT)
+            val fetchPerSource by vm.fetchPerSource.collectAsState(initial = PrefRange.FETCH_PER_SOURCE_DEFAULT)
+            val fetchTotal by vm.fetchTotal.collectAsState(initial = PrefRange.FETCH_TOTAL_DEFAULT)
             TStepper(
                 label = "同时抓取的源",
                 value = fetchWorkers,
                 unit = " 个源",
-                range = 1..32,
+                range = PrefRange.FETCH_WORKERS,
                 step = 1,
                 color = Seed,
                 onChange = vm::setFetchWorkers,
@@ -265,7 +266,7 @@ fun SettingsScreen(
                 label = "单源上限",
                 value = fetchPerSource,
                 unit = " 条",
-                range = 1..20000,
+                range = PrefRange.FETCH_PER_SOURCE,
                 step = 100,
                 color = Seed,
                 onChange = vm::setFetchPerSource,
@@ -274,7 +275,7 @@ fun SettingsScreen(
                 label = "本次总量",
                 value = fetchTotal,
                 unit = " 条",
-                range = 1..50000,
+                range = PrefRange.FETCH_TOTAL,
                 step = 500,
                 color = Seed,
                 onChange = vm::setFetchTotal,
@@ -290,9 +291,9 @@ fun SettingsScreen(
 
             // ==================== 检测与并发 ====================
             GroupHeader("检测与并发 · 每次测多少、隔多久再测")
-            val concurrency by vm.validationConcurrency.collectAsState(initial = 8)
-            val retestMin by vm.retestIntervalMin.collectAsState(initial = 30)
-            val topN by vm.autoPickTopN.collectAsState(initial = 10)
+            val concurrency by vm.validationConcurrency.collectAsState(initial = PrefRange.CONCURRENCY_DEFAULT)
+            val retestMin by vm.retestIntervalMin.collectAsState(initial = PrefRange.RETEST_MIN_DEFAULT)
+            val topN by vm.autoPickTopN.collectAsState(initial = PrefRange.AUTO_PICK_N_DEFAULT)
             val levels by vm.autoTestLevels.collectAsState(
                 initial = setOf("L1_TCP", "L2_HTTP", "L3_HTTPS_GOOGLE")
             )
@@ -300,7 +301,7 @@ fun SettingsScreen(
                 label = "同时探测的节点",
                 value = concurrency,
                 unit = " 个",
-                range = 2..24,
+                range = PrefRange.CONCURRENCY,
                 step = 1,
                 color = Seed,
                 onChange = vm::setValidationConcurrency,
@@ -309,7 +310,7 @@ fun SettingsScreen(
                 label = "重测间隔",
                 value = retestMin,
                 unit = " 分钟",
-                range = 5..1440,
+                range = PrefRange.RETEST_MIN,
                 step = 5,
                 color = Seed,
                 onChange = vm::setRetestIntervalMin,
@@ -353,7 +354,8 @@ fun SettingsScreen(
                 }
             }
             Text(
-                "同时探测的节点数越高越快也越吃网络；重测间隔内已验证过的节点会跳过，「全部重测」会无视它。",
+                "同时探测的节点可以设到列表条数：39 条就设 39，一批测完；上限 64 是内核能同时挂载的节点数。" +
+                    "数值越高越快，也越吃网络与内存。重测间隔内已验证过的节点会跳过，「全部重测」会无视它。",
                 fontSize = 11.sp,
                 color = OnSurfaceMute,
                 modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 4.dp),
@@ -361,11 +363,11 @@ fun SettingsScreen(
 
             // ==================== 够用标准 ====================
             GroupHeader("够用标准 · 够数即停")
-            val readyMaxLatency by vm.readyMaxLatencyMs.collectAsState(initial = 1500)
-            val readyMinKbps by vm.readyMinKbps.collectAsState(initial = 200)
-            val readyNeed by vm.readyNeedCount.collectAsState(initial = 2)
+            val readyMaxLatency by vm.readyMaxLatencyMs.collectAsState(initial = PrefRange.READY_LATENCY_DEFAULT)
+            val readyMinKbps by vm.readyMinKbps.collectAsState(initial = PrefRange.READY_MIN_KBPS_DEFAULT)
+            val readyNeed by vm.readyNeedCount.collectAsState(initial = PrefRange.READY_NEED_DEFAULT)
             val keepReady by vm.keepReady.collectAsState(initial = true)
-            val keepInterval by vm.keepReadyIntervalSec.collectAsState(initial = 120)
+            val keepInterval by vm.keepReadyIntervalSec.collectAsState(initial = PrefRange.KEEP_INTERVAL_DEFAULT)
 
             Row(
                 Modifier.fillMaxWidth(),
@@ -414,7 +416,7 @@ fun SettingsScreen(
                 label = "延迟上限",
                 value = readyMaxLatency,
                 unit = "ms",
-                range = 200..10000,
+                range = PrefRange.READY_LATENCY,
                 step = 200,
                 color = Good,
                 onChange = vm::setReadyMaxLatencyMs,
@@ -423,7 +425,7 @@ fun SettingsScreen(
                 label = "速度下限",
                 value = readyMinKbps,
                 unit = " KB/s",
-                range = 0..5000,
+                range = PrefRange.READY_MIN_KBPS,
                 step = 100,
                 color = Good,
                 onChange = vm::setReadyMinKbps,
@@ -439,7 +441,7 @@ fun SettingsScreen(
                 label = "需要几个",
                 value = readyNeed,
                 unit = "个",
-                range = 1..10,
+                range = PrefRange.READY_NEED,
                 step = 1,
                 color = Seed,
                 onChange = vm::setReadyNeedCount,
@@ -456,7 +458,7 @@ fun SettingsScreen(
                     label = "复测间隔",
                     value = keepInterval,
                     unit = "s",
-                    range = 30..1800,
+                    range = PrefRange.KEEP_INTERVAL,
                     step = 30,
                     color = Warn,
                     onChange = vm::setKeepReadyIntervalSec,
@@ -479,7 +481,7 @@ fun SettingsScreen(
                     label = "候选节点数",
                     value = topN,
                     unit = " 个",
-                    range = 3..20,
+                    range = PrefRange.AUTO_PICK_N,
                     step = 1,
                     color = Seed,
                     onChange = vm::setAutoPickTopN,
@@ -949,11 +951,13 @@ private fun TStepper(
             "+",
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
-            color = if (value + step <= range.last) OnSurface else OnSurfaceMute,
+            color = if (value < range.last) OnSurface else OnSurfaceMute,
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
                 .border(0.5.dp, Outline.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                .clickable(enabled = value + step <= range.last) { onChange(value + step) }
+                .clickable(enabled = value < range.last) {
+                    onChange((value + step).coerceAtMost(range.last))
+                }
                 .padding(horizontal = 10.dp, vertical = 2.dp),
         )
     }

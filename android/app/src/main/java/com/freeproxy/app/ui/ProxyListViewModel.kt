@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.freeproxy.app.FreeProxyApp
+import com.freeproxy.app.data.PrefRange
 import com.freeproxy.app.data.ProxyRepository
 import com.freeproxy.app.data.UserPreferences
 import com.freeproxy.app.data.model.AnonymityLevel
@@ -571,7 +572,8 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         progressPct.value = 0
         progressText.value = "正在按「${bar.describe()}」查找…"
 
-        val concurrency = readOnce(prefs.validationConcurrency, DEFAULT_CONCURRENCY).coerceIn(1, 32)
+        val concurrency = readOnce(prefs.validationConcurrency, DEFAULT_CONCURRENCY)
+            .coerceIn(PrefRange.CONCURRENCY.first, PrefRange.CONCURRENCY.last)
         val timeout = readOnce(prefs.testTimeoutMs, DEFAULT_TIMEOUT_MS)
         val retestMin = readOnce(prefs.retestIntervalMin, 30)
 
@@ -620,7 +622,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         val timeout = readOnce(prefs.testTimeoutMs, DEFAULT_TIMEOUT_MS)
         val retestMin = readOnce(prefs.retestIntervalMin, 30)
         val concurrency = readOnce(prefs.validationConcurrency, DEFAULT_CONCURRENCY)
-            .coerceIn(1, 32)
+            .coerceIn(PrefRange.CONCURRENCY.first, PrefRange.CONCURRENCY.last)
         val retestIntervalMs = retestMin * 60_000L
 
         val pending = withContext(Dispatchers.IO) {
@@ -791,7 +793,8 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         }
         val timeout = readOnce(prefs.testTimeoutMs, DEFAULT_TIMEOUT_MS)
         val levels = setOf(ValLevel.L1_TCP, ValLevel.L2_HTTP, ValLevel.L3_HTTPS_GOOGLE)
-        val concurrency = readOnce(prefs.validationConcurrency, DEFAULT_CONCURRENCY).coerceIn(1, 32)
+        val concurrency = readOnce(prefs.validationConcurrency, DEFAULT_CONCURRENCY)
+            .coerceIn(PrefRange.CONCURRENCY.first, PrefRange.CONCURRENCY.last)
         // 目标站点必须跟「够用标准」同源：以前这里固定打 google.com，
         // 用户明明选了 Facebook / X / 自定义，验证结果写的还是「google 可达」，
         // 于是「按我选的标准测」这件事在界面上是假的。
@@ -900,7 +903,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         val timeout = readOnce(prefs.testTimeoutMs, DEFAULT_TIMEOUT_MS)
         val testUrl = currentBar().targetUrl
         val concurrency = readOnce(prefs.validationConcurrency, DEFAULT_CONCURRENCY)
-            .coerceIn(1, 32)
+            .coerceIn(PrefRange.CONCURRENCY.first, PrefRange.CONCURRENCY.last)
         scanStage.value = "探测"
         progressPct.value = 0
         progressText.value = "正在测速 0/${list.size} · 本轮上限 $BATCH_LIMIT 条"
