@@ -522,6 +522,20 @@ async function loadNodes(reset = false) {
   state.nodes.locked = d.locked;
   state.nodes.items = reset ? d.items : state.nodes.items.concat(d.items);
   renderNodes();
+  syncFilteredButton();
+}
+
+/* 「重测筛选」只在真的收窄了范围时可点：没有筛选时它和「重测全部」是同一件事，
+   让用户点下去再被拒绝，是把无解的状态摆出来。 */
+function syncFilteredButton() {
+  const b = $('#btnFiltered');
+  if (!b) return;
+  const f = state.filters;
+  const has = ['q', 'alive', 'proto', 'https', 'cert'].some(k => String(f[k] || '').trim());
+  b.disabled = !has;
+  b.title = has
+    ? `只重测当前筛选命中的 ${state.nodes.total} 个节点，无视新鲜度`
+    : '先在上方筛选出要重测的那一批';
 }
 
 function renderNodes() {
