@@ -184,6 +184,7 @@ fun ProxyListScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val busy = state.busy
     // 下拉手势自己记：material3 1.2 的 PullToRefreshState 没有跟手比例，
     // 只靠它就只能画一个「正在刷新」的圆块，拉的过程毫无反馈。
     var pullPx by remember { mutableFloatStateOf(0f) }
