@@ -33,6 +33,15 @@ def test_menu_items_are_stacked_not_left_name_right_note():
     assert "lineHeight" in menu, "中文行高必须显式给，默认行距会把两行挤在一起"
 
 
+def test_action_sheet_rows_use_the_same_stacked_layout():
+    """长按操作单与「⋯」菜单同一套版式：名字在上、说明在下，说明最多两行。"""
+    s = _src()
+    blk = s[s.index("private fun SheetAction("):]
+    blk = blk[:blk.index("private fun MenuDivider(")]
+    assert "Column(" in blk, "操作单也要两行式"
+    assert "maxLines = 2" in blk, "说明最多两行，不许一行省略号砍掉整句"
+
+
 def test_menu_groups_follow_the_workflow():
     s = _src()
     for title in ("抓取", "验证", "测量", "清理", "导入导出", "危险操作"):
