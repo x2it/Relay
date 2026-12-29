@@ -37,7 +37,8 @@ def test_action_sheet_rows_use_the_same_stacked_layout():
     """长按操作单与「⋯」菜单同一套版式：名字在上、说明在下，说明最多两行。"""
     s = _src()
     blk = s[s.index("private fun SheetAction("):]
-    blk = blk[:blk.index("private fun MenuDivider(")]
+    end = blk.find("\n@Composable", 10)
+    blk = blk[:end] if end > 0 else blk
     assert "Column(" in blk, "操作单也要两行式"
     assert "maxLines = 2" in blk, "说明最多两行，不许一行省略号砍掉整句"
 
