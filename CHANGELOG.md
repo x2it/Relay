@@ -4,6 +4,34 @@
 
 每条写四件事：现象、根因、修法、由哪条断言钉住。不写需求来源与处理过程。
 
+## v3.17.10
+
+上一版把「同时探测的节点」的上限从 24 放开到 64，这一版把它真正调到 39 这种具体数目时该有的手感补齐，并把桌面端的同一件事接进设置。
+
+### 24 调到 39 要点十五下
+
+**现象**：上限放开后，一格一格的加减让「按库内条数一次测完」变成点十几次。
+
+**修法**：加减按钮改成轻点一步、按住每 90ms 一步。数值从 `rememberUpdatedState` 读最新值，避免闭包捕获旧值后「按了数字不动」。并说明上限 64 来自内核可同时挂载的节点数，候选少于设定值时按候选数探测。
+
+**断言**：`test_android_memory.test_stepper_reads_latest_value_and_supports_hold`。
+
+### 桌面端没有这个数，且暗里写死
+
+**现象**：安卓能调「同时探测的节点」，桌面端界面上没有入口，`core/ready` 里却写死 16 与 32 两个上限，谁也不知道自己实际按几路在探测。
+
+**修法**：桌面「验证与选路」补同名字段，范围 1 到 `core/ready.MAX_PROBE_WORKERS`（64，与安卓同数）；`find_ready` 与自动换出口都从设置读，不再写死。设置项 `probe_workers` 进默认表。
+
+**断言**：`test_pref_ranges.test_probe_concurrency_is_one_number_on_both_ends`、`test_call_sites_pass_the_setting_not_a_literal`。
+
+### 回退值两套数
+
+**现象**：设置里延迟上限显示 3000，读不到设置时的回退值却写成 1500；检测超时界面默认 8000，回退写成 5000。设置读得慢一点，判定口径就换了。
+
+**修法**：ViewModel 的回退值全部改引 `PrefRange` 的默认常量，一处定义。
+
+**断言**：`test_pref_ranges.test_android_fallbacks_match_the_same_defaults`。
+
 ## v3.17.9
 
 这一轮只处理数值设置：上限不能小于列表实际长度，界面能设的值必须是真的能用的值。
@@ -30,37 +58,11 @@
 
 「同时探测的节点」写清可以设到列表条数、上限 64 来自内核；不再出现「越高越快」这种只有结论没有尺度的话。
 
-## v3.17.8
+## v3.17.8（索引）
 
-这一轮解决的是同一条崩溃链：堆被撑满 → 处理崩溃的代码自己再分配 → 再崩一次。顺带把「只测了 Google 却显示可达 YouTube」这条不实标注从源头切断，并把设置页里三处说得太像的模块各归其位。
-
-### 打开日志页就闪退
-
-**现象**：真机日志出现成批 `java.lang.OutOfMemoryError`，栈顶是 `Integer.valueOf` 与一帧 `doFrame`，混淆后看不出是哪个文件；用户复现路径是「刚下拉了一下」「点开设置里的日志」。
-
-**根因**：日志对话框把整份文本（崩溃日志可达 64KB、运行日志可达 256KB）塞进一个 `Text`，外层只有 `verticalScroll`。Compose 要为整段做一次文字布局，几十万字符的堆栈会在一次帧内展开成大量字形与行框；256MB 的堆在这就不再够用。
-
-**修法**：日志按行放进 `LazyColumn`，只排版屏幕上的行，最多展示 320 行，超出部分写明还有多少行；完整内容仍可点「复制全部」带走。日志读取改为流式尾读 `TailFile.readTail`，崩溃处理器在堆剩余不足 8MB 时只写一行摘要，不再拼堆栈。同一异常类型与栈顶帧重复出现只记一次。
-
-**断言**：`test_android_memory.test_log_dialog_never_lays_out_one_giant_text`、同文件的 `test_logs_never_read_whole_file_in_memory`、`test_crash_handler_stays_alloc_free_when_heap_is_tight`、`test_crash_log_does_not_repeat_the_same_crash`。
-
-### 只测 Google 却写「可达 Google · YouTube」
-
-**现象**：设置里目标站点只选 Google，节点卡却写着「可达 Google · YouTube」。
-
-**根因**：安卓从未探测过 youtube.com。库表 `validYoutube` 列存的是 GitHub 的结论（属性名就叫 `validGithub`），卡片却按字面把它当 YouTube 展示；同时 `updateValidation` 用 `r.okL3 || r.targetKey == "google"` 写站点键，一次失败的探测也会留下「可达 google」的证据。
-
-**修法**：站点名只由 `reachedSites()` 推导，来源是站点键与三个布尔列，逐条映射到真实站点名；站点键只在探测成功时写入。失败的探测不再留下证据。
-
-**断言**：`test_android_memory.test_card_never_names_a_site_that_was_not_probed`。
-
-### 设置页里说得太像的三块
-
-**现象**：「并发源数」与「并发验证」都叫并发；「自动挑最快候选」离开关三组远，只在那一个开关打开时才有意义；「抓取量」下面三段说明在讲同一件事。
-
-**修法**：两个并发改名为「同时抓取的源」「同时探测的节点」，桌面端同步改；「候选节点数」移进「高级」，只在「连接前自动挑最快」打开时出现；抓取量的三段说明合成一段，保留取样口径那一句。日志对话框原本的「诊断报告」页是把崩溃、内核、运行三页再拼一遍，改为一个「复制全部」动作，三份数据三页，不再有第四页。
-
-**断言**：`test_settings_wiring`、`test_android_parity.test_fetch_limits_reach_the_discoverer`、`test_detection.test_prefs_dialog_offers_scope_and_sample`。
+| 版本 | 内容 | 断言 |
+| --- | --- | --- |
+| v3.17.8 | 安卓日志页改逐行 `LazyColumn`，日志流式尾读，崩溃按类型与栈顶帧去重；站点名只由 `reachedSites()` 推导，失败的探测不再记为可达；设置页两个「并发」改名，「候选节点数」移进高级，日志页去掉与三页重复的「诊断报告」 | `test_android_memory.py`、`test_android_parity.py` |
 
 ## v3.17.7（索引）
 

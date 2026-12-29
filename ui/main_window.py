@@ -3338,7 +3338,8 @@ class MainWindow:
             url = host if "://" in host else f"https://{host}"
             try:
                 rep = ready.find_ready(ready.ReadyBar(url=url, need=1),
-                                       workers=24, timeout=5, max_probe=240)
+                                       workers=store.load_settings().get("probe_workers", 16),
+                                       timeout=5, max_probe=240)
             except Exception as exc:
                 rep = {"ready": [], "message": f"自动换出口失败：{exc}"}
             try:

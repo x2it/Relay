@@ -392,9 +392,9 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
     fun discover() = launchTask("抓取") {
         progressPct.value = 0
         progressText.value = getStr(com.freeproxy.app.R.string.msg_fetching)
-        val workers = readOnce(prefs.fetchWorkers, 6)
-        val perSource = readOnce(prefs.fetchPerSource, 500)
-        val totalCap = readOnce(prefs.fetchTotal, 3000)
+        val workers = readOnce(prefs.fetchWorkers, PrefRange.FETCH_WORKERS_DEFAULT)
+        val perSource = readOnce(prefs.fetchPerSource, PrefRange.FETCH_PER_SOURCE_DEFAULT)
+        val totalCap = readOnce(prefs.fetchTotal, PrefRange.FETCH_TOTAL_DEFAULT)
         discoverer.discover(
             workers = workers,
             perSource = perSource,
@@ -408,7 +408,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         // 池上限与「本次总量」同源：用户选抓 3000 条，池里就该留 3000 条。
         // 以前这里写死 1500，抓 3000 立刻被砍回 1500，界面上的「库内 1500 条」
         // 既不是抓到的全量，也不是用户设置的数。
-        val trimCap = readOnce(prefs.fetchTotal, 3000).coerceIn(1, ProxyRepository.SAFE_POOL_CAP)
+        val trimCap = readOnce(prefs.fetchTotal, PrefRange.FETCH_TOTAL_DEFAULT).coerceIn(1, ProxyRepository.SAFE_POOL_CAP)
         val trimmed = repo.trimPool(cap = trimCap)
         val kept = repo.count()
         progressText.value = getStr(com.freeproxy.app.R.string.msg_fetch_done, kept) +
@@ -476,8 +476,9 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         const val SCOPE_FILTERED = "filtered"
         /** 验过但不行的：failCount 大于 0 且测过，对应桌面的「重验失败」。 */
         const val SCOPE_FAILED = "failed"
-        const val DEFAULT_CONCURRENCY = 8
-        const val DEFAULT_TIMEOUT_MS = 5000
+        // 默认值只认 PrefRange：这里另写一份数，界面显示 8s、实际按 5s 跑这种事迟早会发生
+        val DEFAULT_CONCURRENCY = PrefRange.CONCURRENCY_DEFAULT
+        val DEFAULT_TIMEOUT_MS = PrefRange.TEST_TIMEOUT_DEFAULT
         /** 单条节点验证的硬超时上限，防止底层 socket 卡死导致整轮假死 */
         const val HARD_TIMEOUT_MS = 20_000L
         /** 列表分页步长：首屏只渲染 120 条 */
@@ -559,10 +560,10 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         return ReadyBar(
             site = site,
             url = if (site == TargetSite.CUSTOM) custom else site.defaultUrl,
-            maxLatencyMs = readOnce(prefs.readyMaxLatencyMs, 1500).toLong(),
-            minKbps = readOnce(prefs.readyMinKbps, 200).toLong(),
-            needCount = readOnce(prefs.readyNeedCount, 2),
-            maxFail = readOnce(prefs.maxFail, 5),
+            maxLatencyMs = readOnce(prefs.readyMaxLatencyMs, PrefRange.READY_LATENCY_DEFAULT).toLong(),
+            minKbps = readOnce(prefs.readyMinKbps, PrefRange.READY_MIN_KBPS_DEFAULT).toLong(),
+            needCount = readOnce(prefs.readyNeedCount, PrefRange.READY_NEED_DEFAULT),
+            maxFail = readOnce(prefs.maxFail, PrefRange.MAX_FAIL_DEFAULT),
         ).normalized()
     }
 
@@ -575,7 +576,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         val concurrency = readOnce(prefs.validationConcurrency, DEFAULT_CONCURRENCY)
             .coerceIn(PrefRange.CONCURRENCY.first, PrefRange.CONCURRENCY.last)
         val timeout = readOnce(prefs.testTimeoutMs, DEFAULT_TIMEOUT_MS)
-        val retestMin = readOnce(prefs.retestIntervalMin, 30)
+        val retestMin = readOnce(prefs.retestIntervalMin, PrefRange.RETEST_MIN_DEFAULT)
 
         val out = readyFinder.findReady(
             barIn = bar,
@@ -620,7 +621,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { ValLevel.valueOf(it) }.getOrNull()
         }.toSet()
         val timeout = readOnce(prefs.testTimeoutMs, DEFAULT_TIMEOUT_MS)
-        val retestMin = readOnce(prefs.retestIntervalMin, 30)
+        val retestMin = readOnce(prefs.retestIntervalMin, PrefRange.RETEST_MIN_DEFAULT)
         val concurrency = readOnce(prefs.validationConcurrency, DEFAULT_CONCURRENCY)
             .coerceIn(PrefRange.CONCURRENCY.first, PrefRange.CONCURRENCY.last)
         val retestIntervalMs = retestMin * 60_000L

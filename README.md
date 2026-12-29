@@ -38,8 +38,8 @@
 
 | 目标 | 平台 | 源码位置 | 版本 |
 |------|------|----------|------|
-| Relay Desktop | Windows 桌面 | 根目录（`main.py`） | v3.17.9 |
-| Relay Android | Android | `android/` | v3.17.9（versionCode 102） |
+| Relay Desktop | Windows 桌面 | 根目录（`main.py`） | v3.17.10 |
+| Relay Android | Android | `android/` | v3.17.10（versionCode 103） |
 | Relay Console | Web 控制台 / HTTP API / CLI / MCP | `console/`、`relayctl/` | 与桌面端同一版本号 |
 
 安装包见上节「下载」；逐版改动见 [`CHANGELOG.md`](CHANGELOG.md)。
@@ -158,10 +158,11 @@ python -m console --port 8765       # 独立起控制台，读本地数据目录
 
 ### 最近三版
 
-当前桌面版 **v3.17.9**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前桌面版 **v3.17.10**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 | 版本 | 主要变化 |
 |---|---|
+| v3.17.10 | 加减按钮按住连加，并发上限 64 的由来写进说明；桌面「验证与选路」补同时探测的节点，`core/ready.py` 去掉写死的 16 与 32；ViewModel 回退值改引 PrefRange |
 | v3.17.9 | 数值设置的范围与默认值收成一处（`PrefRange`），「同时探测的节点」上限提到内核并发的 64 并在「找可用」里真正生效；修掉延迟上限、速度下限、复测间隔、需要几个四处界面与判定不一致，步进到端点即落底 |
 | v3.17.8 | 安卓日志页改逐行 LazyColumn、日志流式尾读、崩溃去重；站点名只由实测证据推导，失败的探测不再记为可达；设置页两个「并发」改名，「候选节点数」移进高级，日志页去掉与三页重复的「诊断报告」|
 | v3.17.7 | 安卓下拉刷新改贴顶 2dp 跟手细线（原先的容器在深色主题下是压在搜索框上的黑块），卡面只留延迟与实测速度、失败次数移到长按操作单，名称行收成一句灰字；锁定出口后维持线程只复测不换节点；桌面 Ctrl+Q 进快捷键表，可改可见 |

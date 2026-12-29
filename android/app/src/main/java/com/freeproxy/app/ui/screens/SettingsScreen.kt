@@ -3,6 +3,7 @@ package com.freeproxy.app.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,9 +33,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -42,6 +45,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.freeproxy.app.data.PrefRange
 import com.freeproxy.app.ui.AppEntry
@@ -305,6 +309,13 @@ fun SettingsScreen(
                 step = 1,
                 color = Seed,
                 onChange = vm::setValidationConcurrency,
+            )
+            Text(
+                "上限 64 来自内核能同时挂载的节点数，再调高不会有额外收益；候选少于设定值时按候选数探测，" +
+                    "不会空转。按钮可以按住连加。",
+                fontSize = 11.sp,
+                color = OnSurfaceMute,
+                modifier = Modifier.padding(start = 4.dp, top = 0.dp, bottom = 2.dp),
             )
             TStepper(
                 label = "重测间隔",
@@ -902,6 +913,50 @@ private fun TSwitch(
     }
 }
 
+/**
+ * 步进按钮：轻点一步，按住每 90ms 一步。
+ *
+ * 上限从 24 放开到 64 之后，一格一格点要点几十下（24 调到 39 要十五下）。
+ * 这里给两个按钮加上「按住连加」：前 360ms 是单击窗口，这段时间内松手就只走一步。
+ * 数值一律从 rememberUpdatedState 读最新值 —— 若闭包里捕获旧值，
+ * 按住连发时每一步都会基于同一个旧数算，界面看着按了、数字不动。
+ */
+@Composable
+private fun StepButton(
+    symbol: String,
+    canStep: Boolean,
+    value: Int,
+    step: Int,
+    range: IntRange,
+    onChange: (Int) -> Unit,
+) {
+    val latest by rememberUpdatedState(value)
+    Text(
+        symbol,
+        fontSize = 16.sp,
+        fontWeight = FontWeight.Bold,
+        color = if (canStep) OnSurface else OnSurfaceMute,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .border(0.5.dp, Outline.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+            .pointerInput(canStep) {
+                if (!canStep) return@pointerInput
+                detectTapGestures(onPress = {
+                    val shortPress = withTimeoutOrNull(360L) { tryAwaitRelease() } != null
+                    onChange((latest + step).coerceIn(range.first, range.last))
+                    if (!shortPress) {
+                        while (true) {
+                            val released = withTimeoutOrNull(90L) { tryAwaitRelease() }
+                            if (released != null) break
+                            onChange((latest + step).coerceIn(range.first, range.last))
+                        }
+                    }
+                })
+            }
+            .padding(horizontal = 10.dp, vertical = 2.dp),
+    )
+}
+
 /** 步进行：`[-] label: valueunit [+]` */
 @Composable
 private fun TStepper(
@@ -919,16 +974,13 @@ private fun TStepper(
             .padding(horizontal = 4.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            "−",
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (value - step >= range.first) OnSurface else OnSurfaceMute,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .border(0.5.dp, Outline.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                .clickable(enabled = value - step >= range.first) { onChange(value - step) }
-                .padding(horizontal = 10.dp, vertical = 2.dp),
+        StepButton(
+            symbol = "−",
+            canStep = value - step >= range.first,
+            value = value,
+            step = -step,
+            range = range,
+            onChange = onChange,
         )
         Spacer(Modifier.width(4.dp))
         Text(
@@ -947,18 +999,13 @@ private fun TStepper(
             color = color,
         )
         Spacer(Modifier.width(4.dp))
-        Text(
-            "+",
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (value < range.last) OnSurface else OnSurfaceMute,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .border(0.5.dp, Outline.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                .clickable(enabled = value < range.last) {
-                    onChange((value + step).coerceAtMost(range.last))
-                }
-                .padding(horizontal = 10.dp, vertical = 2.dp),
+        StepButton(
+            symbol = "+",
+            canStep = value < range.last,
+            value = value,
+            step = step,
+            range = range,
+            onChange = onChange,
         )
     }
 }

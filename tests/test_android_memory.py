@@ -78,3 +78,11 @@ def test_card_never_names_a_site_that_was_not_probed():
 def test_crash_log_does_not_repeat_the_same_crash():
     src = read("FreeProxyApp.kt")
     assert "tailNow.contains(type)" in src and "tailNow.contains(head)" in src, "崩溃日志缺少同签名去重"
+
+
+def test_stepper_reads_latest_value_and_supports_hold():
+    """按住连加必须读最新的值，否则「按了数字不动」。"""
+    src = read("ui/screens/SettingsScreen.kt")
+    assert "rememberUpdatedState(value)" in src
+    assert "detectTapGestures" in src
+    assert "withTimeoutOrNull(90L)" in src

@@ -555,7 +555,9 @@ def main():
                 out_path = argv[i + 1]
         from core import ready
         url = site if "://" in site else f"https://{site}"
-        rep = ready.find_ready(ready.ReadyBar(url=url, need=1))
+        from core import store as _store
+        rep = ready.find_ready(ready.ReadyBar(url=url, need=1),
+                               workers=_store.load_settings().get("probe_workers", 16))
         best = (rep.get("ready") or [None])[0]
         out = {"site": site, "message": rep.get("message"),
                "probed": rep.get("probed"),

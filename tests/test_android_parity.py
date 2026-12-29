@@ -176,7 +176,7 @@ def test_pool_cap_comes_from_the_total_setting():
     assert "suspend fun trimPool(cap: Int = 3000)" in repo
     assert "const val SAFE_POOL_CAP" in repo
     vm = _read("ui/ProxyListViewModel.kt")
-    assert "readOnce(prefs.fetchTotal, 3000).coerceIn(1, ProxyRepository.SAFE_POOL_CAP)" in vm
+    assert "readOnce(prefs.fetchTotal, PrefRange.FETCH_TOTAL_DEFAULT).coerceIn(1, ProxyRepository.SAFE_POOL_CAP)" in vm
     assert "repo.trimPool()" not in vm, "还有没传 cap 的调用，上限又回到默认值"
 
     settings = _read("ui/screens/SettingsScreen.kt")

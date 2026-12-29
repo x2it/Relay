@@ -49,8 +49,11 @@ object PrefRange {
     val FETCH_TOTAL = 1..50_000
     const val FETCH_TOTAL_DEFAULT = 3_000
 
-    /** 同时探测的节点：上限等于内核 fleet 能同时挂载的节点数（SingBoxManager.MAX_FLEET_NODES） */
-    val CONCURRENCY = 2..64
+    /**
+     * 同时探测的节点：上限等于内核 fleet 能同时挂载的节点数（SingBoxManager.MAX_FLEET_NODES），
+     * 下限放到 1 —— 省电、弱机、或者只想一条条看结果时，串行探测是一种正当选择，不该被硬拦。
+     */
+    val CONCURRENCY = 1..64
     const val CONCURRENCY_DEFAULT = 8
 
     /** 已验证结论的有效期 */

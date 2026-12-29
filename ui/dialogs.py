@@ -163,6 +163,7 @@ class RoutingDialog(_PrefsDialog):
     TIP = NL.join([
         "抓取范围由「公开源」里逐条开关决定；这里管一次抓取的量与并发。",
         "同时抓取的源：一次并发请求几个源。免费源多数会超时，开太多反而互相抢占带宽。",
+        "同时探测的节点：一次并发验证几个节点。上限 64 与安卓同一口径，候选少于设定值时按候选数探测。",
         "单源上限 / 本次总量：单个源最多留多少条、一轮最多留多少条，超出按来源顺序截断。",
         "检测范围：「只测待测」只测没测过或 10 分钟内没测过的；「全部重测」不看新鲜度，一条不留。",
         "快筛样本：抓完先抽这么多个试开隧道，填 0 就是不抽样、全部试一遍（更慢，结论更硬）。",
@@ -176,6 +177,9 @@ class RoutingDialog(_PrefsDialog):
     LABEL_ROLES = {v: k for k, v in ROLE_LABELS.items()}
 
     def _build(self, g, s):
+        from core import ready as ready_mod
+        self.probe_var = tk.StringVar(value=str(s.get("probe_workers") or 16))
+        self._field(f"同时探测的节点 (1-{ready_mod.MAX_PROBE_WORKERS})", self.probe_var)
         self.workers_var = tk.StringVar(value=str(s.get("fetch_workers") or fetcher.FETCH_WORKERS))
         self.per_src_var = tk.StringVar(value=str(s.get("fetch_per_source") or fetcher.MAX_PER_SOURCE))
         self.total_var = tk.StringVar(value=str(s.get("fetch_total") or fetcher.MAX_FETCH_RESULTS))
@@ -209,6 +213,7 @@ class RoutingDialog(_PrefsDialog):
         self._row_index += 1
 
     def _collect(self):
+        from core import ready as ready_mod
         try:
             max_lat = int(self.max_lat_var.get())
             min_spd = float(self.min_spd_var.get())
@@ -220,6 +225,12 @@ class RoutingDialog(_PrefsDialog):
             raise ValueError("延迟上限需为整数毫秒，速度下限与各抓取量需为数字")
         if max_lat <= 0 or min_spd < 0:
             raise ValueError("延迟上限需大于 0，速度下限不能为负")
+        try:
+            probe = int(self.probe_var.get())
+        except ValueError:
+            raise ValueError("同时探测的节点需为整数")
+        if not (1 <= probe <= ready_mod.MAX_PROBE_WORKERS):
+            raise ValueError(f"同时探测的节点需在 1-{ready_mod.MAX_PROBE_WORKERS} 之间")
         if not (1 <= workers <= 32):
             raise ValueError("同时抓取的源需在 1-32 之间")
         if not (1 <= per_src <= 20000):
@@ -232,6 +243,7 @@ class RoutingDialog(_PrefsDialog):
             raise ValueError(f"快筛样本需在 0（不限）到 {DETECTION.SAMPLE_MAX} 之间")
         scope = self.LABEL_ROLES.get(self.scope_var.get(), DETECTION.SCOPE_PENDING)
         return {
+            "probe_workers": probe,
             "fetch_workers": workers,
             "fetch_per_source": per_src,
             "fetch_total": total,

@@ -21,6 +21,11 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from . import checker, store
 
+# 同时探测的节点上限。桌面端没有内核 fleet 那么个硬边界，真正的约束是
+# 线程与套接字数量：64 路各有一次 TLS 握手，已经足够把一条家宽打满；
+# 再高只是排队，不会更快。上下限与安卓 PrefRange.CONCURRENCY 同数，两端同一个口径。
+MAX_PROBE_WORKERS = 64
+
 # 目标站点 → 真实探测用的主机名（走 CONNECT 隧道，判定「能不能到这个站」）
 SITES: Dict[str, str] = {
     "google": "www.google.com",
@@ -243,7 +248,7 @@ def _verify_reuse(items: List[Dict], bar: ReadyBar, workers: int = 16,
     """
     if not items:
         return []
-    batch = max(1, min(int(workers or 1), 16))
+    batch = max(1, min(int(workers or 1), MAX_PROBE_WORKERS))
     passed: List[Dict] = []
 
     def one(p: Dict) -> Optional[Dict]:
@@ -328,7 +333,7 @@ def find_ready(bar_in: ReadyBar,
         return cancel_event is not None and cancel_event.is_set()
 
     # 起步样本：先测这么多条，够用就停；不够就翻倍扩样，直到候选全量。
-    batch = max(1, min(workers, 32))
+    batch = max(1, min(workers, MAX_PROBE_WORKERS))
     # 测速并发上限：吞吐是「抢占式」指标，多路同时下载会互相拉低，
     # 让本可达标的节点被误判为速度不达标。实测 6 路并发会把 5MB/s 的节点
     # 压到不足 200KB/s，所以测速阶段必须限流。
