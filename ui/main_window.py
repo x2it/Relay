@@ -295,11 +295,11 @@ class MainWindow:
                             log_path=os.path.join(os.path.expanduser("~"), ".relay", "crash.log"))
         self.watchdog = None
         self._really_quit = False
-        # 关窗 = 退到后台继续加速；顶栏「退出」/Ctrl+Q 才是真退出
+        # 关窗 = 退到后台继续加速；顶栏「退出」与 Ctrl+Q（可在快捷键表里改）才是真退出。
+        # Ctrl+Q 不再在这里单独绑定：绑定统一走 _bind_shortcuts，否则改键之后
+        # 旧的硬绑定还在，一次按键会同时触发「旧键退出」与「新键做别的事」。
         root.protocol("WM_DELETE_WINDOW", self.on_close)
-        root.bind("<Control-q>", lambda _e: self.quit_app())
         self._hotkey = None
-        root.bind("<Control-Q>", lambda _e: self.quit_app())
         self._busy = False
         self._check_cancel = threading.Event()  # 验证取消标志：点"取消验证"后 set
         self._check_scope_label = ""            # 本轮验证范围（待测 / 全部重测）
@@ -3259,6 +3259,7 @@ class MainWindow:
             "view_list": lambda: self._switch_view("list"),
             "view_conf": lambda: self._switch_view("conf"),
             "help_shortcuts": self._open_keymap,
+            "quit": self.quit_app,
         }
 
     def _focus_search(self):

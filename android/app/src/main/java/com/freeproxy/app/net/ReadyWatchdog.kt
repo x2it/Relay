@@ -25,6 +25,13 @@ import kotlinx.coroutines.withContext
 class ReadyWatchdog(
     private val repo: ProxyRepository,
     private val finder: ReadyFinder,
+    /**
+     * 已锁定出口的 id：非 0 表示用户把出口钉死在这一座。
+     *
+     * 锁定在界面上是一个显式承诺（部分平台按 IP 做风控，出口一跳就掉登录态），
+     * 所以维持只复测、不换节点；锁定的节点不可用时也只报告，不擅自切走。
+     */
+    private val lockedId: suspend () -> Long = { 0L },
 ) {
     private var job: Job? = null
 
@@ -63,6 +70,13 @@ class ReadyWatchdog(
                 ensureActive()
                 val cur = current()
                 if (cur == null) {
+                    if (lockedId() != 0L) {
+                        // 锁着却没有当前节点：说明库里那一座已被删或数据重置。
+                        // 不自动补一个顶上，否则用户以为还锁着原出口。
+                        onMessage("维持：出口已锁定，但当前节点不在库里；请重新选中或解锁")
+                        delay(interval)
+                        continue
+                    }
                     onMessage("维持：当前无选中节点，尝试补货")
                     restock(scope, bar, onSwitch, onMessage)
                 } else {
@@ -76,6 +90,12 @@ class ReadyWatchdog(
                         val cooling = now - lastSwitchAt < 45_000L
                         if (fails < 2) {
                             onMessage("维持：${cur.display()} 本轮未通过，下一轮复验（连续 $fails 次）")
+                        } else if (lockedId() != 0L) {
+                            // 锁定的出口不达标也不许替用户换：换出口等于换了 IP，
+                            // 用户锁它的原因（风控、登录态）会被这次「好心」直接作废。
+                            onMessage("维持：出口已锁定为 ${cur.display()}，本轮未通过；" +
+                                "需要换节点请手动选中，或在节点页解锁")
+                            fails = 0
                         } else if (cooling) {
                             onMessage("维持：${cur.display()} 连续 $fails 次未通过，45 秒内不重复换节点")
                         } else {

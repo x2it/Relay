@@ -39,7 +39,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -326,6 +325,25 @@ fun ProxyListScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            // 下拉指示：一条贴着顶边、跟手下拉长出来的细线。
+            //
+            // 这里刻意不用 material3 自带的那个下拉容器：它画的是带阴影的圆角块，
+            // 底色取 surfaceContainerHigh，深色主题下就是一个黑块压在搜索框上，
+            // 拉一下还会整块盖住列表头。细线不占位、不遮内容，和顶部 2dp 进度条同一套语言。
+            // 高度固定 2dp：没有下拉时也占着这一行，出现与消失都不跳动。
+            Box(Modifier.fillMaxWidth().height(2.dp)) {
+                val pullFrac = if (ptrState.isRefreshing) 1f
+                else ptrState.distanceFraction.coerceIn(0f, 1f)
+                if (pullFrac > 0.02f) {
+                    Box(
+                        Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(pullFrac)
+                            .background(Seed),
+                    )
+                }
+            }
+
             // 顶部进度条
             AnimatedVisibility(visible = state.busy) {
                 Column(Modifier.fillMaxWidth()) {
@@ -495,11 +513,6 @@ fun ProxyListScreen(
                     }
                 }
                 RelayScrollHint(state = listState, modifier = Modifier.align(Alignment.CenterEnd))
-                // 下拉刷新的圆环：只有真的在跑任务时才转，松开手指任务没起来就不会留一个假进度
-                PullToRefreshContainer(
-                    state = ptrState,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                )
                 }
             }
         }
@@ -543,7 +556,12 @@ fun ProxyListScreen(
                         target.latencyMs?.let { add("延迟 ${it}ms") }
                         target.speedText()?.let { add("速度 $it") }
                         if (target.workCount + target.failCount > 0) {
-                            add("成功 ${target.workCount} · 失败 ${target.failCount}")
+                            add(
+                                if (target.failCount > 0)
+                                    "成功 ${target.workCount} · 失败 ${target.failCount}" +
+                                        "（达 ${state.failLimit} 次自动清理）"
+                                else "成功 ${target.workCount}"
+                            )
                         }
                         if (state.lockedId == target.id) add("出口已锁定")
                     }
@@ -1101,29 +1119,25 @@ private fun ProxyRow(
                             modifier = Modifier.size(12.dp),
                         )
                     }
-                    p.displayTags().forEach { tag ->
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            tag,
-                            color = OnSurfaceDim,
-                            fontSize = 10.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Outline.copy(alpha = 0.18f))
-                                .padding(horizontal = 5.dp, vertical = 1.dp),
-                        )
+                    // 属性与协议收成一句灰字，不再各占一枚底色块：
+                    // 「标题 + BGP 块 + Shadowsocks 块」三截颜色挤在同一行，
+                    // 小屏上像三个互不相干的标签，读不出哪个是名字。
+                    run {
+                        val meta = buildList {
+                            add(p.type.value)
+                            addAll(p.displayTags())
+                        }.joinToString(" · ")
+                        if (meta.isNotBlank()) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                meta,
+                                color = OnSurfaceDim,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        p.type.value,
-                        color = Seed,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Seed.copy(alpha = 0.10f))
-                            .padding(horizontal = 5.dp, vertical = 1.dp),
-                    )
                 }
                 Spacer(Modifier.height(4.dp))
                 // 行 2：延迟 · 实测速度。地区只在标题是地址时补一下 —— 节点名本身写着香港/日本，
@@ -1185,14 +1199,9 @@ private fun ProxyRow(
                             ),
                         )
                     }
-                    if (p.failCount > 0) {
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            "失败 ${p.failCount}",
-                            color = OnSurfaceMute,
-                            fontSize = 11.sp,
-                        )
-                    }
+                    // 失败次数不再挂在卡面上：一个能连上的节点旁边写「失败 1」，
+                    // 读者第一反应是「这条到底能不能用」，答案却在别处。
+                    // 失败次数与上限移到长按操作单（「清理失效」的判据）和筛选里。
                 }
 
                 // 行 3：只有存在异常或证据时才出现，自动换行，不再把一行挤到超出卡片。

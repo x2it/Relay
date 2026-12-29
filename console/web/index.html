@@ -314,6 +314,21 @@ code, .mono { font-family: var(--mono); font-size: .93em; }
 .titles h1 { margin: 0; font-size: 18px; font-weight: 640; letter-spacing: -.015em; }
 .titles p { margin: 2px 0 0; font-size: 12.5px; color: var(--text-faint); }
 .top-actions { margin-left: auto; display: flex; align-items: center; gap: 9px; min-width: 0; }
+/* 验证动作合成一段：五个同权重按钮平铺，会和「快速开始」抢视线，也读不出它们是一组。
+   分段之后只剩「一组验证」和「一个主按钮」两层，扫一眼就知道该点哪个。 */
+.seg {
+  display: inline-flex; align-items: stretch; min-width: 0;
+  border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden;
+  background: var(--surface);
+}
+/* 三段选择器压过 tokens.css 里的 .btn.ghost：组内按钮不要各自的底色与圆角，
+   否则看着还是一排独立按钮，白分组一次。 */
+.top-actions .seg .btn {
+  border: 0; border-radius: 0; background: transparent;
+  height: calc(var(--size-control) - 2px); padding: 0 12px;
+}
+.top-actions .seg .btn + .btn { border-left: 1px solid var(--border); }
+.top-actions .seg .btn:hover { background: var(--surface-2); border-color: transparent; }
 .task-chip {
   display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-muted);
   background: var(--surface); border: 1px solid var(--divider);
@@ -780,16 +795,8 @@ input[type="checkbox"]:checked::after {
   .top-actions { grid-column: 1 / -1; grid-row: 2; }
   .titles h1 { font-size: 17px; }
   .titles p { font-size: 12px; }
-  .top-actions {
-    margin-left: 0; display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(120px, minmax(0, 1fr))); gap: 8px;
-  }
-  .top-actions .btn { width: 100%; height: var(--size-control-touch); }
-  /* 图标按钮（刷新 / 帮助）在手机上保持方形触控目标，不铺满整格 */
-  .top-actions .icon-btn { width: var(--size-control-touch); height: var(--size-control-touch); justify-self: end; }
-  .top-actions .task-chip { grid-column: 1 / -1; justify-content: center; }
   /* 演示数据标识独占一行：它挤在按钮旁边会让人以为是按钮的一部分 */
-  .top-actions .demo-chip { grid-column: 1 / -1; justify-self: start; }
+  .top-actions .demo-chip { order: 3; align-self: flex-start; }
 
   .scroll { padding: 14px 14px calc(28px + env(safe-area-inset-bottom)); }
   .view { gap: 12px; }
@@ -1227,27 +1234,33 @@ input[type="checkbox"]:checked::after {
   .mig-item { padding: 12px 13px; }
 }
 
-/* ---------------- 移动端顶栏动作条：一行横滑，主操作在前 ----------------
-   以前三个检测按钮 + 主按钮会在 390 宽上折成三行，占掉首屏近 180px，
-   节点列表被推到折叠线以下。改成单行横滑并让「快速开始」排第一：
-   主操作永远在拇指够得到的位置，次要动作右滑可见，不挤压内容。 */
+/* ---------------- 移动端顶栏动作条：主操作独占一行，验证动作横滑 ----------------
+   以前一行塞五个验证按钮 + 主按钮，390 宽上要横滑才看得到主操作；
+   现在分两层：主操作「快速开始」独占一行（拇指永远够得到），
+   验证动作合成一段横向可滑，不挤压内容、也不折成三行吃掉首屏。 */
 @media (max-width: 720px) {
   .top-actions {
-    display: flex; flex-wrap: nowrap; align-items: center;
-    gap: 8px; padding-bottom: 2px;
+    display: grid; grid-template-columns: minmax(0, 1fr);
+    gap: 8px; align-items: stretch;
+  }
+  .top-actions .btn.primary {
+    order: -2; width: 100%; height: var(--size-control-touch);
+  }
+  .top-actions .demo-chip,
+  .top-actions .task-chip { order: -3; justify-self: start; }
+  .top-actions .seg {
+    order: -1; display: flex; flex-wrap: nowrap; gap: 8px;
     overflow-x: auto; overflow-y: hidden;
     scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    border: 0; background: transparent;
   }
-  .top-actions::-webkit-scrollbar { display: none; }
-  .top-actions .btn {
-    flex: 0 0 auto; width: auto;
-    padding: 0 14px; height: var(--size-control-touch);
-    white-space: nowrap;
+  .top-actions .seg::-webkit-scrollbar { display: none; }
+  .top-actions .seg .btn {
+    flex: 0 0 auto; width: auto; padding: 0 14px;
+    height: var(--size-control-touch); border: 1px solid var(--border);
+    border-radius: var(--r-sm);
   }
-  .top-actions .btn.primary { order: -1; }
-  .top-actions .demo-chip,
-  .top-actions .task-chip { flex: 0 0 auto; order: -2; justify-self: auto; }
-  .top-actions .demo-chip { margin-right: 2px; }
+  .top-actions .seg .btn + .btn { border-left: 1px solid var(--border); }
 }
 
 /* ---------------- 移动端节点卡：两列成对排列 ----------------
@@ -1443,11 +1456,13 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
         <div class="task-chip" id="taskChip" hidden>
           <span class="spinner"></span><span id="taskText">处理中</span>
         </div>
-        <button class="btn ghost" id="btnQuick" title="按「快筛样本」抽一批试开隧道，60 秒内判断节点池今天能不能用">抽样试测</button>
-        <button class="btn ghost" id="btnCheck">验证待测</button>
-        <button class="btn ghost" id="btnRetryFailed" title="只重验验过但不可用的节点——首验失败的节点否则会一直沉底">重验失败</button>
-        <button class="btn ghost" id="btnFiltered" title="只重测当前筛选命中的这一批，无视新鲜度">重测筛选</button>
-        <button class="btn ghost" id="btnRecheck" title="不看新鲜度，把节点池里每一条都重测一遍">全部重测</button>
+        <div class="seg" role="group" aria-label="验证动作">
+          <button class="btn ghost" id="btnQuick" title="按「快筛样本」抽一批试开隧道，60 秒内判断节点池今天能不能用">抽样试测</button>
+          <button class="btn ghost" id="btnCheck">验证待测</button>
+          <button class="btn ghost" id="btnRetryFailed" title="只重验验过但不可用的节点——首验失败的节点否则会一直沉底">重验失败</button>
+          <button class="btn ghost" id="btnFiltered" title="只重测当前筛选命中的这一批，无视新鲜度">重测筛选</button>
+          <button class="btn ghost" id="btnRecheck" title="不看新鲜度，把节点池里每一条都重测一遍">全部重测</button>
+        </div>
         <button class="btn primary" id="btnFlow">
           <svg class="ico sm" aria-hidden="true"><use href="#i-play"></use></svg>
           快速开始

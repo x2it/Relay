@@ -711,7 +711,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     // ===== 维持：连接后周期复测，失效自动换节点 =====
     private val readyFinder = ReadyFinder(repo, validationTester, appCtx::readyFleet)
-    private val watchdog = ReadyWatchdog(repo, readyFinder)
+    private val watchdog = ReadyWatchdog(repo, readyFinder) {
+        // 锁定状态直接从偏好里读：节点页锁定 / 解锁后，维持的行为要立刻跟着变，
+        // 不能等下一次启动才生效。
+        appCtx.userPrefs.lockedProxyId.first()
+    }
 
     private fun startWatchdogIfNeeded() {
         viewModelScope.launch {

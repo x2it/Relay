@@ -35,6 +35,9 @@ DEFAULTS: Tuple[Shortcut, ...] = (
     Shortcut("view_list", "切到节点", "<Control-Key-2>", ""),
     Shortcut("view_conf", "切到配置", "<Control-Key-3>", ""),
     Shortcut("help_shortcuts", "快捷键一览", "<F1>", "打开这张表，可在里面改键"),
+    # 真退出原本写死在 __init__ 的 root.bind("<Control-q>")，帮助页也写着 Ctrl+Q，
+    # 但它不在表里：一览看不到、改键改不到。退出是最需要能改的一个键。
+    Shortcut("quit", "完全退出", "<Control-q>", "还原系统代理、停内核，然后结束进程"),
 )
 
 MODIFIERS = ("Control", "Shift", "Alt")

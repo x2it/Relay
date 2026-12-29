@@ -61,3 +61,28 @@ def test_reconnect_prefers_locked_node():
     body = src[src.index("private fun maybeAutoReconnect"):]
     body = body[:body.index("private fun switchExitSeamless")]
     assert "lockedId" in body, "断线重连必须优先重连锁定的那条"
+
+
+def test_watchdog_never_swaps_a_locked_exit():
+    """维持（watchdog）以前不看锁定：锁着也会在本轮不达标时切到下一个节点。
+
+    锁定是用户对平台的承诺（按 IP 风控、登录态），一条后台线程替用户换出口，
+    等于悄悄换了 IP。现在维持必须读锁定：锁了只复测并如实报告，不换节点、不补货。
+    """
+    src = _read("net/ReadyWatchdog.kt")
+    assert "lockedId: suspend () -> Long" in src, "维持必须能读到锁定状态"
+    body = src[src.index("while (isActive)"):]
+    assert "lockedId() != 0L" in body, "不达标分支必须先看锁定"
+    lock_branch = body[body.index("lockedId() != 0L"):]
+    lock_branch = lock_branch[:lock_branch.index("} else if (cooling)")]
+    assert "setSelected" not in lock_branch, "锁定时不许替用户换节点"
+    assert "不自动切换" in lock_branch or "手动选中" in lock_branch, "要说明为什么没换"
+    # 锁定却没有当前节点时，也不许自动补一个顶上
+    assert "但当前节点不在库里" in body
+
+
+def test_watchdog_reads_lock_from_preferences():
+    vm = _read("ui/HomeViewModel.kt")
+    blk = vm[vm.index("private val watchdog ="):]
+    blk = blk[:blk.index("private fun startWatchdogIfNeeded")]
+    assert "lockedProxyId" in blk, "锁定状态要实时读，不能启动时快照一次"

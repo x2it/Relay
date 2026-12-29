@@ -71,3 +71,46 @@ def test_row_marks_live_on_their_own_wrapping_line():
     for mark in ("仅 HTTP 明文", "证书异常", "可达"):
         assert mark not in line2, f"「{mark}」应当移到第三行，不要挤在地区延迟那一行"
     assert "maxLines = 1" in row, "行 1 与标注不许折行，折行会把卡片撑成三四种高度"
+
+
+def test_pull_to_refresh_is_a_hairline_not_a_black_block():
+    """下拉刷新的指示器不许用 material3 的 PullToRefreshContainer。
+
+    真机上它是带阴影的圆角块，底色取 surfaceContainerHigh，深色主题下就是一个黑块
+    压在搜索框上，还没下拉就已经在那里。现在改成本地的一条 2dp 跟手细线：
+    高度固定、贴在顶部、不遮内容，和顶部进度条同一套语言。
+    """
+    s = _src()
+    assert "PullToRefreshContainer" not in s, "黑块容器不许回来"
+    assert "rememberPullToRefreshState()" in s, "手势仍要能拉"
+    top = s[s.index("// 下拉指示"):s.index("// 顶部进度条")]
+    assert ".height(2.dp)" in top, "细线固定 2dp，出现与消失都不跳动"
+    assert "distanceFraction" in top, "线的长度要跟手"
+    assert "fillMaxWidth(pullFrac)" in top, "按拉动比例长出来"
+    # 指示器在 Column 里占位，不许再用 Box 叠在列表上
+    assert "align(Alignment.TopCenter)" not in s.split("// 下拉指示")[1][:2000]
+
+
+def test_card_face_reports_rates_not_failure_tallies():
+    """卡面只写延迟与实测速度。失败次数是清理判据，属于长按操作单。"""
+    s = _src()
+    row = s[s.index("private fun ProxyRow("):]
+    row = row[:row.index("private fun MenuDivider(")]
+    face = row[:row.index("// 行 3：")]
+    assert '"失败 ${p.failCount}"' not in face, "卡面不许写「失败 N」，它会和「能不能用」抢读"
+    shell = s[s.index("actionTarget?.let { target ->"):]
+    shell = shell[:shell.index("SheetAction(\"")] if 'SheetAction("' in shell else shell[:4000]
+    assert "自动清理" in s, "失败次数与上限要在长按操作单里说明"
+
+
+def test_name_line_has_one_meta_string_not_stacked_chips():
+    """名字那一行只留「标题 + 一句灰字（协议 · 属性）」。
+
+    以前是标题 + BGP 块 + Shadowsocks 块，三截底色并排，小屏上像三个不相干的标签。
+    """
+    s = _src()
+    row = s[s.index("private fun ProxyRow("):]
+    row = row[:row.index("// 行 2：")]
+    assert "joinToString(\" · \")" in row, "协议与属性要合成一句"
+    assert 'background(Seed.copy(alpha = 0.10f))' not in row, "协议不再占一枚底色块"
+    assert "p.displayTags().forEach" not in row, "属性不再逐个占块"

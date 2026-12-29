@@ -740,7 +740,9 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun refreshFromPull(): Boolean {
         if (isBusy()) {
-            progressText.value = "已有任务在跑：${progressText.value ?: "进行中"}，不叠加"
+            // 不改写进度文案：上面那条进度行已经在说「正在验证什么、几比几」，
+            // 再拼一句「已有任务在跑：…，不叠加」会把一行撑成两行，把搜索框往下顶。
+            // 下拉被拒这件事本身就是「同一件事正在跑」，进度行已经回答了。
             return false
         }
         progressText.value = "下拉刷新：重测当前列表"

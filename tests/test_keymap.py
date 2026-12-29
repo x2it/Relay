@@ -118,3 +118,20 @@ def test_dialog_reads_keys_from_the_table():
     src = (ROOT / "ui" / "dialogs.py").read_text(encoding="utf-8")
     assert ".DEFAULTS" in src, "快捷键对话框的清单必须来自 keymap 表"
     assert "section_lines(" in src, "帮助页的键位说明必须来自同一张表"
+
+
+def test_quit_is_in_the_table_not_hardwired():
+    """Ctrl+Q 以前写死在 __init__，帮助页写着它，一览里却没有，改键也改不到。
+
+    现在它是表里的一项：能被列出、能被改、冲突能被判。
+    """
+    from ui import keymap
+    aids = [s.aid for s in keymap.DEFAULTS]
+    assert "quit" in aids
+    quit_sc = next(s for s in keymap.DEFAULTS if s.aid == "quit")
+    assert keymap.canon(quit_sc.keys) == keymap.canon("<Control-q>")
+    # 接线处必须从表里拿，不许再有第二处硬绑定
+    src = (ROOT / "ui/main_window.py").read_text(encoding="utf-8")
+    assert 'root.bind("<Control-q>"' not in src and 'root.bind("<Control-Q>"' not in src
+    assert '"quit":' in src, "动作 id 必须有处理函数，否则一览里写着而按了没反应"
+    assert '"quit": self.quit_app' in src or '"quit": lambda: self.quit_app()' in src
