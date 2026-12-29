@@ -4,6 +4,7 @@ import android.app.Application
 import com.freeproxy.app.data.ProxyRepository
 import com.freeproxy.app.data.UserPreferences
 import com.freeproxy.app.discover.ProxyDiscoverer
+import com.freeproxy.app.io.TailFile
 import com.freeproxy.app.net.OkHttpFactory
 import com.freeproxy.app.net.SpeedTester
 import com.freeproxy.app.net.ValidationTester
