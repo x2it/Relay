@@ -40,7 +40,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
-import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -60,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -374,16 +375,15 @@ fun ProxyListScreen(
                 // 外框只负责挂常显滚动指示条：几千条代理时用户必须看得见进度
                 // 下拉刷新：手一拉就重测当前筛选命中的节点，等价于菜单里的「重测当前列表」，
                 // 但不用先找到菜单。跑着任务时 state.busy 为真，圆环保持转、下拉不叠加任务。
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .pullToRefresh(
-                            isRefreshing = state.busy,
-                            state = ptrState,
-                            enabled = !state.busy,
-                            onRefresh = onRefresh,
-                        )
-                ) {
+                // material3 1.2 只提供 Container + nestedScrollConnection（Modifier.pullToRefresh 是 1.3 才有的）
+                if (ptrState.isRefreshing) {
+                    LaunchedEffect(ptrState.isRefreshing) { onRefresh() }
+                }
+                // 任务结束就把圆环收掉：转着的圈必须对应真的在跑的任务
+                LaunchedEffect(state.busy) {
+                    if (!state.busy && ptrState.isRefreshing) ptrState.endRefresh()
+                }
+                Box(Modifier.fillMaxSize().nestedScroll(ptrState.nestedScrollConnection)) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
