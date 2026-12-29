@@ -38,8 +38,8 @@
 
 | 目标 | 平台 | 源码位置 | 版本 |
 |------|------|----------|------|
-| Relay Desktop | Windows 桌面 | 根目录（`main.py`） | v3.17.3 |
-| Relay Android | Android | `android/` | v3.17.3（versionCode 96） |
+| Relay Desktop | Windows 桌面 | 根目录（`main.py`） | v3.17.4 |
+| Relay Android | Android | `android/` | v3.17.4（versionCode 97） |
 | Relay Console | Web 控制台 / HTTP API / CLI / MCP | `console/`、`relayctl/` | 与桌面端同一版本号 |
 
 安装包见上节「下载」；逐版改动见 [`CHANGELOG.md`](CHANGELOG.md)。
@@ -158,10 +158,11 @@ python -m console --port 8765       # 独立起控制台，读本地数据目录
 
 ### 最近三版
 
-当前桌面版 **v3.17.3**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前桌面版 **v3.17.4**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 | 版本 | 主要变化 |
 |---|---|
+| v3.17.4 | 安卓节点页菜单换成底部弹层，动作名与说明上下两行、按抓取/验证/测量/清理/导入导出/危险分六组；代理行拆成三行，异常标注单独可换行 |
 | v3.17.3 | 验证范围收成四档、四端同名：验证待测 / 重测当前列表 / 全部重测 / 重验失败；清理失效改读设置里的最大失败次数；分批探测结束不再静默删节点 |
 | v3.17.2 | 悬停不再画下划线：侧栏署名改用浅底色与字色表示可点，文字级链接同一套反馈；生成物同步测试改判生成器的幂等性，不再要求先提交才能跑测试 |
 | v3.17.1 | 指向自身的链接统一走路径形式（`/go/<base64>`、`/go/raw/<base64>`）：发布网关既拦 query 里值为完整 URL 的参数、又校验每个请求的凭据，而 HTML 改写出的每个资源链接原本两样都缺，公网下表现为正文一片空白；凭据转义只做一次，避免 `&amp;amp;` 把参数名污染成 `amp;sharecode`；取数降级链补上「GET + 参数名不变」的 `?url=<base64>` 一级 |

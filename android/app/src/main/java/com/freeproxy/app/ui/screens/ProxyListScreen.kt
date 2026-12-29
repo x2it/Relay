@@ -14,6 +14,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +24,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -269,25 +273,32 @@ fun ProxyListScreen(
                         expanded = menuOpen,
                         onDismiss = { menuOpen = false },
                         groups = listOf(
-                            TerminalGroup("抓取与验证", listOf(
+                            // 按「拿到节点 → 判断能不能用 → 量它有多快 → 收拾 → 进出」分五组。
+                            // 以前七个动作挤在一个「抓取与验证」里，找「重测当前列表」要逐行读，
+                            // 分组标题就是给眼睛的落脚点。
+                            TerminalGroup("抓取", listOf(
                                 TAction("一键找可用", "按够用标准逐个试，够数即停") { menuOpen = false; onFindReady() },
-                                TAction("抓取公开节点", "按设置里的并发源数 / 单源上限 / 本次总量抓") { menuOpen = false; onDiscover() },
-                                TAction("分批探测", "从低延迟往后分批，边测边出结果") { menuOpen = false; onSmartScan() },
-                                TAction("验证待测", "只测当前筛选里没测过、超过重测间隔或已不达标的") { menuOpen = false; onTestPending() },
-                                TAction("重测当前列表", "当前筛选命中的全部节点都测一遍，无视重测间隔") { menuOpen = false; onTestFiltered() },
-                                TAction("重验失败", "只重验验过但不可用的，别让首验失败的永远沉底") { menuOpen = false; onTestFailed() },
-                                TAction("全部重测", "库内全部重测，无视筛选与重测间隔") { menuOpen = false; onTestCurrent() },
+                                TAction("抓取公开节点", "按设置的源数 / 单源上限 / 总量抓") { menuOpen = false; onDiscover() },
+                                TAction("分批探测", "低延迟优先，边测边出结果") { menuOpen = false; onSmartScan() },
+                            )),
+                            TerminalGroup("验证", listOf(
+                                TAction("验证待测", "只测没测过、超期或已不达标的") { menuOpen = false; onTestPending() },
+                                TAction("重测当前列表", "筛选命中的全部重测，无视间隔") { menuOpen = false; onTestFiltered() },
+                                TAction("重验失败", "只重验验过但不可用的") { menuOpen = false; onTestFailed() },
+                                TAction("全部重测", "库内全部，无视筛选与间隔") { menuOpen = false; onTestCurrent() },
+                            )),
+                            TerminalGroup("测量", listOf(
                                 TAction("批量测速", "只补速度，不改可用判定") { menuOpen = false; onTestAll() },
                                 TAction("链路自检", "体检本机到内核这一段") { menuOpen = false; onSelfTest() },
                             )),
                             TerminalGroup("清理", listOf(
-                                TAction("清理失效", "删失败次数达到上限（${state.failLimit} 次）的节点，未达上限的留着") { menuOpen = false; onClearBad() },
-                                TAction("合并重复", "同协议同主机同端口只留一条") { menuOpen = false; onDeleteDupes() },
+                                TAction("清理失效", "删失败达 ${state.failLimit} 次的，未达上限的留着") { menuOpen = false; onClearBad() },
+                                TAction("合并重复", "同协议同主机同端口留一条") { menuOpen = false; onDeleteDupes() },
                             )),
                             TerminalGroup("导入导出", listOf(
                                 // 订阅导入放在最前：这是自备节点最常用的入口
                                 TAction("订阅导入", "粘贴地址或内容，导一次") { menuOpen = false; onImportSubscription() },
-                                TAction("从文件导入", "Clash / sing-box / 分享链接") { menuOpen = false; onImport() },
+                                TAction("从文件导入", "Clash / sing-box / 链接") { menuOpen = false; onImport() },
                                 TAction("导出 JSON", "含节点配置，可再导入") { menuOpen = false; onExportJson() },
                                 TAction("导出 TXT", "只导分享链接") { menuOpen = false; onExportTxt() },
                             )),
@@ -324,8 +335,11 @@ fun ProxyListScreen(
                             Text(
                                 it,
                                 Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodySmall,
                                 color = OnSurfaceDim,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         if (state.canCancel) {
@@ -976,9 +990,9 @@ private fun CountryPickerDialog(
 }
 
 // ========================================================================
-// 代理行：极简双行 + 长按菜单（去除左滑删除）
+// 代理行：地址一行、地区/延迟/速度一行、异常与证据按需一行 + 长按菜单（去除左滑删除）
 // ========================================================================
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ProxyRow(
     p: ProxyInfo,
@@ -1028,7 +1042,7 @@ private fun ProxyRow(
             }
             Spacer(Modifier.width(8.dp))
 
-            // 中：主信息（双行）
+            // 中：主信息（三行：地址 / 地区·延迟·速度 / 按需的异常与证据）
             Column(Modifier.weight(1f)) {
                 // 行 1：host:port + 类型徽章
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1063,7 +1077,7 @@ private fun ProxyRow(
                     )
                 }
                 Spacer(Modifier.height(4.dp))
-                // 行 2：延迟 + 速度等级（精简到两个）
+                // 行 2：地区 · 延迟 · 速度。三件事用户扫一眼就要知道，不再和状态标注挤在一行。
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     // 与筛选同源：都走 regionCode()，否则列表显示「未知」而筛选里却有这个国家
                     val region = p.regionCode()
@@ -1071,17 +1085,17 @@ private fun ProxyRow(
                         region ?: "地区未知",
                         color = OnSurfaceDim,
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         p.latencyMs?.let { "${it}ms" } ?: "未测",
                         color = latColor,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                     )
                     if (p.speedLevel != SpeedLevel.UNKNOWN) {
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(10.dp))
                         Box(
                             Modifier.size(4.dp).clip(CircleShape).background(speedColor)
                         )
@@ -1093,45 +1107,34 @@ private fun ProxyRow(
                             fontWeight = FontWeight.Medium,
                         )
                     }
-                    // 仅 HTTP：能连上但建不了 HTTPS 隧道，浏览器打不开，必须显式标注
-                    if (p.httpOnly()) {
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "仅HTTP",
-                            color = Warn,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
+                }
+
+                // 行 3：只有存在异常或证据时才出现，自动换行，不再把一行挤到超出卡片。
+                // 以前仅 HTTP、证书异常、G/Y/F、失败原因全塞在行 2，窄屏上后半截直接被裁掉，
+                // 用户看不到「证书异常」这种最该看见的一句话。
+                val marks = buildList {
+                    if (p.httpOnly()) add("仅HTTP" to Warn)
+                    if (p.failReason == "cert") add("证书异常" to Bad)
+                    if (p.validGoogle || p.validGithub || p.validFacebook) add("G/Y/F 通过" to Good)
+                    p.failReason?.takeIf { it.isNotBlank() && it != "cert" }?.let {
+                        add(it.take(24) to Warn)
                     }
-                    // 证书异常：节点能通，但它把站点的证书换成了自签的。
-                    // 用浏览器打开只会看到「你的连接不是专用连接」，所以不进可用。
-                    if (p.failReason == "cert") {
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "证书异常",
-                            color = Bad,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    // 已验证 Google/YT/Fb 至少通过一个：用一个小绿点表示
-                    if (p.validGoogle || p.validGithub || p.validFacebook) {
-                        Spacer(Modifier.width(8.dp))
-                        Box(
-                            Modifier.size(4.dp).clip(CircleShape).background(Good)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text("G/Y/F", color = Good, fontSize = 10.sp, fontWeight = FontWeight.Medium)
-                    }
-                    // 真实展示最近探测失败原因（dns / timeout / code:XXX / 内核启动失败…）
-                    p.failReason?.takeIf { it.isNotBlank() }?.let { reason ->
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            reason.take(24),
-                            color = Warn,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
+                }
+                if (marks.isNotEmpty()) {
+                    Spacer(Modifier.height(5.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        marks.forEach { (text, tint) ->
+                            Text(
+                                text,
+                                color = tint,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
@@ -1241,52 +1244,65 @@ private fun IconRes(
 private class TAction(val cmd: String, val desc: String, val run: () -> Unit)
 private class TerminalGroup(val title: String, val actions: List<TAction>)
 
+/**
+ * 节点页的「⋯」菜单。
+ *
+ * 以前是「动作名在左、说明在右」的一行式，整块只有 250dp 宽：说明用 10sp 挤在右半边，
+ * 中文一长就折成两三行，跟左边的动作名错位，扫读时对不上谁是谁；十六个动作塞在一张
+ * 下拉里，还要在弹层里滚动。现在换成底部弹层：宽度跟着屏幕走，动作名一行、说明一行
+ * 都从左边对齐，分组各有标题，高度超出就整页滚动，拇指也够得着。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TerminalMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
     groups: List<TerminalGroup>,
 ) {
-    DropdownMenu(
-        expanded = expanded,
+    if (!expanded) return
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
+        containerColor = Surface2,
     ) {
         Column(
             Modifier
-                .width(250.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Surface2)
-                .padding(vertical = 6.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 20.dp)
         ) {
             groups.forEachIndexed { gi, g ->
                 if (gi > 0) TDivider()
                 Text(
                     g.title,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = OnSurfaceMute,
-                    modifier = Modifier.padding(start = 14.dp, top = 8.dp, bottom = 2.dp),
+                    color = OnSurfaceDim,
+                    letterSpacing = 0.4.sp,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
                 )
                 g.actions.forEach { a ->
-                    Row(
+                    Column(
                         Modifier
                             .fillMaxWidth()
                             .clickable(onClick = a.run)
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .padding(horizontal = 20.dp, vertical = 10.dp)
                     ) {
                         Text(
                             a.cmd,
-                            fontSize = 13.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
                             color = OnSurface,
+                            lineHeight = 21.sp,
                         )
                         if (a.desc.isNotBlank()) {
-                            Spacer(Modifier.weight(1f))
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 a.desc,
-                                fontSize = 10.sp,
+                                fontSize = 12.sp,
                                 color = OnSurfaceDim,
+                                lineHeight = 17.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
