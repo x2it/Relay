@@ -39,7 +39,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -60,21 +59,27 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.sp
 import com.freeproxy.app.R
 import com.freeproxy.app.data.model.AnonymityLevel
@@ -179,7 +184,46 @@ fun ProxyListScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    val ptrState = rememberPullToRefreshState()
+    // 下拉手势自己记：material3 1.2 的 PullToRefreshState 没有跟手比例，
+    // 只靠它就只能画一个「正在刷新」的圆块，拉的过程毫无反馈。
+    var pullPx by remember { mutableFloatStateOf(0f) }
+    val pullThreshold = with(LocalDensity.current) { 72.dp.toPx() }
+    val pullConnection = remember(busy, pullThreshold) {
+        object : NestedScrollConnection {
+            // 往回滑先把已经拉出来的距离收回去，否则细线会一直停在满格
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val dy = available.y
+                if (dy < 0f && pullPx > 0f) {
+                    val take = minOf(pullPx, -dy)
+                    pullPx -= take
+                    return Offset(0f, -take)
+                }
+                return Offset.Zero
+            }
+
+            // 列表已经在顶部还继续下拉时，把这段位移记成进度
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                val dy = available.y
+                if (dy > 0f && !busy) {
+                    pullPx = (pullPx + dy * 0.5f).coerceAtMost(pullThreshold * 1.5f)
+                    return Offset(0f, dy)
+                }
+                return Offset.Zero
+            }
+
+            // 松手：够长就触发重测，不够就弹回
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (!busy && pullPx >= pullThreshold) onRefresh()
+                pullPx = 0f
+                return Velocity.Zero
+            }
+        }
+    }
+    LaunchedEffect(busy) { if (busy) pullPx = 0f }
     var showCountryDialog by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showFilters by remember { mutableStateOf(false) }
@@ -332,8 +376,8 @@ fun ProxyListScreen(
             // 拉一下还会整块盖住列表头。细线不占位、不遮内容，和顶部 2dp 进度条同一套语言。
             // 高度固定 2dp：没有下拉时也占着这一行，出现与消失都不跳动。
             Box(Modifier.fillMaxWidth().height(2.dp)) {
-                val pullFrac = if (ptrState.isRefreshing) 1f
-                else ptrState.distanceFraction.coerceIn(0f, 1f)
+                // 刷新在跑就满格（进度在上面的进度行里如实写），拉的过程按比例长出来
+                val pullFrac = if (busy) 1f else (pullPx / pullThreshold).coerceIn(0f, 1f)
                 if (pullFrac > 0.02f) {
                     Box(
                         Modifier
@@ -394,14 +438,7 @@ fun ProxyListScreen(
                 // 下拉刷新：手一拉就重测当前筛选命中的节点，等价于菜单里的「重测当前列表」，
                 // 但不用先找到菜单。跑着任务时 state.busy 为真，圆环保持转、下拉不叠加任务。
                 // material3 1.2 只提供 Container + nestedScrollConnection（Modifier.pullToRefresh 是 1.3 才有的）
-                if (ptrState.isRefreshing) {
-                    LaunchedEffect(ptrState.isRefreshing) { onRefresh() }
-                }
-                // 任务结束就把圆环收掉：转着的圈必须对应真的在跑的任务
-                LaunchedEffect(state.busy) {
-                    if (!state.busy && ptrState.isRefreshing) ptrState.endRefresh()
-                }
-                Box(Modifier.fillMaxSize().nestedScroll(ptrState.nestedScrollConnection)) {
+                Box(Modifier.fillMaxSize().nestedScroll(pullConnection)) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier

@@ -82,10 +82,10 @@ def test_pull_to_refresh_is_a_hairline_not_a_black_block():
     """
     s = _src()
     assert "PullToRefreshContainer" not in s, "黑块容器不许回来"
-    assert "rememberPullToRefreshState()" in s, "手势仍要能拉"
+    assert "NestedScrollConnection" in s, "手势要自己记，1.2 的状态没有跟手比例"
     top = s[s.index("// 下拉指示"):s.index("// 顶部进度条")]
     assert ".height(2.dp)" in top, "细线固定 2dp，出现与消失都不跳动"
-    assert "distanceFraction" in top, "线的长度要跟手"
+    assert "pullPx / pullThreshold" in top, "线的长度要跟手"
     assert "fillMaxWidth(pullFrac)" in top, "按拉动比例长出来"
     # 指示器在 Column 里占位，不许再用 Box 叠在列表上
     assert "align(Alignment.TopCenter)" not in s.split("// 下拉指示")[1][:2000]
