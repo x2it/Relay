@@ -1846,6 +1846,8 @@ class MainWindow:
         elif not self.btn_recheck.winfo_manager():
             self.btn_recheck.pack(side="left", padx=(0, 6))
         busy = bool(getattr(self, "_busy", False))
+        if not (hasattr(self, "btn_refilter") and hasattr(self, "btn_refail")):
+            return                      # 还没建出来（初始化早期），等建好再同步
         for btn, ok, why in self._aux_check_availability():
             btn.set_enabled(ok and not busy, why=why if not ok else "正在跑别的任务")
 
