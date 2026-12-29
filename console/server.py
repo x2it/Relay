@@ -12,6 +12,13 @@ from core.concurrency import budget
 from console.api import ConsoleApp, StreamResponse
 
 
+def _header_safe(value: object) -> str:
+    """HTTP 头取值必须能按 latin-1 发出：非法字符不能把整条响应打崩。"""
+    s = str(value if value is not None else "")
+    return (s.replace("\r", " ").replace("\n", " ")
+             .encode("latin-1", "backslashreplace").decode("latin-1"))
+
+
 def make_handler(app: ConsoleApp):
     class Handler(BaseHTTPRequestHandler):
         server_version = "RelayConsole/3.0"
@@ -44,6 +51,51 @@ def make_handler(app: ConsoleApp):
             if public_host:
                 headers["host"] = public_host
                 headers["x-forwarded-proto"] = "https"
+            # 登记「本次请求的对外身份」：对外地址生成（订阅链接、MCP 配置）
+            # 靠它得出「对方环境里真正连得上的地址与凭据」，而不是容器内的
+            # 127.0.0.1:3000。网关会把 Host 改写成回环地址，因此这里只登记
+            # 非回环主机，回环时交由部署层声明的域名兜底。
+            try:
+                from console import publicurl
+                _host = headers.get("host", "").strip()
+                if (_host.startswith("127.") or _host.startswith("[::1]")
+                        or _host in ("localhost", "::1")):
+                    _host = ""
+                _sc = headers.get("x-wb-share-code", "").strip()
+                if not _sc:
+                    # 别的平台用自己的头名递凭据：头名由部署层声明
+                    # （RELAY_PUBLIC_ACCESS_HEADERS），这里不认死一个名字。
+                    for _hn in publicurl.access_header_names():
+                        _sc = headers.get(_hn, "").strip()
+                        if _sc:
+                            break
+                if not _sc:
+                    # 查询串里也可能带着（平台不剥离时）
+                    for _pn in publicurl.access_param_names():
+                        _v = query.get(_pn) or []
+                        _v = _v[0] if isinstance(_v, (list, tuple)) and _v else _v
+                        if _v:
+                            _sc = str(_v).strip()
+                            break
+                if _sc:
+                    # 平台凭据快照：网关那一把是活的，写进设置后，
+                    # 即使从服务器本地打开控制台，给出的对外链接也带得上凭据，
+                    # 不会出现「控制台里看着正常、粘出去就 403」。
+                    try:
+                        _cfg = getattr(app, "settings", None)
+                        if _cfg is not None and str(_cfg.get("sharecode") or "") != _sc:
+                            _cfg["sharecode"] = _sc
+                            from core import store
+                            store.save_settings(_cfg)
+                    except Exception:  # noqa: BLE001 - 快照失败不影响请求
+                        pass
+                publicurl.bind_request_context(
+                    sharecode=_sc,
+                    public_host=_host,
+                    scheme=headers.get("x-forwarded-proto", "").strip(),
+                )
+            except Exception:  # noqa: BLE001 - 上下文登记失败不应影响请求
+                pass
             resp = app.handle(method, path, query, body, headers,
                               peer=self.client_address[0] if self.client_address else None)
             if isinstance(resp, StreamResponse):
@@ -54,7 +106,7 @@ def make_handler(app: ConsoleApp):
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Accel-Buffering", "no")
                 for k, v in resp.headers:
-                    self.send_header(k, v)
+                    self.send_header(_header_safe(k), _header_safe(v))
                 self.end_headers()
                 try:
                     for chunk in resp.chunks:
@@ -72,7 +124,7 @@ def make_handler(app: ConsoleApp):
             self.send_header("Content-Length", str(len(resp.body)))
             self.send_header("Cache-Control", "no-store")
             for k, v in resp.headers:
-                self.send_header(k, v)
+                self.send_header(_header_safe(k), _header_safe(v))
             self.end_headers()
             if method != "HEAD":
                 self.wfile.write(resp.body)

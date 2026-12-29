@@ -22,11 +22,15 @@ from core import state as runtime_state
 
 SCOPE_PENDING = "pending"      # 只测没测过或已过期的
 SCOPE_ALL = "all"              # 全部重测
-SCOPES = (SCOPE_PENDING, SCOPE_ALL)
+SCOPE_FILTERED = "filtered"    # 重测当前筛选命中的这一批
+SCOPE_FAILED = "failed"        # 重验验过但不行的
+SCOPES = (SCOPE_PENDING, SCOPE_ALL, SCOPE_FILTERED, SCOPE_FAILED)
 
-LABELS = {SCOPE_PENDING: "只测待测", SCOPE_ALL: "全部重测"}
+LABELS = {SCOPE_PENDING: "只测待测", SCOPE_ALL: "全部重测",
+          SCOPE_FILTERED: "重测当前列表", SCOPE_FAILED: "重验失败"}
 # 进度行里的短标签：动作名，不带括号解释
-PROGRESS = {SCOPE_PENDING: "待测", SCOPE_ALL: "全部重测"}
+PROGRESS = {SCOPE_PENDING: "待测", SCOPE_ALL: "全部重测",
+            SCOPE_FILTERED: "当前列表", SCOPE_FAILED: "重验失败"}
 
 SAMPLE_DEFAULT = 160           # 快筛样本上限（个）；0 = 不限，全量快筛
 SAMPLE_MAX = 5000
@@ -70,8 +74,16 @@ def plan(proxies: List[Dict], settings: Optional[Dict] = None,
     """
     items = list(proxies or [])
     sc = normalize_scope(scope if scope is not None else scope_of(settings))
-    if sc == SCOPE_ALL:
-        return items, PROGRESS[SCOPE_ALL]
+    if sc in (SCOPE_ALL, SCOPE_FILTERED):
+        # 这两种范围都由调用方先把「这一批」挑好传进来：全部重测传全池，
+        # 重测当前列表传筛选命中的行。这里不再二次收窄，否则又叫名字不一致。
+        return items, PROGRESS[sc]
+    if sc == SCOPE_FAILED:
+        from core import store
+        if store is None:            # pragma: no cover - 纯防御
+            return [], PROGRESS[SCOPE_FAILED]
+        bad = [p for p in items if store.verify_state(p) == store.VERIFY_FAILED]
+        return bad, PROGRESS[SCOPE_FAILED]
     todo = pending(items)
     if len(todo) == len(items):
         # 全都待测时，增量和全量是同一批：说「全部」比说「待测 N 个」更直白

@@ -649,6 +649,14 @@ class MainWindow:
         self.btn_recheck = RoundedButton(self._check_group, "全部重测",
                                          command=self._on_recheck_all, kind="ghost")
         self.btn_recheck.pack(side="left", padx=(0, 6))
+        # 两个补口：筛选后只想重测眼前这一批；首验失败后节点可能早就好了却没入口捞回。
+        # 做得成才显示为可点，做不成（没筛选 / 没有失败节点）就置灰并说明原因。
+        self.btn_refilter = RoundedButton(self._check_group, "重测筛选",
+                                          command=self._on_recheck_filtered, kind="ghost")
+        self.btn_refilter.pack(side="left", padx=(0, 6))
+        self.btn_refail = RoundedButton(self._check_group, "重验失败",
+                                        command=self._on_recheck_failed, kind="ghost")
+        self.btn_refail.pack(side="left", padx=(0, 6))
         self._sync_check_buttons()
         self._vsep(row1)
         self.btn_oneshot = RoundedButton(row1, "快速开始 ▾",
@@ -1837,6 +1845,46 @@ class MainWindow:
             self.btn_recheck.pack_forget()
         elif not self.btn_recheck.winfo_manager():
             self.btn_recheck.pack(side="left", padx=(0, 6))
+        busy = bool(getattr(self, "_busy", False))
+        for btn, ok, why in self._aux_check_availability():
+            btn.set_enabled(ok and not busy, why=why if not ok else "正在跑别的任务")
+
+    def _aux_check_availability(self):
+        """「重测筛选」「重验失败」此刻有没有活干：没活干就置灰并给原因。"""
+        out = []
+        try:
+            shown = len(self._filter())
+        except Exception:  # noqa: BLE001 - 计数失败按「没有筛选」处理
+            shown = len(self.proxies)
+        total = len(self.proxies)
+        if total and shown < total:
+            out.append((self.btn_refilter, True, ""))
+        else:
+            out.append((self.btn_refilter, False, "先在筛选栏里收窄范围"))
+        failed = sum(1 for p in self.proxies
+                     if store.verify_state(p) == store.VERIFY_FAILED)
+        out.append((self.btn_refail, failed > 0,
+                    "" if failed else "没有验过但不行的节点"))
+        return out
+
+    def _on_recheck_filtered(self):
+        """重测当前列表：只测筛选命中的这一批，无视新鲜度。"""
+        rows = self._filter()
+        if len(rows) == len(self.proxies) or not rows:
+            self.prog_lbl.configure(text="先在筛选栏里收窄范围，再点「重测筛选」")
+            return
+        targets, label = DETECTION.plan([p for _i, p in rows], self.settings,
+                                        scope=DETECTION.SCOPE_FILTERED)
+        self._check(targets, source_label=label)
+
+    def _on_recheck_failed(self):
+        """重验失败：只测「验过但不行」的节点，别让首验失败的永久沉底。"""
+        targets, label = DETECTION.plan(self.proxies, self.settings,
+                                        scope=DETECTION.SCOPE_FAILED)
+        if not targets:
+            ui_notify.info("重验失败", "没有验过但不行的节点")
+            return
+        self._check(targets, source_label=label)
 
     def _on_check_all(self):
         """按设置决定测哪些：只测待测（默认）或全部重测。

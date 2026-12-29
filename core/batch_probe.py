@@ -312,12 +312,17 @@ class BatchProber:
             from core import curlprobe, speedtest
             passed = {"n": 0}
             lock = threading.Lock()
+            # 自备订阅服务器可能对同一出口 IP 的突发连接限流：探测之间留小间隔，
+            # 避免把原本可用的节点误判成「HTTP 000」。
+            throttle = threading.Lock()
 
             def one(i):
                 if cancel is not None and cancel.is_set():
                     return
                 if i in unsupported:      # 已就地报过原因，不再重复报一次
                     return
+                with throttle:
+                    time.sleep(0.35)
                 socks = socks_of.get(i)
                 if not socks:
                     on_result(i, {"ok": False, "latency": 0, "speed": 0.0,
@@ -350,7 +355,7 @@ class BatchProber:
                               "status": code,
                               "error": "" if ok else f"HTTP {code}"})
 
-            with ThreadPoolExecutor(max_workers=min(8, len(nodes) or 1)) as ex:
+            with ThreadPoolExecutor(max_workers=min(3, len(nodes) or 1)) as ex:
                 list(ex.map(one, range(len(nodes))))
             return passed["n"]
         finally:

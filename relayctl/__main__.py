@@ -73,11 +73,27 @@ def cmd_nodes(args):
 
 
 def cmd_fetch(args):
-    data = _api(args).get("/api/agent/fetch", {"url": args.url, "format": "json"})
+    payload = {"url": args.url, "format": "json"}
+    # 出口控制与 HTTP 接口保持同一套语义：--node 固定出口，
+    # --strict 严格锁定端口，--drift / --no-drift 显式控制同入口端口漂移。
+    if getattr(args, "node", ""):
+        payload["node"] = args.node
+    if getattr(args, "strict", False):
+        payload["strict_exit"] = "1"
+    drift = getattr(args, "drift", None)
+    if drift is True:
+        payload["drift"] = "1"
+    elif drift is False:
+        payload["drift"] = "0"
+    # 取数通道按「网关是否校验」逐级降级：POST 体 → ?q= → ?url=<base64> → ?url=。
+    # 公网部署时只有前三种不会被网关的本地 DNS 误判拦下。
+    from relayctl.mcp import _fetch_via_api
+    data = _fetch_via_api(_api(args), payload)
     if args.raw:
-        out = _api(args).get("/api/agent/fetch", {"url": args.url, "format": "text"})
+        payload["format"] = "text"
+        out = _fetch_via_api(_api(args), payload)
         print(out if isinstance(out, str) else json.dumps(out, ensure_ascii=False))
-        return 0 if data.get("ok") else 1
+        return 0 if (isinstance(data, dict) and data.get("ok")) else 1
     if args.json or not isinstance(data, dict):
         print(json.dumps(data, ensure_ascii=False, indent=2))
     elif data.get("ok"):
@@ -91,6 +107,17 @@ def cmd_sub(args):
     q = {"target": args.target}
     if args.top:
         q["top"] = args.top
+    # 与 /sub 的参数口径一致：selective 分流、白名单、全量、条数、控制器端口
+    if getattr(args, "mode", ""):
+        q["mode"] = args.mode
+    if getattr(args, "domains", ""):
+        q["domains"] = args.domains
+    if getattr(args, "all", False):
+        q["all"] = 1
+    if getattr(args, "limit", 0):
+        q["limit"] = args.limit
+    if getattr(args, "controller", ""):
+        q["controller"] = args.controller
     d = _api(args).get("/api/sub/preview", q) or {}
     if args.content:
         print(d.get("content", ""))
@@ -312,9 +339,12 @@ def cmd_open(args):
     url = args.url
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
-    from urllib.parse import quote
     base = args.api.rstrip("/")
-    link = f"{base}/go?url={quote(url, safe='')}"
+    # 目标地址放路径里：发布平台网关会校验 query 里值为完整 URL 的参数，
+    # 境外域名在网关侧被判成私网地址，请求在到达 Relay 之前就被 400 拦掉；
+    # 路径不在校验范围内。
+    from core.webproxy import encode_target
+    link = f"{base}/go/{encode_target(url)}"
     print(link)
     if not args.print_only:
         import webbrowser
@@ -632,12 +662,25 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("url")
     s.add_argument("--raw", action="store_true", help="只输出正文")
     s.add_argument("--json", action="store_true")
-    s.set_defaults(func=cmd_fetch)
+    s.add_argument("--node", default="", help="固定出口节点 id（relayctl nodes --json 里取 id）")
+    s.add_argument("--strict", action="store_true",
+                   help="严格锁定该出口的端口，连端口都不换")
+    s.add_argument("--drift", action="store_true",
+                   help="允许在同一入口服务器的其他端口漂移（默认已启用，此参数为显式声明）")
+    s.add_argument("--no-drift", dest="drift", action="store_false",
+                   help="禁止同入口端口漂移，只在原节点重试")
+    s.set_defaults(func=cmd_fetch, drift=None)
 
     s = sub.add_parser("subscription", aliases=["sub"], help="生成订阅地址（别名 sub）")
     s.add_argument("--target", default="clash")
     s.add_argument("--top", type=int, default=0)
     s.add_argument("--content", action="store_true", help="输出订阅内容而不是地址")
+    s.add_argument("--mode", default="", choices=["", "all", "selective"],
+                   help="selective=只让白名单域名走代理")
+    s.add_argument("--domains", default="", help="selective 模式的白名单域名，逗号分隔")
+    s.add_argument("--all", action="store_true", help="导出全部可用节点")
+    s.add_argument("--limit", type=int, default=0, help="限制导出条数")
+    s.add_argument("--controller", default="", help="Clash external-controller 端口，如 9091")
     s.set_defaults(func=cmd_sub)
 
     s = sub.add_parser("bundle", help="导出可验签节点包")

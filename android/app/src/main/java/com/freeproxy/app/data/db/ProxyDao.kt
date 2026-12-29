@@ -180,6 +180,10 @@ interface ProxyDao {
     @Query("DELETE FROM proxies WHERE failCount >= :maxFail")
     suspend fun deleteBadByFail(maxFail: Int)
 
+    /** 连续失败已达上限的条数：用于「本轮验证完还剩多少可清」，不落删除动作。 */
+    @Query("SELECT COUNT(*) FROM proxies WHERE failCount >= :maxFail")
+    suspend fun countBad(maxFail: Int): Int
+
     /** 返回 L3/L4 验证通过（至少有一个站点 ok）的 TOP n 条，按 workCount 降序 + 延迟升序 */
     @Query("""
         SELECT * FROM proxies

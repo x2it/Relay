@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import socket
 import sys
 import subprocess
@@ -70,6 +71,24 @@ def free_port() -> int:
         return s.getsockname()[1]
     finally:
         s.close()
+
+
+def _die_with_parent() -> None:
+    """子进程启动钩子：父进程一死，自己跟着死。
+
+    Linux 用 prctl(PR_SET_PDEATHSIG, SIGTERM)。父进程被 SIGKILL 强杀时
+    没有机会执行清理代码，内核进程会留在机器上继续跑——每次重启服务
+    多一个，日志里还会看到端口占用。Windows 上没有等价机制，
+    那里靠 stop() 的三级终止（terminate → kill → taskkill /T）。
+    """
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        import ctypes
+        libc = ctypes.CDLL("libc.so.6", use_errno=True)
+        libc.prctl(1, signal.SIGTERM, 0, 0, 0)   # PR_SET_PDEATHSIG
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _stream(node: Dict[str, Any]) -> Dict[str, Any]:
@@ -188,19 +207,18 @@ def build_config(node: Dict[str, Any], socks_port: int,
     """最小可用配置：一个 socks 入站 + 一个节点出站 + 直连兜底。"""
     return {
         "log": {"level": log_level, "timestamp": True},
-        # DNS 经隧道到落地侧解析：本地链路看不到你在解析哪个域名
+        # DNS 一律经隧道远端解析：目标域名以明文 DNS 查询形式出现在本地链路上
+        # 本身就是泄漏面（境内 DNS 还会把境外域名污染成黑洞地址）。
+        # detour=relay-out 表示 DoH 查询本身也经节点发出，
+        # 解析结果与请求出口保持同一视角。
         "dns": {
-            # 1.12+ 的新 DNS 格式：type + server；远端解析的 detour 指到节点出站
             "servers": [
-                # 系统解析器：解析"节点服务器域名"本身，以及 .cn 域名。
-                # 用 local 而不是写死 223.5.5.5，是因为不同网络下 UDP/53 可能被拦，
-                # 系统解析器跟着宿主机的 resolv.conf 走，最能反映真实可用状态。
-                {"type": "local", "tag": "dns-local"},
-                # 目标域名默认经隧道到落地侧解析，本地链路看不到你在解析哪个域名
                 {"type": "https", "tag": "dns-remote", "server": "1.1.1.1",
-                 "detour": "relay-out"},
+                 "server_port": 443, "detour": "relay-out"},
+                {"type": "https", "tag": "dns-remote-backup", "server": "8.8.8.8",
+                 "server_port": 443, "detour": "relay-out"},
+                {"type": "local", "tag": "dns-local"},
             ],
-            "rules": [{"domain_suffix": [".cn"], "server": "dns-local"}],
             "final": "dns-remote",
             "strategy": "prefer_ipv4",
         },
@@ -214,11 +232,10 @@ def build_config(node: Dict[str, Any], socks_port: int,
             {"type": "direct", "tag": "direct"},
             {"type": "block", "tag": "block"},
         ],
-        "route": {
-            "final": "relay-out",
-            "auto_detect_interface": True,
-            "default_domain_resolver": "dns-local",
-        },
+        # 沙箱内 auto_detect_interface 会选到无法出网的默认网关，禁用之。
+        # default_domain_resolver 只用于「节点服务器自己的域名」——它本来就是
+        # 代理地址，不存在泄漏面；其余域名一律走 dns-remote。
+        "route": {"final": "relay-out", "default_domain_resolver": "dns-local"},
     }
 
 
@@ -317,10 +334,17 @@ class SingBoxEngine:
             cfg_path = os.path.join(self.workdir, "config.json")
             fileio.atomic_write_json(cfg_path, cfg)
             try:
+                extra: Dict[str, Any] = {}
+                if sys.platform.startswith("linux"):
+                    extra["preexec_fn"] = _die_with_parent
                 self._proc = proc.popen(
                     [self.binary, "run", "-c", cfg_path],
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    text=True, bufsize=1)
+                    text=True, bufsize=1,
+                    # 父进程一死，内核跟着死：sing-box 是守护进程，
+                    # 父进程被强杀（SIGKILL）时没有机会调 stop()，
+                    # 它会继续占着内存与端口活在本机上。
+                    **extra)
             except Exception as e:
                 self._status.last_error = f"启动失败: {e}"
                 return self._status

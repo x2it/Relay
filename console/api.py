@@ -18,6 +18,7 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from config import APP_VERSION as VERSION
+from console import publicurl
 from core.kernel import Kernel
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -609,25 +610,6 @@ def path_scope(path: str, method: str = "GET") -> str:
     return SCOPE_ADMIN
 
 
-def _platform_credential() -> str:
-    """部署层（发布平台）的访问凭据值。
-
-    云端部署时，平台网关已经用 ?sharecode=... 校验过外部请求；
-    Relay 若再要一套 token，就是双重鉴权，用户从分享链接进来第一件事
-    却是被要求输一个他根本不知道在哪的口令（这正是线上 401 的由来）。
-    网关校验过的凭据，Relay 直接认，不再重复设卡。
-    """
-    raw = os.environ.get("RELAY_PUBLIC_ACCESS_QUERY", "").strip().lstrip("?&")
-    if not raw:
-        return ""
-    for part in raw.split("&"):
-        if "=" in part:
-            _, _, val = part.partition("=")
-            if val.strip():
-                return val.strip()
-    return ""
-
-
 class ConsoleApp:
     """把内核 + 内置服务 + 插件 + 静态资源组装成一个可直接 serve 的应用。"""
 
@@ -712,7 +694,7 @@ class ConsoleApp:
 
         token = str(self.settings.get("token") or "")
         sub_key = str((self.settings or {}).get("sub_key") or "")
-        plat = _platform_credential()
+        plat_vals = publicurl.access_values()
         self._auth_denial = ""      # 每次判定都从零开始，别把上次的结论带过来
 
         # ---- 收集显式给出的凭据 ----
@@ -720,8 +702,11 @@ class ConsoleApp:
              for k, v in (query or {}).items()}
         token_cands = [q.get("token", ""), str(headers.get("x-relay-token") or "").strip()]
         sub_cands = [q.get("sub_key", ""), str(headers.get("x-relay-sub-key") or "").strip()]
-        plat_cands = [q.get("sharecode", ""),
-                      str(headers.get("x-wb-share-code") or "").strip()]
+        # 平台凭据的通道由部署层声明：参数名可自定（RELAY_PUBLIC_ACCESS_QUERY），
+        # 请求头名也可自定（RELAY_PUBLIC_ACCESS_HEADERS）。
+        # 换平台因此只改环境变量，不必改代码——原先这里写死 sharecode，
+        # 声明用别的名字就等于「配了不生效」，外部一律 401。
+        plat_cands = publicurl.access_candidates(query, headers)
 
         def _match(cands, want: str) -> bool:
             if not want:
@@ -736,7 +721,7 @@ class ConsoleApp:
         # ?token= 这一个参数历史上既被当口令、也被当供应钥匙用过（MCP 配置就是
         # 这么发的），两种都认，但认哪一种决定作用域：口令=管理，供应钥匙=供应。
         token_is_sub = (not token_ok) and bool(sub_key) and _match(token_cands, sub_key)
-        plat_ok = bool(plat) and _match(plat_cands, plat)
+        plat_ok = any(_match(plat_cands, v) for v in plat_vals)
         # Authorization: Bearer 也算口令（软凭据：给了但不对，不单独拒）
         bearer = str(headers.get("authorization") or "").removeprefix("Bearer ").strip()
         if bearer and token and hmac.compare_digest(bearer, token):
@@ -789,7 +774,7 @@ class ConsoleApp:
                 return SCOPE_SUPPLY
             self._auth_denial = ""
             return SCOPE_ADMIN
-        if not token and not sub_key and not plat:
+        if not token and not sub_key and not plat_vals:
             self._auth_denial = ""
             return SCOPE_ADMIN      # 没配口令 = 不设卡（单机构建）
         if _is_loopback(peer):
@@ -901,6 +886,14 @@ class ConsoleApp:
     # ---- 生命周期 ----
     def dispose(self) -> None:
         self.kernel.dispose()
+        # 停掉经节点取数时拉起的 sing-box 子进程：它们是守护进程，
+        # 父进程退出后不会自己结束，会在机器上留一堆僵尸内核
+        # （每次重启服务多一个，占着端口与内存）。
+        try:
+            from core.node_tunnel import release_engines
+            release_engines()
+        except Exception:  # noqa: BLE001
+            pass
 
     def uptime(self) -> int:
         return int(time.time() - self.started_at)

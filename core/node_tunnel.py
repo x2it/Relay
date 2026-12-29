@@ -171,9 +171,14 @@ def _fetch_via_engine(node: Dict, url: str, method: str, body: Optional[bytes],
     except Exception as exc:  # noqa: BLE001
         raise OSError(f"经内核取数失败：{type(exc).__name__}: {exc}") from exc
     try:
-        raw = resp.raw.read(max_bytes + 1) or b""
+        # decode_content=True：让 urllib3 负责 chunked 与内容编码，
+        # 不把分块头留在正文里（与裸 socket 分支保持同一口径）。
+        raw = resp.raw.read(max_bytes + 1, decode_content=True) or b""
     except Exception:  # noqa: BLE001
-        raw = b""
+        try:
+            raw = resp.raw.read(max_bytes + 1) or b""
+        except Exception:
+            raw = b""
     finally:
         try:
             resp.close()
@@ -193,7 +198,9 @@ def _fetch_via_engine(node: Dict, url: str, method: str, body: Optional[bytes],
 # 高并发下 TLS 握手失败是分散发生的（同一节点 30 并发里挂几次），
 # 按节点统计比按池统计更能说明「是哪条线路在抖」。
 HEALTH_WINDOW = 180.0          # 秒：超过这个窗口的失败不再计权
+_GOOD_WINDOW = 120.0           # 秒：这段时间内成功过的节点优先复用（sticky）
 _HEALTH: Dict[str, Tuple[float, int]] = {}
+_GOOD: Dict[str, float] = {}
 _HEALTH_LOCK = threading.Lock()
 
 
@@ -215,6 +222,8 @@ def note_failure(node: Optional[Dict]) -> int:
             n = 0
         n += 1
         _HEALTH[k] = (now, n)
+        # 一旦失败就撤掉 sticky，避免刚炸过的节点仍被「最近成功」顶到前面
+        _GOOD.pop(k, None)
         return n
 
 
@@ -222,8 +231,13 @@ def note_success(node: Optional[Dict]) -> None:
     k = node_key(node)
     if not k:
         return
+    now = time.time()
     with _HEALTH_LOCK:
         _HEALTH.pop(k, None)
+        _GOOD[k] = now
+        if len(_GOOD) > 256:
+            for old in sorted(_GOOD, key=_GOOD.get)[:64]:
+                _GOOD.pop(old, None)
 
 
 def health_fails(node: Optional[Dict]) -> int:
@@ -231,20 +245,84 @@ def health_fails(node: Optional[Dict]) -> int:
     k = node_key(node)
     if not k:
         return 0
-    ts, n = _HEALTH.get(k, (0.0, 0))
+    with _HEALTH_LOCK:
+        ts, n = _HEALTH.get(k, (0.0, 0))
     if time.time() - ts > HEALTH_WINDOW:
         return 0
     return n
 
 
+def recently_good(node: Optional[Dict]) -> bool:
+    """这条线路在 sticky 窗口内验证过可用吗？"""
+    k = node_key(node)
+    if not k:
+        return False
+    with _HEALTH_LOCK:
+        ts = _GOOD.get(k, 0.0)
+    return time.time() - ts <= _GOOD_WINDOW
+
+
+def siblings_for(node: Optional[Dict],
+                 pool_getter: Callable[[], List[Dict]],
+                 limit: int = 8) -> List[Dict]:
+    """找「同一入口服务器、同一凭据」的其他端口节点。
+
+    这批订阅的 24 个节点共用同一服务器域名的不同端口，出口 IP 相同；
+    锁定某端口取数时若服务端随机 RST，只在同一入口的其他端口间漂移，
+    既显著提高成功率，又不改变出口 IP（对 OKX 这类风控敏感的 API 很重要）。
+    """
+    if not node:
+        return []
+    ip = str(node.get("ip") or "")
+    proto = str(node.get("protocol") or "")
+    if not ip:
+        return []
+    my_cfg = node.get("config") or {}
+    my_auth = (my_cfg.get("method"), my_cfg.get("password"), my_cfg.get("uuid"))
+    me = node_key(node)
+    try:
+        pool = pool_getter() or []
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for p in pool:
+        if not p.get("alive") or node_key(p) == me:
+            continue
+        if str(p.get("ip") or "") != ip or str(p.get("protocol") or "") != proto:
+            continue
+        cfg = p.get("config") or {}
+        auth = (cfg.get("method"), cfg.get("password"), cfg.get("uuid"))
+        if auth != my_auth:
+            continue
+        out.append(p)
+    out.sort(key=lambda p: (health_fails(p), int(p.get("latency_ms") or 99999)))
+    return out[:max(0, limit)]
+
+
 def reset_health() -> None:
     with _HEALTH_LOCK:
         _HEALTH.clear()
+        _GOOD.clear()
+
+
+def _exclude_set(exclude: Optional[object]) -> set:
+    """把 exclude 归一化成节点 key 集合（兼容单个 id 或一批节点）。"""
+    if not exclude:
+        return set()
+    items = [exclude] if isinstance(exclude, (str, int)) else list(exclude)
+    out = set()
+    for x in items:
+        if isinstance(x, dict):
+            out.add(node_key(x))
+        elif x is not None:
+            out.add(str(x))
+    return out
 
 
 def pick_node(pool_getter: Callable[[], List[Dict]],
-              exclude: Optional[str] = None,
-              prefer: Optional[Dict] = None) -> Optional[Dict]:
+              exclude: Optional[object] = None,
+              prefer: Optional[Dict] = None,
+              rank: int = 0) -> Optional[Dict]:
     """从池里挑一个可用节点。
 
     排序依据：先按是否可用，再按延迟、最后按速度——和界面里的选路口径一致，
@@ -255,23 +333,56 @@ def pick_node(pool_getter: Callable[[], List[Dict]],
     换 IP、排查反爬、验证地域全都建立在错误的前提上。
     """
     if prefer:
-        if prefer.get("alive"):
+        if prefer.get("alive") and (not exclude
+                                    or node_key(prefer) not in _exclude_set(exclude)):
             return prefer
     nodes = [p for p in pool_getter() if p.get("alive")]
-    if exclude:
-        nodes = [p for p in nodes if str(p.get("id")) != str(exclude)]
+    excluded = _exclude_set(exclude)
+    if excluded:
+        nodes = [p for p in nodes if node_key(p) not in excluded]
     if not nodes:
         return None
     # 最近挂过的节点排在后面：失败按次加权（每次约等于 3 秒延迟，封顶 60 秒），
     # 但不禁用——它可能只是抖了一下，竞速里输了自然就轮不到它。
     def _score(p: Dict) -> tuple:
         penalty = min(health_fails(p) * 3000, 60000)
+        # sticky 排在失败惩罚之后：最近成功过的稳定节点在同分梯队里优先复用，
+        # 但一旦失败降权，立刻让位给其它节点。
         return (0 if p.get("https_ok") else 1,
                 penalty,
+                0 if recently_good(p) else 1,
                 int(p.get("latency_ms") or 99999),
                 -float(p.get("speed_kbps") or 0.0))
     nodes.sort(key=_score)
-    return nodes[0]
+    return nodes[min(max(0, int(rank)), len(nodes) - 1)]
+
+
+# 同时进行的「节点建连 + TLS 握手」上限。
+# 实测这批 SS 节点对瞬时并发握手很敏感：并发 4 个取数请求时，
+# 同一节点被同时握手会大量返回「TLS 握手期间隧道断开」；
+# 顺序请求则接近 100% 成功。这里只限握手阶段，读完正文不受影响。
+TUNNEL_CONCURRENCY = 4
+PER_NODE_HANDSHAKE = 1
+_TUNNEL_SEM = threading.BoundedSemaphore(TUNNEL_CONCURRENCY)
+_NODE_SEMS: Dict[str, threading.BoundedSemaphore] = {}
+_NODE_SEMS_LOCK = threading.Lock()
+
+
+def _node_sem(node: Dict) -> threading.BoundedSemaphore:
+    """单节点同时只允许一个 TLS 握手。
+
+    实测这批 SS 节点的服务端在收到并发握手时会直接 FIN/RST（表现为
+    「TLS 握手期间隧道断开」）。全局信号量的 4 个槽位可能全被同一个节点
+    占满，于是既打挂了它又堵住了别的节点；按节点再加一把锁后，4 个槽位
+    会分散到不同入口端口，并发吞吐和成功率同时上升。
+    """
+    k = node_key(node) or f"{node.get('ip')}:{node.get('port')}"
+    with _NODE_SEMS_LOCK:
+        sem = _NODE_SEMS.get(k)
+        if sem is None:
+            sem = threading.BoundedSemaphore(PER_NODE_HANDSHAKE)
+            _NODE_SEMS[k] = sem
+        return sem
 
 
 def open_tunnel(node: Dict, host: str, port: int,
@@ -288,22 +399,23 @@ def open_tunnel(node: Dict, host: str, port: int,
     不是 TLS 记录。这个回归让所有明文目标（httpbin、1.1.1.1、一些只提供
     http 的站点）一律 502，看起来像节点坏了，其实是协议选错了。
     """
-    raw = connect_proxy(node, host, port, timeout=timeout)
-    if not tls:
-        return NodeTunnel(raw, host, port, str(node.get("id") or ""))
-    try:
-        tls_stream = tls_over_stream(raw, host, timeout=timeout, verify_cert=True)
-    except ssl.SSLCertVerificationError:
-        # 证书不可信：关掉校验重来一次（节点侧 MITM 时常见），
-        # 至少先把内容取回来；是否信任由上层判断。
-        tls_stream = tls_over_stream(raw, host, timeout=timeout, verify_cert=False)
-    except Exception:
+    with _TUNNEL_SEM, _node_sem(node):
+        raw = connect_proxy(node, host, port, timeout=timeout)
+        if not tls:
+            return NodeTunnel(raw, host, port, str(node.get("id") or ""))
         try:
-            raw.close()
-        except Exception:  # noqa: BLE001
-            pass
-        raise
-    return NodeTunnel(tls_stream, host, port, str(node.get("id") or ""))
+            tls_stream = tls_over_stream(raw, host, timeout=timeout, verify_cert=True)
+        except ssl.SSLCertVerificationError:
+            # 证书不可信：关掉校验重来一次（节点侧 MITM 时常见），
+            # 至少先把内容取回来；是否信任由上层判断。
+            tls_stream = tls_over_stream(raw, host, timeout=timeout, verify_cert=False)
+        except Exception:
+            try:
+                raw.close()
+            except Exception:  # noqa: BLE001
+                pass
+            raise
+        return NodeTunnel(tls_stream, host, port, str(node.get("id") or ""))
 
 
 @dataclass
@@ -330,9 +442,8 @@ class NodeFetch:
         return self.status > 0
 
 
-def _parse_response(raw: bytes, max_bytes: int) -> Tuple[int, Dict[str, str], bytes]:
-    """把原始响应字节拆成 (状态码, 头, 正文)。"""
-    head, _, body_bytes = raw.partition(b"\r\n\r\n")
+def _parse_head(head: bytes) -> Tuple[int, Dict[str, str]]:
+    """把 HTTP 响应头拆成 (状态码, 头字典)。"""
     status_line = head.split(b"\r\n", 1)[0].decode("latin-1", "replace")
     parts_sl = status_line.split(" ", 2)
     try:
@@ -345,6 +456,89 @@ def _parse_response(raw: bytes, max_bytes: int) -> Tuple[int, Dict[str, str], by
             k, _, v = line.partition(b":")
             resp_headers[k.decode("latin-1").strip().lower()] = \
                 v.decode("latin-1", "replace").strip()
+    return status, resp_headers
+
+
+class _ChunkedDecoder:
+    """增量解码 HTTP/1.1 chunked 传输编码。
+
+    裸 socket 取数时看到的是「原始」HTTP 响应：Transfer-Encoding: chunked
+    的分块大小行（如 ``74c7\\r\\n``）会混在正文前面。以前直接把 socket 读到的
+    字节当正文返回，于是 HTML/JSON 开头带着十六进制脏行、base64 解出的图片
+    开头多出 chunk 头（甚至挡住后续的 gzip 解压）。这里按 RFC 7230 逐块剥掉。
+    """
+
+    def __init__(self):
+        self.buf = b""
+        self.out = bytearray()
+        self.done = False
+        self._state = "size"      # size -> data -> crlf
+        self._need = 0
+
+    def feed(self, data: bytes, max_bytes: int) -> None:
+        if self.done or not data:
+            return
+        self.buf += data
+        while not self.done:
+            if self._state == "size":
+                i = self.buf.find(b"\r\n")
+                if i < 0:
+                    break
+                line = self.buf[:i].split(b";", 1)[0].strip()
+                self.buf = self.buf[i + 2:]
+                try:
+                    size = int(line, 16)
+                except ValueError:
+                    # 遇到非法的分块头：停止解码，不再往正文里塞脏数据
+                    self.done = True
+                    break
+                if size == 0:
+                    self.done = True     # 0 长度块 + 尾部 trailer：正文到此结束
+                    break
+                self._need = size
+                self._state = "data"
+            elif self._state == "data":
+                if len(self.buf) < self._need:
+                    break
+                room = max(0, max_bytes - len(self.out))
+                if room:
+                    self.out.extend(self.buf[:min(self._need, room)])
+                self.buf = self.buf[self._need:]
+                self._state = "crlf"
+            else:  # crlf
+                if len(self.buf) < 2:
+                    break
+                if self.buf[:2] == b"\r\n":
+                    self.buf = self.buf[2:]
+                elif self.buf[:1] == b"\n":
+                    self.buf = self.buf[1:]
+                self._state = "size"
+
+
+def _decode_chunked(body: bytes, max_bytes: int) -> Tuple[bytes, bool]:
+    """一次性解 chunked 编码，返回 (正文, 是否完整结束)。"""
+    dec = _ChunkedDecoder()
+    dec.feed(body, max_bytes)
+    return bytes(dec.out), dec.done
+
+
+def _body_complete(headers: Dict[str, str], body_len: int) -> bool:
+    """Content-Length 型响应是否已收齐正文。"""
+    cl = (headers.get("content-length") or "").strip()
+    return cl.isdigit() and body_len >= int(cl)
+
+
+def _parse_response(raw: bytes, max_bytes: int) -> Tuple[int, Dict[str, str], bytes]:
+    """把原始响应字节拆成 (状态码, 头, 正文)，正确解码 chunked / Content-Length。"""
+    head, _, body_bytes = raw.partition(b"\r\n\r\n")
+    status, resp_headers = _parse_head(head)
+    te = (resp_headers.get("transfer-encoding") or "").lower()
+    if "chunked" in te:
+        body_bytes, _done = _decode_chunked(body_bytes, max_bytes)
+    else:
+        cl = (resp_headers.get("content-length") or "").strip()
+        if cl.isdigit():
+            body_bytes = body_bytes[:int(cl)]
     return status, resp_headers, body_bytes[:max_bytes]
 
 
@@ -411,21 +605,56 @@ def fetch_via_node_full(node: Dict, url: str, method: str = "GET",
             tunnel.send(f"{cur_method} {path_qs} HTTP/1.1\r\n".encode("latin-1")
                         + "".join(f"{k}: {v}\r\n" for k, v in hdrs.items()).encode("latin-1")
                         + b"\r\n" + (cur_body or b""))
-            raw = b""
-            while len(raw) <= limit + 1:
-                chunk = tunnel.read(65536)
+            # 流式读取响应：拿到头之后立刻按 Transfer-Encoding / Content-Length
+            # 判断正文是否收齐，且在读到正文时就增量剥掉 chunked 分块头。
+            header_buf = b""
+            body_buf = bytearray()
+            decoder: Optional[_ChunkedDecoder] = None
+            status, resp_headers = 0, {}
+            got_head = False
+            while len(body_buf) <= limit + 1:
+                try:
+                    chunk = tunnel.read(65536)
+                except (OSError, ssl.SSLError):
+                    # 已收到完整 HTTP 响应时（尤其 chunked 结束块已到），
+                    # 对端关闭连接偶尔会抛「连接被重置」，不应把成功结果扔掉。
+                    if got_head and (decoder is not None and decoder.done
+                                     or _body_complete(resp_headers, len(body_buf))):
+                        break
+                    raise
                 if not chunk:
                     break
-                raw += chunk
-                if b"\r\n\r\n" in raw:
-                    head, _, rest = raw.partition(b"\r\n\r\n")
-                    # 已经拿到 header，且没有更多 body 待收时退出
-                    if b"Content-Length: 0" in head or b"content-length: 0" in head:
+                if not got_head:
+                    header_buf += chunk
+                    i = header_buf.find(b"\r\n\r\n")
+                    if i < 0:
+                        if len(header_buf) > 65536:
+                            break
+                        continue
+                    status, resp_headers = _parse_head(header_buf[:i])
+                    rest = header_buf[i + 4:]
+                    got_head = True
+                    if "chunked" in (resp_headers.get("transfer-encoding") or "").lower():
+                        decoder = _ChunkedDecoder()
+                        decoder.feed(rest, limit + 1)
+                        body_buf = decoder.out
+                    else:
+                        body_buf.extend(rest)
+                elif decoder is not None:
+                    decoder.feed(chunk, limit + 1)
+                    body_buf = decoder.out
+                else:
+                    body_buf.extend(chunk)
+                if got_head:
+                    if decoder is not None:
+                        if decoder.done:
+                            break
+                    elif _body_complete(resp_headers, len(body_buf)):
                         break
         finally:
             tunnel.close()
 
-        status, resp_headers, body_bytes = _parse_response(raw, limit)
+        body_bytes = bytes(body_buf[:limit])
 
         location = resp_headers.get("location") or resp_headers.get("Location") or ""
         if (follow and status in REDIRECT_STATUS and location

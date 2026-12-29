@@ -34,38 +34,34 @@ def _sharecode_scope(app) -> str:
 def _caller_scope(c, app) -> str:
     """这次请求拿到的是哪一档权限（admin / supply / guest）。"""
     try:
+        from console import publicurl
+
         query = c.get("query") or {}
         headers = c.get("headers") or {}
         settings = getattr(app, "settings", None) or {}
         import hmac
         token = str(settings.get("token") or "")
         sub_key = str(settings.get("sub_key") or "")
-        plat = os.environ.get("RELAY_PUBLIC_ACCESS_QUERY", "").strip()
-        plat_val = ""
-        for part in plat.lstrip("?&").split("&"):
-            if "=" in part:
-                k, _, v = part.partition("=")
-                if k.strip() == "sharecode":
-                    plat_val = v.strip()
         qtoken = str(query.get("token") or "")
         qsub = str(query.get("sub_key") or "")
         bearer = str(headers.get("authorization") or "").removeprefix("Bearer ").strip()
-        # 平台凭据有两个来源：查询串与 x-wb-share-code 头。
-        # 发布平台网关会**把查询串里的 sharecode 剥掉**、只把校验过的值放进头里
+        # 平台凭据有两个来源：查询串与请求头。
+        # 发布平台网关会**把查询串里的凭据剥掉**、只把校验过的值放进头里
         # （实测：?sharecode=... 到达服务端时已被移除），所以两处都要认，
-        # 否则接口会回报「你是 guest」——明明刚用 sharecode 访问成功。
-        qplat = str(query.get("sharecode") or "")
-        hplat = str(headers.get("x-wb-share-code") or "").strip()
-        plat_cands = [x for x in (qplat, hplat) if x]
+        # 否则接口会回报「你是 guest」——明明刚用凭据访问成功。
+        # 具体的参数名与头名由部署层声明，换平台不必改代码。
+        plat_vals = publicurl.access_values()
+        plat_cands = publicurl.access_candidates(query, headers)
         if token and hmac.compare_digest(qtoken or bearer, token):
             return "admin"
         if sub_key and (hmac.compare_digest(qsub, sub_key)
                         or hmac.compare_digest(qtoken, sub_key)):
             return "supply"
-        if plat_val:
+        if plat_vals:
             for cand in plat_cands:
-                if hmac.compare_digest(cand, plat_val):
-                    return "read" if _sharecode_scope(app) == "read" else "admin"
+                for want in plat_vals:
+                    if hmac.compare_digest(cand, want):
+                        return "read" if _sharecode_scope(app) == "read" else "admin"
         return "guest"
     except Exception:  # noqa: BLE001
         return "guest"
@@ -117,6 +113,17 @@ def apply(ctx, config):
             "fingerprint": ident.fingerprint(pub),
             "gateway": (f"{getattr(srv, 'host', '127.0.0.1')}:{getattr(srv, 'port', 8888)}"
                         if srv else None),
+            # 部署形态：桌面端（本机有代理进程）与云端/公网部署（本机没有代理端口，
+            # 所有取数都经出口节点完成）。前端据此把「本机代理地址」换成
+            # 「公网订阅地址 + Agent 接口」，避免在公网部署里把 127.0.0.1
+            # 展示给用户——那个地址在公网上永远连不通。
+            "deployment": "desktop" if srv else "cloud",
+            "local_proxy": {
+                "available": bool(srv),
+                "running": bool(getattr(srv, "_running", False)) if srv else False,
+                "host": getattr(srv, "host", "") if srv else "",
+                "port": int(getattr(srv, "port", 0) or 0) if srv else 0,
+            },
             "capabilities": ["nodes", "verify", "subscription", "webproxy",
                              "import", "federation", "mcp"],
             "demo": bool(getattr(app, "demo", False)),
@@ -127,9 +134,9 @@ def apply(ctx, config):
                 "nodes": "/api/nodes",
                 "verify": "/api/nodes/check",
                 "subscription": "/sub?target=clash",
-                "web": "/go?url=",
+                "web": "/go?q=",
                 "pac": "/pac",
-                "agent_fetch": "/api/agent/fetch?url=",
+                "agent_fetch": "/api/agent/fetch?q=",
                 "bundle": "/api/v1/federation/bundle",
                 "exchange": "/api/v1/federation/exchange",
                 "mcp": "/api/mcp/config",
@@ -157,7 +164,11 @@ def apply(ctx, config):
         body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
         # ETag 不能算进 generated_at：那是"这一秒"的时间戳，等于每次请求都换指纹，
         # 条件请求永远命不中 304，缓存形同虚设。
-        stable = {k: v for k, v in payload.items() if k != "generated_at"}
+        # 同理，运行时易变状态（内核是否在跑、本地代理是否在跑）也不能进指纹：
+        # 它们一变就换标签，客户端的缓存照样全部失效——而且这种变化对
+        # 「能力清单」本身毫无意义。
+        _VOLATILE = {"generated_at", "engine", "local_proxy"}
+        stable = {k: v for k, v in payload.items() if k not in _VOLATILE}
         tag = etag_for(json.dumps(stable, ensure_ascii=False, default=str).encode("utf-8"))
         if (c["headers"].get("if-none-match") or "") == tag:
             return Response(b"", 304, "application/json", [("ETag", tag)])
@@ -322,22 +333,97 @@ def apply(ctx, config):
                                            {"name": "sort", "in": "query", "schema": {"type": "string"}},
                                            {"name": "limit", "in": "query", "schema": {"type": "integer"}},
                                            {"name": "offset", "in": "query", "schema": {"type": "integer"}}]}},
-                "/api/nodes/check": {"post": {"summary": "批量验证（异步任务）"}},
+                "/api/nodes/check": {"post": {"summary": "批量验证（异步任务）",
+                                              "description": "body 可传 test_url 换成业务自己的探针地址"
+                                                             "（如 OKX 接口），让「可用」口径与业务一致"}},
                 "/api/nodes/lock": {"post": {"summary": "锁定/解锁出口（固定用某个节点）"}},
                 "/api/sub/formats": {"get": {"summary": "支持的订阅格式与协议矩阵"}},
                 "/api/sub/preview": {"get": {"summary": "预览订阅内容与地址"},
                                      "post": {"summary": "同上（body 传参）"}},
-                "/api/agent/fetch": {"get": {"summary": "经节点取一个 URL",
-                                             "parameters": [{"name": "url", "in": "query", "required": True,
-                                                             "schema": {"type": "string"}},
-                                                            {"name": "format", "in": "query",
-                                                             "schema": {"type": "string",
-                                                                        "enum": ["json", "text", "base64"]}}]}},
+                "/api/agent/fetch": {
+                    "get": {"summary": "经节点取一个 URL（支持指定出口）",
+                            "description": "目标 URL 任选其一传入：url / q / u / target / url_b64；"
+                                           "也可用 X-Relay-Target 或 X-Target-URL 请求头，"
+                                           "或 POST 把参数放请求体。"
+                                           "发布网关只对名为 url 的 query 参数做 DNS 校验，"
+                                           "其余写法可稳定取数。okx:/path 会被展开成 OKX 官方地址。"
+                                           "路径形式 /api/agent/fetch/{base64} 把目标放在路径里，"
+                                           "网关不校验路径，适合客户端已写死 url= 参数的场景。",
+                            "parameters": [
+                                {"name": "url", "in": "query", "required": False,
+                                 "description": "目标 URL（与 q/u/target 等价）",
+                                 "schema": {"type": "string"}},
+                                {"name": "q", "in": "query",
+                                 "description": "目标 URL 的别名（推荐，网关不校验）",
+                                 "schema": {"type": "string"}},
+                                {"name": "url_b64", "in": "query",
+                                 "description": "目标 URL 的 base64 编码",
+                                 "schema": {"type": "string"}},
+                                {"name": "format", "in": "query",
+                                 "schema": {"type": "string",
+                                            "enum": ["json", "text", "base64"]}},
+                                {"name": "node", "in": "query",
+                                 "description": "指定出口节点 id / ip:port；也可用 X-Relay-Node 请求头",
+                                 "schema": {"type": "string"}},
+                                {"name": "strict_exit", "in": "query",
+                                 "description": "1=连端口都不换，只在原节点重试",
+                                 "schema": {"type": "string"}},
+                                {"name": "drift", "in": "query",
+                                 "description": "1=允许同入口端口漂移（出口 IP 不变）；"
+                                                "0=禁止。默认允许",
+                                 "schema": {"type": "string"}}]},
+                    "post": {"summary": "同上，参数放请求体（网关不校验 body 里的 URL）",
+                             "requestBody": {"required": True, "content": {
+                                 "application/json": {"schema": {"type": "object"}},
+                                 "application/x-www-form-urlencoded": {
+                                     "schema": {"type": "object"}}}}}},
+                "/api/agent/fetch/encode": {
+                    "get": {"summary": "把目标 URL 编码成路径形式",
+                            "description": "返回 URL-safe base64 编码值与可直接使用的路径地址，"
+                                           "供客户端把 ?url= 参数改到路径末段。"
+                                           "本接口自己也被网关的 query 校验扫到，"
+                                           "调用它时请用 ?q= 传目标。",
+                            "parameters": [
+                                {"name": "q", "in": "query", "required": False,
+                                 "description": "目标 URL（推荐；也接受 url）",
+                                 "schema": {"type": "string"}},
+                                {"name": "url", "in": "query", "required": False,
+                                 "schema": {"type": "string"}}]}},
+                "/api/agent/fetch/{b64}": {
+                    "get": {"summary": "经节点取一个 URL（目标地址在路径里）",
+                            "description": "路径末段是 URL-safe base64 编码的目标地址。"
+                                           "网关只校验 query 里值为完整 URL 的参数，"
+                                           "路径不校验，因此这条通道不受网关的 DNS 误判影响。",
+                            "parameters": [
+                                {"name": "b64", "in": "path", "required": True,
+                                 "schema": {"type": "string"}}]}},
+                "/go/{b64}": {
+                    "get": {"summary": "在浏览器里打开一个 URL（目标地址在路径里）",
+                            "description": "路径末段是 URL-safe base64 编码的目标地址。"
+                                           "网关不校验路径，所以公网部署下这条通道可用。",
+                            "parameters": [
+                                {"name": "b64", "in": "path", "required": True,
+                                 "schema": {"type": "string"}}]}},
+                "/go/raw/{b64}": {
+                    "get": {"summary": "取一个静态资源（目标地址在路径里）",
+                            "description": "HTML 改写会把页面里每个资源指向这里。"
+                                           "路径不校验，网关不拦截。",
+                            "parameters": [
+                                {"name": "b64", "in": "path", "required": True,
+                                 "schema": {"type": "string"}}]}},
                 "/api/v1/federation/bundle": {"get": {"summary": "导出可验签节点包"}},
                 "/api/v1/federation/exchange": {"post": {"summary": "导入并验签他人节点包"}},
                 "/go": {"get": {"summary": "经节点打开网页（HTML 已改写）"}},
                 "/pac": {"get": {"summary": "浏览器 PAC"}},
-                "/sub": {"get": {"summary": "第三方客户端订阅"}},
+                "/sub": {"get": {"summary": "第三方客户端订阅",
+                                 "parameters": [
+                                     {"name": "target", "in": "query", "schema": {"type": "string"}},
+                                     {"name": "mode", "in": "query", "schema": {"type": "string",
+                                                                               "enum": ["all", "selective"]}},
+                                     {"name": "domains", "in": "query", "schema": {"type": "string"}},
+                                     {"name": "all", "in": "query", "schema": {"type": "integer"}},
+                                     {"name": "limit", "in": "query", "schema": {"type": "integer"}},
+                                     {"name": "controller", "in": "query", "schema": {"type": "string"}}]}},
             },
             "x-relay-capabilities": ["nodes", "verify", "subscription", "webproxy",
                                      "import", "federation", "mcp"],

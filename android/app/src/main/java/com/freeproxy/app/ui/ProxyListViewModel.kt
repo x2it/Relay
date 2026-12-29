@@ -453,13 +453,9 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
     fun addBack(p: ProxyInfo) = guarded("恢复节点") { repo.addOrUpdate(p) }
     fun clearAll() = guarded("清空全部") { repo.deleteAll() }
 
+    /** 清理失效：按设置里的「最大失败次数」删，不再是写死的 8 次。 */
     fun clearBad() = guarded("清理失效") {
-        val maxFail = readOnce(prefs.maxFail, 5)
-        repo.deleteBad(maxFail)
-    }
-
-    fun clearBadByThreshold(n: Int = 8) = guarded("清理失效") {
-        repo.deleteBadByFail(n)
+        repo.deleteBad(readOnce(prefs.maxFail, ProxyInfo.DEFAULT_FAIL_LIMIT))
     }
 
     // ========================================================================
@@ -470,9 +466,13 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         const val BATCH_LIMIT = 240
         /** 待测的有效期：10 分钟内测过且仍达标的节点不重测，与桌面 core/detection 同一口径。 */
         const val ALIVE_TTL_MS = 10 * 60_000L
-        /** 检测范围的两种取值，与桌面 core/detection.py 的 SCOPE_* 同名同义。 */
+        /** 检测范围的取值，与桌面 core/detection.py 的 SCOPE_* 同名同义。 */
         const val SCOPE_PENDING = "pending"
         const val SCOPE_ALL = "all"
+        /** 当前筛选命中的整批（不受分页限制）。 */
+        const val SCOPE_FILTERED = "filtered"
+        /** 验过但不行的：failCount 大于 0 且测过，对应桌面的「重验失败」。 */
+        const val SCOPE_FAILED = "failed"
         const val DEFAULT_CONCURRENCY = 8
         const val DEFAULT_TIMEOUT_MS = 5000
         /** 单条节点验证的硬超时上限，防止底层 socket 卡死导致整轮假死 */
@@ -708,41 +708,66 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         scanStage.value = "发布"
-        progressText.value = "正在清理连续失效节点…"
-        repo.deleteBadByFail(8)
+        // 探测结束不再顺手删数据：验证是只读动作，删不删由用户在「清理失效」里决定。
+        // 以前这里按写死的 8 次直接落 DELETE，与设置里的「最大失败次数」也不是同一个数。
+        val maxFail = readOnce(prefs.maxFail, ProxyInfo.DEFAULT_FAIL_LIMIT)
+        val bad = withContext(Dispatchers.IO) { runCatching { repo.countBad(maxFail) }.getOrDefault(0) }
         activeChips.value = setOf(QuickChip.USABLE_L2)
         progressPct.value = 100
         progressText.value = buildString {
             append("本轮完成 · 验证 $total 条，可用 ${scanAlive.value} 条")
+            if (bad > 0) append(" · 连续失败达 $maxFail 次 $bad 条，可在「清理失效」里删")
             if (scanHasMore.value) append(" · 可再次点击「分批探测」继续")
         }
         scanStage.value = "完成"
     }
 
     // ========================================================================
-    // testCurrentFiltered：只测当前筛选子集（受分页影响，取全部筛选结果）
+    // testCurrentFiltered：四种范围，与桌面 core/detection.py 同名同义
+    //   pending  只测当前筛选里未测 / 超过重测间隔 / 已经不达标的
+    //   filtered 当前筛选命中的整批，无视重测间隔（用户说的「验证当前列表」）
+    //   all      库内全部，无视筛选与重测间隔
+    //   failed   验过但不行的，取全库：它们本来就被筛选排除在外，按筛选取会一个都测不到
+    // 都取「命中集合的全部」而不是 state.items：那只是当前页。
     // ========================================================================
     fun testCurrentFiltered(scope: String = SCOPE_ALL) =
-        launchTask(if (scope == SCOPE_PENDING) "验证待测" else "全部重测") {
+        launchTask(
+            when (scope) {
+                SCOPE_PENDING -> "验证待测"
+                SCOPE_FILTERED -> "重测当前列表"
+                SCOPE_FAILED -> "重验失败"
+                else -> "全部重测"
+            }
+        ) {
         val bar0 = currentBar()
         val nowMs = System.currentTimeMillis()
-        // 取「筛选命中的全部节点」：state.items 只是当前页，用它会把「全部重测」做成「重测当前页」。
         val wanted = state.value.filteredIds.toSet()
         val pool = withContext(Dispatchers.IO) {
-            if (wanted.isEmpty()) emptyList() else repo.getAll().filter { it.id in wanted }
+            when {
+                scope in setOf(SCOPE_ALL, SCOPE_FAILED) -> repo.getAll()
+                wanted.isEmpty() -> repo.getAll()
+                else -> repo.getAll().filter { it.id in wanted }
+            }
         }
         val list = withContext(Dispatchers.Default) {
-            val items = if (wanted.isEmpty()) state.value.items else pool
+            val items = if (pool.isEmpty()) state.value.items else pool
             // 待测的口径与桌面一致：按「可用性」有效期算，不看延迟有效期。
             // 未测过、超过 10 分钟、或已经不达标的都算待测。
-            if (scope == SCOPE_PENDING) {
-                items.filter { it.lastChecked == 0L || nowMs - it.lastChecked > ALIVE_TTL_MS || !it.meetsBar(bar0) }
-            } else {
-                items
+            when (scope) {
+                SCOPE_PENDING -> items.filter {
+                    it.lastChecked == 0L || nowMs - it.lastChecked > ALIVE_TTL_MS || !it.meetsBar(bar0)
+                }
+                // 首验失败的节点会被沉底，服务器恢复或换了端口后没人捞它们回来。
+                SCOPE_FAILED -> items.filter { it.lastChecked != 0L && it.failCount > 0 }
+                else -> items
             }
         }
         if (list.isEmpty()) {
-            progressText.value = "全部 ${state.value.filteredIds.size} 个都在 10 分钟内测过；要重测点「全部重测」"
+            progressText.value = when (scope) {
+                SCOPE_PENDING -> "当前筛选里 ${wanted.size} 个都在 10 分钟内测过；要重测点「重测当前列表」"
+                SCOPE_FAILED -> "没有验过但不行的节点"
+                else -> "没有可验证的节点：先「抓取公开节点」或「订阅导入」"
+            }
             return@launchTask
         }
         val timeout = readOnce(prefs.testTimeoutMs, DEFAULT_TIMEOUT_MS)
@@ -755,7 +780,12 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
 
         scanStage.value = "探测"
         progressPct.value = 0
-        val scopeLabel = if (scope == SCOPE_PENDING) "待测" else "全部"
+        val scopeLabel = when (scope) {
+            SCOPE_PENDING -> "待测"
+            SCOPE_FILTERED -> "当前列表"
+            SCOPE_FAILED -> "失败节点"
+            else -> "全部"
+        }
         progressText.value = "正在验证$scopeLabel 0/${list.size} · ${bar.site.label}"
 
         var completed = 0

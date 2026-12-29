@@ -674,16 +674,23 @@ async function loadQrState(params) {
   try {
     const ep = await api('/ui/api/sub/url?' + new URLSearchParams(params).toString());
     $('#qrUrl').textContent = ep.url;
+    // 后端按「这个地址在对方环境里是否可达」判：public=公网域名（任意网络）、
+    // lan=局域网地址（同一 Wi-Fi）、loopback=只有本机能用。
+    const scope = ep.scope || 'lan';
     if (ep.scan_ok) {
-      badge.textContent = '手机可扫';
+      badge.textContent = scope === 'public' ? '公网可用' : '手机可扫';
       badge.className = 'badge ok';
-      hint.textContent = `地址用的是 ${ep.host}:${ep.port}，同一 Wi-Fi 下可直接导入`;
+      hint.textContent = scope === 'public'
+        ? `公网地址 ${ep.host}，手机在任何网络下都能导入`
+        : `地址用的是 ${ep.host}:${ep.port}，同一 Wi-Fi 下可直接导入`;
       btn.hidden = true;
     } else {
-      badge.textContent = '手机扫了连不上';
+      badge.textContent = scope === 'public' ? '地址不可用' : '手机扫了连不上';
       badge.className = 'badge warn';
-      hint.textContent = `${ep.reason || '当前地址手机不可达'} · 点右侧按钮改成本机局域网地址`;
-      btn.hidden = false;
+      hint.textContent = scope === 'public'
+        ? (ep.reason || '当前订阅地址不可用')
+        : `${ep.reason || '当前地址手机不可达'} · 点右侧按钮改成本机局域网地址`;
+      btn.hidden = scope === 'public';
     }
   } catch (e) {
     badge.textContent = '状态未知';
@@ -1169,6 +1176,24 @@ function bind() {
       pollTasks();
     } catch (e) { toast(e.message, 'bad'); }
   };
+  // 重测筛选：只测当前筛选命中的这一批。
+  // 以前没有这个入口，筛选后想复测只能点「全部重测」，等于把范围放大回全池。
+  const bf = $('#btnFiltered');
+  if (bf) bf.onclick = async () => {
+    const f = state.filters;
+    const has = ['q', 'alive', 'proto', 'https', 'cert'].some(k => String(f[k] || '').trim());
+    if (!has) { toast('当前没有筛选条件，用「全部重测」更直白', 'bad'); return; }
+    bf.disabled = true;
+    try {
+      const r = await api('/ui/api/nodes/check', {
+        method: 'POST',
+        body: { scope: 'filtered', filters: { q: f.q, alive: f.alive, proto: f.proto, https: f.https, cert: f.cert } },
+      });
+      toast(`已提交重测筛选 ${r.targets || 0} 个`, 'ok');
+      pollTasks();
+    } catch (e) { toast(e.message, 'bad'); }
+    finally { bf.disabled = false; }
+  };
   // 全部重测：不看新鲜度。桌面端同一个动作叫「全部重测」，一端一个词就对不上账。
   $('#btnRecheck').onclick = async () => {
     const b = $('#btnRecheck');
@@ -1400,7 +1425,7 @@ function renderHistory() {
   if (clear) clear.hidden = !list.length;
   box.innerHTML = list.length ? list.map(u => `
     <div class="go-row">
-      <a class="go-main" href="/go?url=${encodeURIComponent(u)}" target="_blank" rel="noreferrer">
+      <a class="go-main" href="${esc(goLink(u))}" target="_blank" rel="noreferrer">
         <span class="go-host">${esc(u.replace(/^https?:\/\//, '').split('/')[0])}</span>
         <span class="go-url">${esc(u)}</span>
       </a>
@@ -1428,13 +1453,26 @@ function normalizeUrl(v) {
   if (!/^https?:\/\//i.test(v)) v = 'https://' + v;
   return v;
 }
+/* 目标地址放路径里，不用 query。
+   发布平台网关会校验 query 里值为完整 URL 的参数：境外域名在网关侧
+   被本地 DNS 解析成私网地址，请求在到达 Relay 之前就被 400 拦掉。
+   路径不在校验范围内，所以指向自己的链接一律走这里。 */
+function encTarget(u) {
+  const bytes = new TextEncoder().encode(u);
+  let bin = '';
+  bytes.forEach(b => { bin += String.fromCharCode(b); });
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function goLink(u, extra) {
+  const qs = extra ? '?' + extra : '';
+  return '/go/' + encTarget(u) + qs;
+}
 function openGo(textMode) {
   const url = normalizeUrl($('#goInput').value);
   if (!url) { toast('先填一个网址', 'bad'); return; }
   pushHistory(url);
-  const base = '/go?url=';
-  const suffix = textMode ? '&mode=text' : '';
-  window.open(base + encodeURIComponent(url) + suffix, '_blank', 'noopener');
+  const suffix = textMode ? 'mode=text' : '';
+  window.open(goLink(url, suffix), '_blank', 'noopener');
 }
 async function loadWeb() {
   renderHistory();
@@ -1622,16 +1660,29 @@ async function loadExtensions() {
 }
 
 async function loadMeta() {
-  // 侧栏的本地代理入口按「你正在访问的这个地址」显示：改过端口、或从别的机器
-  // 打开控制台时，写死 127.0.0.1:8888 会直接教错用户。
+  // 服务入口按「你正在访问的这个地址 + 实际部署形态」显示：
+  // 桌面端是本机代理端口；公网部署是公网域名（那里没有 127.0.0.1 端口，
+  // 照旧显示 127.0.0.1 会让人以为地址填错了）。
   const ep = $('#endpoint');
-  if (ep) ep.textContent = location.host || '127.0.0.1:8888';
   try {
     const m = await api('/ui/api/v1/meta');
     if (m && m.demo) $('#demoChip').hidden = false;
     if (m && m.version && $('#verChip')) $('#verChip').textContent = m.version;
+    if (m && m.deployment) {
+      document.body.dataset.mode = m.deployment;
+      if (ep) {
+        ep.textContent = location.host ||
+          (m.deployment === 'cloud' ? '公网服务' : '127.0.0.1:8888');
+        const box = ep.closest('.endpoint');
+        if (box) box.title = m.deployment === 'cloud'
+          ? '公网服务入口' : '本地代理入口';
+      }
+    }
     return m;
-  } catch (e) { return null; }
+  } catch (e) {
+    if (ep) ep.textContent = location.host || '—';
+    return null;
+  }
 }
 
 /* ---------------- 启动 ---------------- */

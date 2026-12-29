@@ -37,9 +37,118 @@ Relay 会把自己的能力以三种方式交出去：订阅、API/MCP、代理�
 """
 from __future__ import annotations
 
+import contextvars
 import os
-from typing import Dict, Iterable, Optional
+from typing import Any, Dict, Iterable, List, Optional
 from urllib.parse import urlencode
+
+
+# ---------------------------------------------------------------------------
+# 部署层的访问凭据：单一权威来源
+# ---------------------------------------------------------------------------
+# 换部署平台时，只有这三个环境变量要动，代码一行不用改：
+#   RELAY_CLOUD_PUBLIC_HOST      对外可达的域名（发布网关改写 Host 时靠它）
+#   RELAY_PUBLIC_ACCESS_QUERY    访问凭据的 query，形如 access_token=XXX
+#   RELAY_PUBLIC_ACCESS_HEADERS  访问凭据的请求头名，逗号分隔
+#
+# 这三段解析原先散在 api.py / server.py / agent.py 三处，各认各的参数名，
+# 于是出现「配了却不生效」：部署层声明的参数名若不叫 sharecode，
+# 生成出去的链接带着凭据，服务端却当没带，外部一律 401。
+#
+# 平台无关的凭据：控制台口令（?token= / Authorization: Bearer）与
+# 对外供应钥匙（?sub_key=）由 Relay 自己校验，与平台无关；
+# 平台凭据只是「让外部能进来」的第三把钥匙，名字可以自定。
+
+def access_params() -> Dict[str, str]:
+    """部署层声明的访问凭据：参数名 → 值。"""
+    raw = os.environ.get("RELAY_PUBLIC_ACCESS_QUERY", "").strip().lstrip("?&")
+    out: Dict[str, str] = {}
+    for part in raw.split("&"):
+        if "=" in part:
+            k, _, v = part.partition("=")
+            k, v = k.strip(), v.strip()
+            if k and v:
+                out[k] = v
+    return out
+
+
+def access_param_names() -> List[str]:
+    """算作平台凭据的 query 参数名。
+
+    ``sharecode`` 始终在内：它是「分享码」的通用叫法，与平台无关；
+    部署层声明的其它名字一并认，于是换平台不必改代码。
+    """
+    names = list(access_params().keys())
+    if "sharecode" not in names:
+        names.insert(0, "sharecode")
+    return names
+
+
+def access_header_names() -> List[str]:
+    """算作平台凭据的请求头名（小写比较）。"""
+    raw = os.environ.get("RELAY_PUBLIC_ACCESS_HEADERS", "").strip()
+    names = [h.strip().lower() for h in raw.split(",") if h.strip()]
+    if "x-wb-share-code" not in names:
+        names.append("x-wb-share-code")
+    return names
+
+
+def access_values() -> List[str]:
+    """部署层声明的凭据值（可能不止一个：多个参数名指向同一把钥匙）。"""
+    return list(access_params().values())
+
+
+def access_candidates(query: Optional[Dict[str, Any]],
+                      headers: Optional[Dict[str, Any]]) -> List[str]:
+    """调用方实际递过来的凭据值（把所有认得的通道都收一遍）。
+
+    query 的值有两种形态：HTTP 解析出来的是列表，插件上下文里已归一化成
+    裸字符串。两种都收，否则换个调用点就少认一路。
+    """
+    out: List[str] = []
+    q = query or {}
+    for name in access_param_names():
+        v = q.get(name)
+        if isinstance(v, (list, tuple)):
+            v = v[0] if v else ""
+        if v:
+            out.append(str(v).strip())
+    h = headers or {}
+    for name in access_header_names():
+        v = str(h.get(name) or h.get(name.lower()) or "").strip()
+        if v:
+            out.append(v)
+    return [v for v in out if v]
+
+
+# ---------------------------------------------------------------------------
+# 请求级上下文
+# ---------------------------------------------------------------------------
+# 为什么要这一层：部署在发布平台后面时，平台网关会把 Host 改写成内部地址
+# （127.0.0.1:3000），并把访问凭据从查询串搬进请求头。于是「控制台里看到的
+# 订阅地址」会变成 http://127.0.0.1:3000/sub?...——粘给外部就废了。
+#
+# 把「本次请求已经验证过的凭据」和「本次请求看到的对外主机」记在请求上下文里，
+# 对外地址就能按「对方环境里能不能连上」来生成，而不是按容器内的视角。
+_current_sharecode = contextvars.ContextVar("relay_sharecode", default="")
+_current_public_host = contextvars.ContextVar("relay_public_host", default="")
+_current_scheme = contextvars.ContextVar("relay_scheme", default="")
+
+
+def bind_request_context(sharecode: str = "", public_host: str = "",
+                         scheme: str = "") -> None:
+    """登记本次请求的对外凭据与主机（由 HTTP 层在 dispatch 时调用）。"""
+    _current_sharecode.set((sharecode or "").strip())
+    _current_public_host.set((public_host or "").strip())
+    _current_scheme.set((scheme or "").strip().lower())
+
+
+def current_sharecode() -> str:
+    return _current_sharecode.get()
+
+
+def current_public_host() -> str:
+    return _current_public_host.get()
 
 
 def _hdr(headers: Optional[Dict[str, str]], name: str) -> str:
@@ -66,6 +175,16 @@ def public_base(c) -> str:
         declared = str(cfg.get("public_host") or "").strip()
     host = declared
     scheme = "https" if declared else ""
+
+    # ①b 本次请求推导出的对外主机（平台注入或网关透传）。
+    # 网关会把 Host 改写成内部地址，只看 headers 会拿到 127.0.0.1；
+    # 这一项来自 HTTP 层登记的请求上下文，是「对方环境里真正用的地址」。
+    if not host:
+        ctx_host = current_public_host()
+        if ctx_host:
+            host = ctx_host.split("://", 1)[-1].split("/")[0]
+            if not scheme and _current_scheme.get() == "https":
+                scheme = "https"
 
     # ② 反代透传的外部主机
     if not host:
@@ -102,22 +221,35 @@ def public_base(c) -> str:
     return f"{scheme}://{host}"
 
 
-def access_query() -> Dict[str, str]:
+def access_query(app=None) -> Dict[str, str]:
     """部署层（发布平台）的访问凭据，如 {'sharecode': 'XXXX'}。
 
     由平台网关校验；网关会剥离查询串，所以它同时会以请求头形式下发，
     服务端两处都认（console/api.py::_auth_ok）。
+
+    来源有三处，按「实时性」排序：
+      · **本次请求的请求头**：网关已校验过的那把（x-wb-share-code）。
+        最实时——凭据轮换后不必改任何配置，对外链接自动跟着变。
+      · 环境变量：部署层显式声明。
+      · 应用设置里的快照：网关那次请求已把它记下来，
+        于是**从服务器本地打开控制台**生成的链接同样带得上凭据。
     """
     raw = os.environ.get("RELAY_PUBLIC_ACCESS_QUERY", "").strip().lstrip("?&")
     out: Dict[str, str] = {}
-    if not raw:
-        return out
-    for part in raw.split("&"):
-        if "=" in part:
-            k, _, v = part.partition("=")
-            k, v = k.strip(), v.strip()
-            if k and v:
-                out[k] = v
+    if raw:
+        for part in raw.split("&"):
+            if "=" in part:
+                k, _, v = part.partition("=")
+                k, v = k.strip(), v.strip()
+                if k and v:
+                    out[k] = v
+    if not out.get("sharecode"):
+        sc = current_sharecode()
+        if not sc and app is not None:
+            cfg = getattr(app, "settings", None) or {}
+            sc = str(cfg.get("sharecode") or "").strip()
+        if sc:
+            out["sharecode"] = sc
     return out
 
 
@@ -135,7 +267,7 @@ def credential_query(app=None, extra: Optional[Iterable] = None) -> str:
     返回形如 ``?sharecode=XX&sub_key=YY``（已含前导 ?），无凭据时返回空串。
     """
     q: Dict[str, str] = {}
-    q.update(access_query())
+    q.update(access_query(app))
     if app is not None:
         cfg = getattr(app, "settings", None) or {}
         # 对外供应钥匙优先：它才是「可撤销」的那把

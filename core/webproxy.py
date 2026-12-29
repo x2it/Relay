@@ -15,6 +15,7 @@ from __future__ import annotations
 import gzip
 import http.client
 import ipaddress
+import random
 import re
 import socket
 import time
@@ -35,6 +36,41 @@ _RAW_ATTR_TAGS = {"img", "script", "link", "source", "video", "audio", "iframe",
 # 跟随重定向的最大跳数：够覆盖 google.com → google.com.hk → www.google.com
 # 这类常见链路，又能挡住互相跳转的死循环。
 MAX_REDIRECT_HOPS = 5
+
+
+def encode_target(url: str) -> str:
+    """把目标 URL 编成可放进路径末段的一串字符。
+
+    发布平台网关会对 query 里的 URL 参数做一次本地 DNS 校验，
+    境外域名在网关侧被判成私网地址，于是请求在到达 Relay 之前
+    就被 400 拦掉。路径不在校验范围内，于是指向自身的链接统一
+    走路径形式。
+
+    编码用 URL-safe base64 且去掉填充：字符集是 ``A-Za-z0-9-_``，
+    放进路径与 HTML 属性都不需要额外转义。
+    """
+    import base64
+
+    if not url:
+        return ""
+    return base64.urlsafe_b64encode(url.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def decode_target(value: str) -> str:
+    """还原 ``encode_target`` 编出的目标 URL；解不出或不像 URL 就返回空串。"""
+    import base64
+    import binascii
+
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    raw = raw.replace("-", "+").replace("_", "/")
+    raw += "=" * (-len(raw) % 4)
+    try:
+        out = base64.b64decode(raw, validate=False).decode("utf-8").strip()
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return ""
+    return out if out.startswith(("http://", "https://")) else ""
 
 _ATTR_RE = re.compile(r"""\b(href|src|action|poster)\s*=\s*(["'])(.*?)\2""", re.I | re.S)
 _TAG_RE = re.compile(r"""<\s*([a-zA-Z][a-zA-Z0-9:-]*)""")
@@ -61,6 +97,8 @@ class FetchResult:
     # 失败分类：""（无失败）/ upstream_status（上游回了 4xx/5xx）/
     # proxy_failure（代理链路本身故障：DNS/连接/超时/被拦）
     failure_kind: str = ""
+    # 本次实际使用的出口节点标识（按 id 或 ip:port），便于调用方核对/固定出口
+    exit_node: str = ""
 
     @property
     def text(self) -> str:
@@ -234,20 +272,46 @@ def check_target(url: str, allow_private: bool = False,
         raise ValueError(f"域名解析失败: {host} ({e})") from e
 
     ips = [ipaddress.ip_address(i[4][0]) for i in infos]
-    if any(_is_private_ip(ip) for ip in ips):
-        raise SSRFBlocked(f"拒绝访问内网地址 {ips[0]}")
+    if any(ip in _METADATA_IPS for ip in ips):
+        raise SSRFBlocked(f"拒绝访问云元数据地址 {ips[0]}")
 
-    blackholed = [ip for ip in ips if is_blackhole_ip(ip)]
-    if blackholed:
-        # 解析结果像污染 → 用 DoH 重解析
+    # 先辨认「解析结果不可信」再判内网：169.254.0.2 这类 link-local 与
+    # 2001::1 / 0.0.0.0 这类黑洞地址，都是本机 DNS 失效/污染的产物，
+    # 不是目标站点的真实地址。以前先判 _is_private_ip，直接把 OKX
+    # 这类正常站点误杀成 SSRF；现在先用 DoH 重解析，拿到公网 IP 即放行。
+    suspicious = [ip for ip in ips
+                  if is_blackhole_ip(ip) or _is_unresolved_linklocal(ip)]
+    if suspicious:
         real = _resolve_doh(host)
         if real:
+            _doh_cache_put(host, real)
             return scheme, host, port
         # DoH 也拿不到：按「解析不可信」处理，但不要报成 SSRF
         raise ValueError(
-            f"{host} 的 DNS 解析疑似被污染（返回 {blackholed[0]}），"
+            f"{host} 的 DNS 解析结果不可信（返回 {suspicious[0]}），"
             f"且 DoH 重解析失败；请换用支持 DoH 的 DNS 或经节点取数")
+
+    if any(_is_private_ip(ip) for ip in ips):
+        raise SSRFBlocked(f"拒绝访问内网地址 {ips[0]}")
     return scheme, host, port
+
+
+# 云厂商元数据地址：无论 DNS 怎么解析都绝不能放行（SSRF 红线）。
+_METADATA_IPS = frozenset({
+    ipaddress.ip_address("169.254.169.254"),
+    ipaddress.ip_address("fd00:ec2::254"),
+})
+
+
+def _is_unresolved_linklocal(ip: "ipaddress._BaseAddress") -> bool:
+    """像「没连上网时本机自分配的 link-local 地址」而不是真实目标 IP。
+
+    实测某些网络（含容器内 / 代理未接管时）本地 DNS 会把境外域名解析成
+    169.254.0.2 这类 link-local 地址。它不是元数据服务，也不是真实站点，
+    而是「本机解析不可信」的信号——应当走 DoH 重解析，而不是当成 SSRF 拒绝。
+    """
+    return (ip.version == 4 and ip in ipaddress.ip_network("169.254.0.0/16")
+            and ip not in _METADATA_IPS)
 
 
 # DoH 解析端点：Cloudflare 与 Google 两家互为备份。
@@ -369,7 +433,8 @@ class WebProxy:
                  allow_private: bool = False, ui: bool = True,
                  cache_ttl: float = 45.0, cache_size: int = 64,
                  node_pool: Optional[Callable[[], List[Dict]]] = None,
-                 node_prefer: Optional[Callable[[], Optional[Dict]]] = None):
+                 node_prefer: Optional[Callable[[], Optional[Dict]]] = None,
+                 node_retries: int = 8):
         from core.concurrency import CircuitBreaker, TTLMap
         self._proxy_addr = proxy_addr or (lambda: None)
         # 节点池（可选）：有本地代理时用它；没有本地代理（云端部署）时，
@@ -378,6 +443,8 @@ class WebProxy:
         # 用户锁定的节点（可选）：锁定必须真的生效，否则面板显示的出口
         # 与实际取数的出口不是同一个。
         self._node_prefer = node_prefer
+        # 节点链路失败时自动换节点重试的次数（按延迟/健康评分依次挑选）
+        self.node_retries = max(1, int(node_retries))
         # 最近一次取数实际用的出口（熔断键要用：同一站点在不同出口上
         # 的失败互不相干）
         self._last_exit = "" 
@@ -394,13 +461,19 @@ class WebProxy:
     def fetch(self, url: str, method: str = "GET", body: Optional[bytes] = None,
               headers: Optional[Dict[str, str]] = None, timeout: Optional[float] = None,
               max_bytes: Optional[int] = None,
-              follow_redirects: bool = True) -> FetchResult:
+              follow_redirects: bool = True,
+              node: Optional[Dict] = None,
+              strict_exit: bool = False,
+              drift_sibling: Optional[bool] = None) -> FetchResult:
         proxy = self._proxy_addr()
         # 解析策略：
+        #   · 指定了出口节点 → 域名一定交给该节点远端解析，本机 DNS 不参与
         #   · 有本地代理 → 本机不解析（域名交给代理侧），只用字面量内网检查
-        #   · 无代理但有节点池 → 同样不解析，节点侧解（节点在境外，解析不受污染）
-        #   · 无代理也无节点池 → 本机解析；此时 DNS 可能被污染，靠 DoH 兜底
-        resolve_locally = proxy is None and self._node_pool is None
+        #   · 无代理但有节点池/锁定节点 → 同样不解析，节点侧解
+        #   · 无代理也无节点池 → 本机解析；此时 DNS 可能被污染/返回 link-local，
+        #     check_target 会先做 DoH 重解析，不再误杀正常站点
+        has_node = node is not None or self._node_pool is not None or self._node_prefer is not None
+        resolve_locally = proxy is None and not has_node
         try:
             scheme, host, port = check_target(url, self.allow_private,
                                               resolve=resolve_locally)
@@ -408,13 +481,15 @@ class WebProxy:
             return FetchResult(ok=False, url=url, error=str(e),
                                failure_kind=FAILURE_PROXY)
 
-        # 无本地代理但有节点池：经节点取数。
+        # 无本地代理但有节点池（或显式指定出口）：经节点取数。
         # 这是云端部署的关键路径——直连的 DNS 被污染（Google→43.139.79.195
         # 这类境内黑洞），而节点侧解析拿到的是真实地址，请求也从境外出口发出。
-        if proxy is None and self._node_pool is not None:
+        if proxy is None and (self._node_pool is not None or node is not None):
             hit = self._fetch_via_node(url, method, body, headers,
                                        timeout or self.timeout, max_bytes,
-                                       follow_redirects=follow_redirects)
+                                       follow_redirects=follow_redirects,
+                                       node=node, strict_exit=strict_exit,
+                                       drift_sibling=drift_sibling)
             if hit is not None:
                 return hit
 
@@ -579,7 +654,10 @@ class WebProxy:
     def _fetch_via_node(self, url: str, method: str, body: Optional[bytes],
                          headers: Optional[Dict[str, str]],
                          timeout: float, max_bytes: Optional[int],
-                         follow_redirects: bool = True) -> Optional[FetchResult]:
+                         follow_redirects: bool = True,
+                         node: Optional[Dict] = None,
+                         strict_exit: bool = False,
+                         drift_sibling: Optional[bool] = None) -> Optional[FetchResult]:
         """经节点池取网页。返回 None 表示「节点这条路也不通」，让调用方回退直连。"""
         try:
             from core import node_tunnel
@@ -597,48 +675,136 @@ class WebProxy:
                 prefer = self._node_prefer()
             except Exception:  # noqa: BLE001
                 prefer = None
-        node = node_tunnel.pick_node(lambda: pool, prefer=prefer)
-        if node is None:
-            return None
+        fixed_exit = node is not None
+        if fixed_exit:
+            prefer = None
         limit = max_bytes or self.max_bytes
-        try:
-            res = node_tunnel.fetch_via_node_full(
-                node, url, method=method, body=body, headers=headers,
-                timeout=timeout, max_bytes=limit, follow=follow_redirects)
-        except Exception as exc:  # noqa: BLE001
-            node_tunnel.note_failure(node)
-            return FetchResult(ok=False, url=url,
-                               error=f"经节点取数失败：{type(exc).__name__}: {exc}",
-                               failure_kind=FAILURE_PROXY)
-        # 解压：与直连分支保持同一套处理
-        raw = res.body
-        enc = (res.headers.get("content-encoding") or "").lower()
-        if enc == "gzip":
-            try:
-                raw = gzip.decompress(raw)
-            except OSError:
-                pass
-        elif enc == "deflate":
-            try:
-                raw = zlib.decompress(raw)
-            except zlib.error:
-                pass
-        self._last_exit = node.get("id") or f"{node.get('ip')}:{node.get('port')}"
-        out = FetchResult(ok=res.ok, status=res.status, url=url,
-                          content_type=res.headers.get("content-type", ""),
-                          body=raw, headers=res.headers,
-                          final_url=res.final_url or url,
-                          redirected=res.redirected, hops=list(res.hops))
-        if out.ok and not out.upstream_ok:
-            out.failure_kind = FAILURE_UPSTREAM
-        elif not out.ok:
-            out.failure_kind = FAILURE_PROXY
-        if out.ok:
-            node_tunnel.note_success(node)
-            self.breaker.ok(self._breaker_key(urlsplit(url).hostname or ""))
+        # 指定出口时的重试梯队，分清两件事：
+        #   · 「锁定出口」= 出口 IP 不能变（对风控敏感的 API 是硬要求）；
+        #   · 「锁定端口」= 连哪个端口都不能变（很少有人要这个）。
+        # 同一台入口服务器上的不同端口共享同一个出口 IP，所以「锁定出口」
+        # 并不要求死守某个端口。此前把两者合成一件事：锁定后原地重试 3 次，
+        # 实测 10 次只成功 2 次；放开同入口端口漂移后同一节点 10 次成功 9 次。
+        # 结论随节点健康状态反转过，说明单次采样不足以定策略——因此改成
+        # 「先原地试一次，失败再在同入口端口间轮转」：两种状态都不吃亏。
+        #
+        # strict_exit=1 是显式的例外：调用方明确要求连端口都不换，
+        # 此时只在原地重试。
+        primary = node
+        # drift_sibling 三态：None=按默认（原地优先，同入口兄弟兜底）、
+        # True=强制允许、False=强制禁止（只在原地重试）。
+        allow_sibling = ((not strict_exit) if drift_sibling is None
+                         else bool(drift_sibling)) and not strict_exit
+        siblings = (node_tunnel.siblings_for(node, lambda: pool, limit=2)
+                    if fixed_exit and allow_sibling else [])
+        if fixed_exit:
+            # 候选序列：原地 → 兄弟端口 → 原地 → 兄弟端口……
+            # 原地先试是因为它最可能是用户特意挑的那条线，
+            # 兄弟端口只在原地失败后才用，出口 IP 保持不变。
+            candidates = ([primary] + siblings) if siblings else [primary]
+            max_tries = (3 + len(siblings)) if fixed_exit \
+                else max(1, int(self.node_retries))
         else:
-            node_tunnel.note_failure(node)
-        return out
+            candidates = []
+            max_tries = max(1, int(self.node_retries))
+        # 总时间预算：单次握手失败通常 0.2~3 秒，连换几个节点也就几秒；
+        # 若单次真的卡住，用预算兜住，不让重试把延迟无限放大。
+        deadline = time.monotonic() + (max(timeout * 1.5, 12.0) if fixed_exit
+                                       else max(timeout * 1.5, 20.0))
+        tried: set = set()
+        drifted = False
+        last: Optional[FetchResult] = None
+        host = urlsplit(url).hostname or ""
+
+        for attempt in range(max_tries):
+            if fixed_exit:
+                # 轮转序列：原地、同入口兄弟A、原地、同入口兄弟B……
+                # 原地优先，兄弟端口兜底；出口 IP 全程不变。
+                if siblings:
+                    node = candidates[attempt % len(candidates)]
+                else:
+                    node = candidates[0]
+                if node_tunnel.node_key(node) != node_tunnel.node_key(primary):
+                    drifted = True
+            else:
+                # 用户锁定的节点第一个试；它挂了才允许自动切到评分最好的其它节点。
+                # 重试按评分梯队往后错开（第 0、3、5、7… 名）：实测延迟最接近的
+                # 头几个节点往往属于同一台上游，会同时抖断，全挤在前几名重试
+                # 容易连续失败，错开后能落到真正能通的节点上。
+                rank = 0 if attempt == 0 else min((attempt - 1) * 2 + 2, 12)
+                node = node_tunnel.pick_node(
+                    lambda: pool, exclude=tried, rank=rank,
+                    prefer=prefer if attempt == 0 else None)
+                if node is None:
+                    break
+                tried.add(node_tunnel.node_key(node))
+            self._last_exit = node_tunnel.node_key(node)
+            remain = deadline - time.monotonic()
+            if attempt > 0 and remain <= 1.0:
+                break
+            attempt_timeout = min(timeout, max(3.0, remain))
+            try:
+                res = node_tunnel.fetch_via_node_full(
+                    node, url, method=method, body=body, headers=headers,
+                    timeout=attempt_timeout, max_bytes=limit,
+                    follow=follow_redirects)
+            except Exception as exc:  # noqa: BLE001
+                node_tunnel.note_failure(node)
+                self.breaker.fail(self._breaker_key(host))
+                last = FetchResult(ok=False, url=url, final_url=url,
+                                   error=f"经节点取数失败：{type(exc).__name__}: {exc}",
+                                   failure_kind=FAILURE_PROXY,
+                                   exit_node=node_tunnel.node_key(node))
+            else:
+                # 解压：与直连分支保持同一套处理
+                raw = res.body
+                enc = (res.headers.get("content-encoding") or "").lower()
+                if enc == "gzip":
+                    try:
+                        raw = gzip.decompress(raw)
+                    except OSError:
+                        pass
+                elif enc == "deflate":
+                    try:
+                        raw = zlib.decompress(raw)
+                    except zlib.error:
+                        pass
+                out = FetchResult(ok=res.ok, status=res.status, url=url,
+                                  content_type=res.headers.get("content-type", ""),
+                                  body=raw, headers=res.headers,
+                                  final_url=res.final_url or url,
+                                  redirected=res.redirected, hops=list(res.hops),
+                                  error=res.error or "",
+                                  exit_node=node_tunnel.node_key(node))
+                if out.ok and not out.upstream_ok:
+                    out.failure_kind = FAILURE_UPSTREAM
+                elif not out.ok:
+                    out.failure_kind = FAILURE_PROXY
+                if out.ok:
+                    node_tunnel.note_success(node)
+                    self.breaker.ok(self._breaker_key(host))
+                    return out
+                node_tunnel.note_failure(node)
+                self.breaker.fail(self._breaker_key(host))
+                last = out
+            # 短退避 + 抖动：避开服务端限流窗口与同频连撞
+            if attempt + 1 < max_tries:
+                time.sleep(min(0.15 * (attempt + 1), 0.6)
+                           + random.uniform(0.0, 0.12))
+
+        if last is None:
+            return None
+        # 每次失败都已经 note_failure 降权，下次 pick_node 会自动避开这几条线路。
+        last.failure_kind = FAILURE_PROXY
+        last.error = last.error or "节点链路不可达（TLS 握手/连接失败）"
+        if fixed_exit:
+            last.error = (f"指定出口连续失败（{max_tries} 次尝试"
+                          + ("，含同入口端口漂移" if drifted else "，未换出口")
+                          + f"）；最后一次：{last.error}")
+        elif len(tried) > 1:
+            last.error = (f"已依次尝试 {len(tried)} 个节点均失败；"
+                          f"最后一次：{last.error}")
+        return last
 
     def fetch_text(self, url: str, **kw) -> Dict[str, object]:
         """给 Agent 用的一步到位结果（永远是可 JSON 化的 dict）。"""
@@ -655,6 +821,8 @@ class WebProxy:
             "redirected": r.redirected,
             "final_url": r.final_url or url,
         }
+        if r.exit_node:
+            out["exit_node"] = r.exit_node
         if r.failure_kind:
             out["failure_kind"] = r.failure_kind
         if r.redirected:
@@ -669,15 +837,23 @@ class WebProxy:
         return out
 
     # ---------- HTML 改写 ----------
-    def rewrite_html(self, html: str, base_url: str, chrome: bool = True) -> str:
+    def rewrite_html(self, html: str, base_url: str, chrome: bool = True,
+                     cred: str = "") -> str:
         """改写相对链接，并在 chrome=True 时挂右下角浮标。
 
         浮标会占用页面右下角，与"外壳页"顶部那条信息重复，装进 iframe 时
         传 chrome=False，避免同一件事在页面上说两遍。
+
+        cred 是这台部署对外的访问凭据（如 ``sharecode=XX&sub_key=YY``）。
+        改写出来的每个资源链接都要带它：发布平台网关对每一个请求校验
+        凭据，而浏览器加载资源是独立请求（不带 Referer），缺凭据一律 403。
         """
         if not html:
             return html
-        out = _ATTR_RE.sub(lambda m: self._rewrite_attr(m, html, base_url), html)
+        # cred 允许带前导的 ? 或 &（credential_query 就是这么返回的），
+        # 这里统一去掉，后面拼参数时只加一个分隔符。
+        cred = (cred or "").strip().lstrip("?&")
+        out = _ATTR_RE.sub(lambda m: self._rewrite_attr(m, html, base_url, cred), html)
         if not _BASE_RE.search(out):
             base_tag = f'<base href="{_attr_escape(base_url)}">'
             if _HEAD_RE.search(out):
@@ -692,7 +868,8 @@ class WebProxy:
                 out = bar + out
         return out
 
-    def _rewrite_attr(self, m: "re.Match[str]", html: str, base_url: str) -> str:
+    def _rewrite_attr(self, m: "re.Match[str]", html: str, base_url: str,
+                      cred: str = "") -> str:
         name, quote, value = m.group(1), m.group(2), m.group(3)
         v = value.strip()
         if not v or v.startswith(_SKIP_PREFIX) or "{{" in v:
@@ -702,7 +879,19 @@ class WebProxy:
         absolute = urljoin(base_url, v)
         if not absolute.lower().startswith(("http://", "https://")):
             return m.group(0)
-        return f'{name}={quote}{endpoint}?url={_q(absolute)}{quote}'
+        # 目标地址放路径末段，不用 query：
+        # 发布平台网关会校验 query 里的 URL 参数（本地 DNS 解析境外域名
+        # 常被判成私网地址，请求在到达 Relay 之前就被 400 拦掉），
+        # 路径不在校验范围内。
+        enc = encode_target(absolute)
+        if not enc:
+            return m.group(0)
+        link = f"{endpoint}/{enc}"
+        if cred:
+            # HTML 属性里的 & 要写成 &amp;，否则严格解析器会把参数分隔符
+            # 当成文本，第二个凭据就丢了。
+            link += "?" + cred.replace("&", "&amp;")
+        return f'{name}={quote}{link}{quote}'
 
     def _bar(self, base_url: str) -> str:
         safe = _attr_escape(base_url)

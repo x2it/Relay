@@ -102,33 +102,68 @@ def apply(ctx, config):
             return None
 
     def _verify_via_node(node, targets, timeout):
-        """经节点做出口自检：逐站实测，并把出口 IP 一并报出来。"""
-        from concurrent.futures import ThreadPoolExecutor
+        """经节点做出口自检。
+
+        曾经有两个错叠加，把「节点池能用」报成「出口全挂」：
+
+        ① 7 个目标串行压在同一个节点上。节点抖一下，7 个站一起失败，
+           报出来是 1/7 甚至 0/7——实际是节点抖，不是出口不通。
+        ② 每个站只试一次。同一台入口服务器上的其它端口此时可能是好的，
+           但没人去试。
+
+        现在改成每个目标独立选路：复用 web 服务的取数链路，它自带
+        「按评分梯队换节点重试」与「同入口端口兜底」。一次自检里，
+        不同目标可以落在不同节点上——这如实反映了「我现在能不能上网」，
+        也如实反映了节点池的实际可用面。
+        """
         from core import node_tunnel
+
+        web = ctx.get("web")
 
         def one(site, url):
             t0 = time.time()
             try:
-                status, headers, body = node_tunnel.fetch_via_node(
-                    node, url, timeout=timeout, max_bytes=256 * 1024)
-                title = egress_mod.title_of(body.decode("utf-8", "replace"))
-                ok = egress_mod.is_pass(status, body.decode("utf-8", "replace"))
+                if web is not None:
+                    res = web.fetch(url, timeout=timeout, max_bytes=256 * 1024,
+                                    node=None)
+                    body = res.body.decode("utf-8", "replace")
+                    status = res.status
+                    title = egress_mod.title_of(body)
+                    ok = egress_mod.is_pass(status, body)
+                    exit_node = res.exit_node or ""
+                else:
+                    # 没有 web 服务（理论上不会发生）时退回单节点直连
+                    status, headers, raw = node_tunnel.fetch_via_node(
+                        node, url, timeout=timeout, max_bytes=256 * 1024)
+                    body = raw.decode("utf-8", "replace")
+                    title = egress_mod.title_of(body)
+                    ok = egress_mod.is_pass(status, body)
+                    exit_node = node_tunnel.node_key(node)
                 blocked = (not ok) and status in egress_mod.BLOCKED_STATUS
                 return {"site": site, "url": url, "ok": ok, "status": status,
                         "bytes": len(body), "seconds": round(time.time() - t0, 2),
-                        "title": title, "blocked": blocked, "error": ""}
+                        "title": title, "blocked": blocked, "error": "",
+                        "exit_node": exit_node}
             except Exception as exc:  # noqa: BLE001
                 return {"site": site, "url": url, "ok": False, "status": 0,
                         "bytes": 0, "seconds": round(time.time() - t0, 2),
                         "title": "", "blocked": False,
                         "error": f"{type(exc).__name__}: {exc}"[:160]}
 
-        with ThreadPoolExecutor(max_workers=min(4, len(targets) or 1)) as ex:
-            items = list(ex.map(lambda t: one(t[0], t[1]), targets))
+        items = [one(site, url) for site, url in targets]
         passed = sum(1 for i in items if i["ok"])
+        # 报告用的出口节点：取第一个成功目标的出口，其余目标可能落在别的节点上。
+        used = next((i.get("exit_node") for i in items if i.get("ok")), "")
+        used_node = None
+        if used:
+            try:
+                used_node = pool.find(used) or next(
+                    (p for p in pool.all() if node_tunnel.node_key(p) == used), None)
+            except Exception:  # noqa: BLE001
+                used_node = None
         out = {"proxy": "", "ok": passed > 0, "passed": f"{passed}/{len(items)}",
                "items": items, "via": "node",
-               "node": f"{node.get('ip')}:{node.get('port')}",
+               "node": f"{(used_node or node).get('ip')}:{(used_node or node).get('port')}",
                "conclusion": (f"出口可用（{passed}/{len(items)} 个目标通过）" if passed
                               else "出口不可用（没有任何目标能打开）"),
                "advice": ("浏览器代理指向本软件地址即可直接使用" if passed
@@ -136,7 +171,7 @@ def apply(ctx, config):
                "elapsed": 0}
         # 出口 IP：远程接入者最想看的就是「我现在是什么 IP」
         try:
-            ip = node_tunnel.node_exit_ip(node, timeout=12.0)
+            ip = node_tunnel.node_exit_ip(used_node or node, timeout=12.0)
             if ip:
                 out["exit_ip"] = ip
         except Exception:  # noqa: BLE001

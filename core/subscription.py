@@ -24,6 +24,7 @@
 """
 import base64
 import json
+import re
 import time
 from typing import Dict, Iterable, List, Optional, Tuple
 
@@ -280,8 +281,66 @@ def clash_proxy(p: Dict, name: str) -> Optional[Dict]:
     return None
 
 
-def build_clash(proxies: List[Dict], mixed_port: int = 7890, smart: bool = True) -> str:
-    """生成 mihomo 配置。节点全量进两个组：手动 select + url-test 自动。"""
+# selective 分流的默认代理域名：只把实测必须经节点的站点送进代理，
+# 其余（含国内流量、以及经节点反而 SSL 失败的交易所）保持直连最优路径。
+# 可用 domains= 参数覆盖或追加。
+SELECTIVE_DEFAULT_DOMAINS = ("okx.com",)
+
+
+def normalize_proxy_domains(raw) -> List[Tuple[str, str]]:
+    """把域名白名单归一成 Clash 规则 (类型, 值) 列表。
+
+    写法约定：
+      · ``okx.com`` / ``*.okx.com`` → DOMAIN-SUFFIX（含自身及所有子域）
+      · ``@api.okx.com``            → DOMAIN（精确匹配）
+      · ``~okx``                    → DOMAIN-KEYWORD（关键字匹配）
+    """
+    if raw is None:
+        items = list(SELECTIVE_DEFAULT_DOMAINS)
+    elif isinstance(raw, str):
+        items = [x.strip() for x in re.split(r"[,\s]+", raw) if x.strip()]
+    else:
+        items = [str(x).strip() for x in raw if str(x).strip()]
+    # 空串（订阅参数默认没填）视同未指定，回退默认白名单
+    if not items:
+        items = list(SELECTIVE_DEFAULT_DOMAINS)
+    out: List[Tuple[str, str]] = []
+    seen = set()
+    for it in items:
+        if it.startswith("@"):
+            kind, val = "DOMAIN", it[1:].lstrip(".")
+        elif it.startswith("~"):
+            kind, val = "DOMAIN-KEYWORD", it[1:]
+        elif it.startswith("*."):
+            kind, val = "DOMAIN-SUFFIX", it[2:]
+        else:
+            kind, val = "DOMAIN-SUFFIX", it
+        if not val or (kind, val) in seen:
+            continue
+        seen.add((kind, val))
+        out.append((kind, val))
+    return out
+
+
+def normalize_controller(value: object) -> str:
+    """external-controller 归一化：只给端口时补 127.0.0.1，默认 9090。"""
+    s = str(value or "").strip()
+    if not s:
+        return "127.0.0.1:9090"
+    if s.isdigit():
+        return f"127.0.0.1:{s}"
+    return s
+
+
+def build_clash(proxies: List[Dict], mixed_port: int = 7890, smart: bool = True,
+                mode: str = "all", proxy_domains=None,
+                external_controller: str = "127.0.0.1:9090") -> str:
+    """生成 mihomo 配置。节点全量进两个组：手动 select + url-test 自动。
+
+    mode=all（默认）沿用「国内直连、其余走节点」的全局分流；
+    mode=selective 仅把白名单域名送进节点，其余 MATCH DIRECT，
+    避免国内流量绕道、以及 HTX/Gate 这类经节点反而握手失败的站点被误代理。
+    """
     items = [clash_proxy(p, node_name(p, i)) for i, p in enumerate(proxies, 1)]
     items = [x for x in items if x]
     names = [x["name"] for x in items]
@@ -295,10 +354,14 @@ def build_clash(proxies: List[Dict], mixed_port: int = 7890, smart: bool = True)
         {"name": GROUP_DIRECT, "type": "select", "proxies": ["DIRECT"]},
     ]
 
-    rules = [
-        f"GEOIP,CN,{GROUP_DIRECT}",
-        f"MATCH,{GROUP_MANUAL}",
-    ] if smart else [f"MATCH,{GROUP_MANUAL}"]
+    if mode == "selective":
+        rules = [f"{kind},{val},{GROUP_MANUAL}"
+                 for kind, val in normalize_proxy_domains(proxy_domains)]
+        if smart:
+            rules.append(f"GEOIP,CN,{GROUP_DIRECT}")
+        rules.append(f"MATCH,{GROUP_DIRECT}")
+    else:
+        rules = ([f"GEOIP,CN,{GROUP_DIRECT}"] if smart else []) + [f"MATCH,{GROUP_MANUAL}"]
 
     cfg = {
         "mixed-port": int(mixed_port),
@@ -306,7 +369,7 @@ def build_clash(proxies: List[Dict], mixed_port: int = 7890, smart: bool = True)
         "mode": "rule",
         "log-level": "warning",
         "ipv6": False,
-        "external-controller": "127.0.0.1:9090",
+        "external-controller": normalize_controller(external_controller),
         "dns": {"enable": True, "ipv6": False, "enhanced-mode": "fake-ip",
                 "nameserver": ["223.5.5.5", "119.29.29.29"]},
         "proxies": items,
@@ -701,17 +764,21 @@ def build(target: str, proxies: List[Dict], *, only_alive: bool = True,
           require_https: bool = False,
           max_latency_ms: int = DEFAULT_EXPORT_MAX_LATENCY_MS,
           min_speed_kbps: float = DEFAULT_EXPORT_MIN_KBPS, top: int = 0,
-          smart: bool = True, mixed_port: int = 7890) -> Tuple[str, str, List[str]]:
+          smart: bool = True, mixed_port: int = 7890,
+          mode: str = "all", proxy_domains=None,
+          external_controller: str = "127.0.0.1:9090") -> Tuple[str, str, List[str]]:
     """生成订阅内容。
 
     默认门槛与「够用标准」同口径：延迟 ≤ 1500ms、速度 ≥ 200 KB/s，
     保证第三方客户端继承到的就是 Relay 判定为「够用」的线路。
-    调用方显式传 0 表示「不设限」，用于排查或特殊需求。
+    调用方显式传 0 表示「不设限」，或用 all=1 / limit=N 放宽门槛与数量。
 
     返回 (正文, Content-Type, 说明列表)。target 非法时抛 ValueError。
     """
     if target not in TARGETS:
         raise ValueError(f"不支持的订阅格式: {target}")
+    if mode not in ("all", "selective"):
+        raise ValueError(f"不支持的分流模式: {mode}")
 
     nodes, notes = select_nodes(
         proxies, target=target, only_alive=only_alive, require_https=require_https,
@@ -721,7 +788,14 @@ def build(target: str, proxies: List[Dict], *, only_alive: bool = True,
         notes.append("当前节点池没有满足条件的节点；请先在 Relay 里「抓取代理 → 验证全部」")
 
     if target == "clash":
-        body = build_clash(nodes, mixed_port=mixed_port, smart=smart)
+        body = build_clash(nodes, mixed_port=mixed_port, smart=smart,
+                           mode=mode, proxy_domains=proxy_domains,
+                           external_controller=external_controller)
+        if mode == "selective":
+            domains = ", ".join(v for _, v in normalize_proxy_domains(proxy_domains))
+            notes.append(f"selective 分流：仅 {domains} 走节点，其余直连")
+    elif mode == "selective":
+        notes.append("selective 分流目前仅作用于 Clash / mihomo 格式，本格式仍按默认规则导出")
     elif target == "surge":
         body = build_surge(nodes, smart=smart)
     elif target == "surfboard":
@@ -751,6 +825,7 @@ def subscription_url(host: str, port: int, target: str, token: str = "",
     mapping = {
         "mixed_port": "port", "max_latency_ms": "max_latency",
         "min_speed_kbps": "min_speed", "require_https": "https",
+        "external_controller": "controller",
     }
     for key, value in opts.items():
         if value in (None, "", 0, False):

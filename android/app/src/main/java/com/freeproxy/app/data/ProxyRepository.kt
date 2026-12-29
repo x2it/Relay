@@ -191,6 +191,8 @@ class ProxyRepository(ctx: Context) {
     /** 按失败次数阈值删除坏代理（DAO 显式别名） */
     suspend fun deleteBadByFail(maxFail: Int) = dao.deleteBadByFail(maxFail)
 
+    suspend fun countBad(maxFail: Int): Int = dao.countBad(maxFail)
+
     /**
      * 池限额淘汰（对标桌面 core/pool.py）：公开源持续累积会撑到数万条，
      * 造成列表卡顿与验证耗时失控。已选中、已验证可用、自备订阅节点始终保留，

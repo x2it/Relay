@@ -188,7 +188,8 @@ button { cursor: pointer; }
 code, .mono { font-family: var(--mono); font-size: .93em; }
 .dim { color: var(--text-faint); }
 .link { color: var(--primary); font-size: 12.5px; }
-.link:hover { text-decoration: underline; }
+/* 悬停不画下划线，与署名同一套反馈：字色加深代替横线 */
+.link:hover { color: var(--primary-hover); }
 
 /* 滚动条：全局统一规格——常显、10px、握把比底亮一档、悬停变主色 */
 * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 30%, transparent) transparent; }
@@ -1083,9 +1084,17 @@ input[type="checkbox"]:checked::after {
 .brand-sign {
   display: block; margin-top: 10px; font-size: 11.5px; line-height: 1.5;
   color: var(--text-faint); text-decoration: none; letter-spacing: .2px;
-  border-bottom: 1px solid transparent; width: fit-content;
+  width: fit-content; padding: 1px 5px; margin-left: -5px; border-radius: 6px;
+  transition: color .12s ease, background-color .12s ease;
 }
-.brand-sign:hover { color: var(--primary); border-bottom-color: var(--primary); }
+/* 悬停不画下划线。一条横线压在文字下方，读起来像错误标记，
+   也把「这是链接」的反馈误读成「这里是正文」。
+   改用浅底色加字色：链接感一样在，横线没有了。 */
+.brand-sign:hover {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+.brand-sign:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 /* 来源清单（订阅源 / 公开源）：一行一件事，右侧动作，够窄时换行不挤压 */
 .src-list { display: flex; flex-direction: column; }
@@ -1282,6 +1291,18 @@ input[type="checkbox"]:checked::after {
   #nodeBody td[data-label="评分"] .score-bar { flex: 1 1 auto; }
   #nodeBody td[data-label="评分"] .score-track { width: 100%; }
 }
+
+/* ---------- 部署形态自适应 ----------
+   桌面端（本机有代理进程）与云端/公网部署的能力边界不同：
+   公网部署没有 127.0.0.1 代理端口，「本地代理 / 系统代理 / 手机访问」这些
+   入口不仅无效，还会教错用户。默认隐藏云端专属说明，检测到 cloud 再显示。 */
+[data-cloud-only] { display: none !important; }
+body[data-mode="cloud"] [data-cloud-only] { display: block !important; }
+body[data-mode="cloud"] dl[data-cloud-only] { display: block !important; }
+body[data-mode="cloud"] li[data-cloud-only] { display: list-item !important; }
+body[data-mode="cloud"] span[data-cloud-only] { display: inline !important; }
+body[data-mode="cloud"] p[data-cloud-only] { display: block !important; }
+body[data-mode="cloud"] .qr-state [data-desktop-only] { display: none !important; }
 </style>
 <!-- relay-css:end -->
 </head>
@@ -1388,9 +1409,9 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
     </nav>
 
     <div class="sidebar-foot">
-      <div class="endpoint" title="本地代理入口">
+      <div class="endpoint" title="服务入口">
         <span class="dot" id="statusDot"></span>
-        <span class="mono" id="endpoint">127.0.0.1:8888</span>
+        <span class="mono" id="endpoint">检测中…</span>
       </div>
       <!-- 主题 / 刷新 / 帮助已经搬到页头：手机上侧栏整体隐藏，放在这里等于没有入口 -->
       <a class="brand-sign" href="https://w3b.pub/" target="_blank" rel="noreferrer"
@@ -1425,6 +1446,7 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
         <button class="btn ghost" id="btnQuick" title="按「快筛样本」抽一批试开隧道，60 秒内判断节点池今天能不能用">抽样试测</button>
         <button class="btn ghost" id="btnCheck">验证待测</button>
         <button class="btn ghost" id="btnRetryFailed" title="只重验验过但不可用的节点——首验失败的节点否则会一直沉底">重验失败</button>
+        <button class="btn ghost" id="btnFiltered" title="只重测当前筛选命中的这一批，无视新鲜度">重测筛选</button>
         <button class="btn ghost" id="btnRecheck" title="不看新鲜度，把节点池里每一条都重测一遍">全部重测</button>
         <button class="btn primary" id="btnFlow">
           <svg class="ico sm" aria-hidden="true"><use href="#i-play"></use></svg>
@@ -1469,9 +1491,13 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
         </div>
 
         <div class="cols">
-          <div class="card">
+          <div class="card" data-desktop-only>
             <div class="card-head"><h3>最近请求</h3><span class="hint">来自本地代理</span></div>
             <div id="recentList" class="recent"><div class="empty">还没有经过本地代理的请求</div></div>
+          </div>
+          <div class="card" data-cloud-only>
+            <div class="card-head"><h3>最近请求</h3><span class="hint">公网部署</span></div>
+            <div class="recent"><div class="empty">公网部署没有本地代理，这项记录不适用。取数失败的原因看「出口自检」，以及健康检查（<code>/ui/api/v1/health</code>）里的错误摘要。</div></div>
           </div>
           <div class="card">
             <div class="card-head"><h3>任务</h3><span class="hint" id="taskHint">—</span></div>
@@ -1587,6 +1613,24 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
 
       <!-- ================= 分发 ================= -->
       <section class="view" id="view-distribute" hidden>
+        <!-- 公网部署说明：本地代理那套（127.0.0.1 端口 / PAC / 系统代理）在公网不成立 -->
+        <div class="card" data-cloud-only>
+          <div class="card-head"><h3>公网部署怎么用</h3><span class="hint">与本地桌面端的差异</span></div>
+          <div class="notes">
+            <p>本实例<b>没有本地代理端口</b>（<code>127.0.0.1:8888</code> 只存在于桌面端），
+               对外一律走当前这个公网域名（下面所有地址里的 <code>域名</code> 都指它）：</p>
+            <ul>
+              <li><b>代理客户端</b>：把「订阅地址」原样填进 Clash / mihomo / Shadowrocket，节点、规则与出口由 Relay 下发。</li>
+              <li><b>程序取数</b>：<code>GET 域名/api/agent/fetch?q=&lt;目标URL&gt;</code>。
+                  <code>q</code> 与 <code>url</code> 完全等价，用 <code>q</code> 可避开发布网关
+                  对 <code>url</code> 参数的本地 DNS 校验（境外域名在沙箱内会被解析成 link-local 而被误拦）。</li>
+              <li><b>指定出口</b>：追加 <code>&amp;node=&lt;节点ID&gt;</code>（或请求头 <code>X-Relay-Node</code>）；
+                  同入口端口内漂移 <code>&amp;drift=1</code>；严格锁定不换端口 <code>&amp;strict_exit=1</code>。</li>
+              <li><b>快捷别名</b>：<code>url=okx:/api/v5/public/time</code> 会被展开成 OKX 官方接口地址。</li>
+              <li><b>网页与订阅</b>：<code>/go?q=&lt;目标URL&gt;</code>；<code>/sub?target=clash</code>。</li>
+            </ul>
+          </div>
+        </div>
         <div class="cols wide-left">
           <div class="card">
             <div class="card-head"><h3>选择客户端</h3><span class="hint">点击切换客户端预览</span></div>
@@ -1623,16 +1667,18 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
             <div class="qr-box" id="qrBox"><span class="empty">选择格式后生成</span></div>
             <div class="qr-tip">
               <ol class="steps">
-                <li><b>手机连同一个 Wi-Fi</b><span>扫描左边二维码，或在客户端里粘贴下面的地址</span></li>
+                <li data-desktop-only><b>手机连同一个 Wi-Fi</b><span>扫描左边二维码，或在客户端里粘贴下面的地址</span></li>
+                <li data-cloud-only><b>手机直接扫</b><span>公网地址，任何网络下都能导入，不要求同一 Wi-Fi</span></li>
                 <li><b>客户端里添加订阅</b><span>Clash Verge、Shadowrocket、Quantumult X 均可</span></li>
                 <li><b>设置自动更新</b><span>Relay 侧节点变化后，订阅内容随之变化</span></li>
               </ol>
               <div class="qr-state">
                 <span class="badge" id="qrScanBadge">检测中</span>
-                <button class="btn ghost sm" id="btnLanShare">开启手机访问</button>
+                <button class="btn ghost sm" id="btnLanShare" data-desktop-only>开启手机访问</button>
                 <span class="hint" id="qrScanHint">—</span>
               </div>
-              <p class="dim">订阅里能固化的是：只导出已验证节点、按 Relay 评分排序、生成 url-test 组。第三方客户端仍会用自己的 url-test 重新测速，拿不到 Relay 的实时选优——这点先说明，免得到了客户端里对不上。</p>
+              <p class="dim" data-desktop-only>订阅里能固化的是：只导出已验证节点、按 Relay 评分排序、生成 url-test 组。第三方客户端仍会用自己的 url-test 重新测速，拿不到 Relay 的实时选优——这点先说明，免得到了客户端里对不上。</p>
+              <p class="dim" data-cloud-only>当前是公网部署：订阅地址与接口都在公网域名上，手机/客户端直接填上面的地址即可，不需要在同一 Wi-Fi，也不存在「手机访问」这种本机局域网分享。</p>
               <p class="mono dim" id="qrUrl">—</p>
             </div>
           </div>
@@ -1813,9 +1859,14 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
   <div class="sheet-body">
     <p class="sheet-lead">一切能打开的地方，都叫远方</p>
     <h4>三个开关各管什么</h4>
-    <dl>
+    <dl data-desktop-only>
       <dt>本地代理</dt><dd>只在本机开一个 <code>127.0.0.1:8888</code> 端口，谁主动指向它谁才走。浏览器装 SwitchyOmega 或系统网络设置里填它。</dd>
       <dt>系统代理</dt><dd>把 Windows 的代理设置指向本地代理，本机所有程序随之走。它依赖本地代理，所以点它会先把本地端口起起来。</dd>
+      <dt>分流</dt><dd>智能：国内直连、海外走代理；全局：全部走代理；直连：不经过任何节点。</dd>
+    </dl>
+    <dl data-cloud-only>
+      <dt>公网服务</dt><dd>当前是<b>公网部署</b>：没有本地代理端口，取数一律经出口节点完成。对外入口是当前这个域名——订阅地址、<code>/api/agent/fetch</code>、<code>/go</code>、<code>/sub</code> 都在上面。</dd>
+      <dt>订阅分发</dt><dd>把订阅地址填进 Clash / mihomo / Shadowrocket 即可；规则与节点由 Relay 下发，可用 <code>mode=selective</code> 只让指定域名走代理（如只把 <code>okx.com</code> 走代理，其余直连）。</dd>
       <dt>分流</dt><dd>智能：国内直连、海外走代理；全局：全部走代理；直连：不经过任何节点。</dd>
     </dl>
 
@@ -1830,12 +1881,12 @@ window.RELAY_ICONS = ["activity", "block", "bot", "check", "chevron-down", "chev
     <ul>
       <li><b>延迟</b>：建 HTTPS 隧道（含 DNS 与握手）的耗时，越小越跟手。</li>
       <li><b>速度</b>：经该节点下载 256 KB 的实测值。两者互不换算。</li>
-      <li><b>可用</b>：对 <code>www.google.com:443</code> 能建起 TLS 才算可用；某座节点显示可用，不代表每个站点都能开。</li>
+      <li><b>可用</b>：对 <code>www.google.com:443</code> 能建起 TLS 才算可用；某座节点显示可用，不代表每个站点都能开。业务站点口径不同时，可在「验证节点」里用 <code>test_url</code> 换成自己的目标地址重筛。</li>
     </ul>
 
     <h4>打不开怎么查</h4>
     <ul>
-      <li>全都不通：先看可用节点是不是 0，再确认本地代理在运行。</li>
+      <li>全都不通：先看可用节点是不是 0<span data-desktop-only>，再确认本地代理在运行</span><span data-cloud-only>；公网部署没有本地代理这一步，改看出口自检与节点健康</span>。</li>
       <li>国外不通、国内能开：可用节点都挂了，或锁定的那座太慢，解锁等自动切换。</li>
       <li>国内不通：分流改成「智能」，或到配置里恢复默认直连域名。</li>
       <li><code>localhost</code> / <code>192.168.x.x</code> 打不开：确认分流为「智能」，本机地址默认直连。</li>

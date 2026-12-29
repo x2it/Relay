@@ -23,8 +23,8 @@ MAX_FETCH_RESULTS = 3000
 # 简单的 ip:port 正则
 _IP_PORT_RE = re.compile(r"(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}):(\d{2,5})")
 
-UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-      "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+# 部分订阅服务会按 UA 拦截浏览器标识（返回 404 HTML），用中性 UA 保证订阅可取
+UA = "curl/7.81.0"
 
 
 # 免费节点清单站点的证书质量参差，但"默认关掉校验"等于给中间人开门：

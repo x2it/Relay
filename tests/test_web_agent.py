@@ -91,14 +91,36 @@ def test_rewrite_links(servers):
                       allow_private=True)
     url = f"http://127.0.0.1:{origin_port}/dir/page.html"
     r = web.fetch(url)
-    html = web.rewrite_html(r.text, url)
-    assert "/go?url=" in html
-    assert "/go/raw?url=" in html
-    assert "pic.png" in html          # 相对地址被解析成绝对后编码
+    html = web.rewrite_html(r.text, url, cred="sharecode=SC1&sub_key=K1")
+    # 目标地址放路径里：发布平台网关会校验 query 里值为完整 URL 的参数，
+    # 路径不校验，所以指向自己的链接不能带 url= query。
+    assert "/go?url=" not in html
+    assert "/go/raw?url=" not in html
+    assert "/go/" in html
+    assert "/go/raw/" in html
+    # 凭据必须带上：浏览器加载每个资源是独立请求，网关对每个请求校验凭据
+    assert "sharecode=SC1" in html
+    assert "sub_key=K1" in html
+    # 相对地址被解析成绝对地址后编码进路径，末尾能还原出来
+    seg = html.split("/go/raw/", 1)[1].split('"', 1)[0].split("?", 1)[0]
+    assert wp.decode_target(seg).endswith("/dir/pic.png")
     assert 'href="#top"' in html      # 锚点不动
     assert "javascript:void(0)" in html
     assert "<base href=" in html
     assert "经 Relay 代理" in html
+
+
+def test_rewrite_links_roundtrip_to_original_url(servers):
+    """路径末段必须能还原出原始地址，否则改写出来的链接点不动。"""
+    origin_port, proxy_port = servers
+    web = wp.WebProxy(proxy_addr=lambda: ("127.0.0.1", proxy_port),
+                      allow_private=True)
+    url = f"http://127.0.0.1:{origin_port}/dir/pic.png"
+    r = web.fetch(url)
+    html = web.rewrite_html(r.text, url)
+    assert "/go/raw/" in html
+    seg = html.split("/go/raw/", 1)[1].split('"', 1)[0].split("?", 1)[0]
+    assert wp.decode_target(seg) == url
 
 
 def test_ssrf_guard():
@@ -253,6 +275,11 @@ def test_mcp_tools_call_via_api(tmp_path, monkeypatch):
             if path == "/api/sub/preview":
                 return json.loads(a.handle("GET", "/api/sub/preview",
                                            {"target": ["clash"]}, b"", {}).body)
+            raise AssertionError(path)
+
+        def post(self, path, payload=None):
+            if path == "/api/agent/fetch":
+                return {"ok": False, "error": "内网地址"}
             raise AssertionError(path)
 
     text = mcp.call_tool(FakeApi(), "relay_status", {})

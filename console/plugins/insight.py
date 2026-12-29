@@ -7,33 +7,7 @@ import time
 from console.api import json_res, node_id, node_score
 
 
-def _filter_items(items, q="", proto="", alive="", https="", country="",
-                  cert=""):
-    out = []
-    q = (q or "").lower()
-    for p in items:
-        if proto and p.get("protocol") != proto:
-            continue
-        if alive in ("1", "true") and not p.get("alive"):
-            continue
-        if alive in ("0", "false") and p.get("alive"):
-            continue
-        if https in ("1", "true") and not p.get("https_ok"):
-            continue
-        # 证书异常是独立一档：它能建隧道、也能收到字节，但浏览器会拦下来
-        if cert == "bad" and p.get("cert") != "bad":
-            continue
-        if cert == "ok" and p.get("cert") != "ok":
-            continue
-        if country and (p.get("country") or "") != country:
-            continue
-        if q:
-            hay = f"{p.get('ip')}:{p.get('port')} {p.get('protocol')} {p.get('country')} {p.get('source')}".lower()
-            if q not in hay:
-                continue
-        out.append(p)
-    return out
-
+from core.nodefilter import filter_items as _filter_items
 
 _SORTS = {
     "score": lambda p: (-node_score(p), p.get("latency_ms") or 99999),

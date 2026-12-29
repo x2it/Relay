@@ -63,9 +63,12 @@ def _hooks():
     def _sources():
         return store.load_sources()
 
-    def _check(proxies, on_done=None):
+    def _check(proxies, on_done=None, test_url=None):
         from core.checker import check_batch
-        return check_batch(proxies, on_done=on_done)
+        kw = {"on_done": on_done}
+        if test_url:
+            kw["test_url"] = test_url
+        return check_batch(proxies, **kw)
 
     return {"fetch": _fetch, "sources": _sources, "check": _check}
 
@@ -83,6 +86,7 @@ def main() -> int:
     if not str((app.settings or {}).get("auth_token") or ""):
         app.settings["auth_token"] = token
     httpd = serve(app, "0.0.0.0", port)
+    _install_exit_cleanup(app)
     print(f"[Relay Cloud] listening 0.0.0.0:{port} demo={demo} data={DATA_DIR}", flush=True)
     print(f"[Relay Cloud] settings={SETTINGS_FILE}", flush=True)
     # 口令只回显前 4 位：平台日志是多人可见的，整串打出去等于公开的后台入口。
@@ -97,6 +101,37 @@ def main() -> int:
         app.dispose()
         httpd.server_close()
     return 0
+
+
+def _install_exit_cleanup(app):
+    """进程退出时把拉起的 sing-box 子进程一并收掉。
+
+    sing-box 是守护进程，父进程没了它不会自己结束。云端部署每次重启
+    都会留下一个内核，白占内存与端口，日志里还会看到「地址已在使用」。
+    这里挂 atexit + SIGTERM：正常退出与被平台重启都能收干净。
+    """
+    import atexit
+    import signal
+
+    def cleanup(*_a):
+        try:
+            app.dispose()
+        except Exception:  # noqa: BLE001
+            pass
+
+    atexit.register(cleanup)
+
+    def _on_term(signum, frame):  # noqa: ANN001
+        cleanup()
+        # 交回默认处理：恢复默认动作并退出，退出码保持惯例（128+signum）
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, _on_term)
+        except (ValueError, OSError):
+            pass
 
 
 if __name__ == "__main__":

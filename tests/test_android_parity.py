@@ -41,20 +41,53 @@ def test_probe_key_of_x_is_persisted():
     assert '"x" in keys' in _read("net/ReadyCriteria.kt")
 
 
-def test_detection_scope_is_two_gears_like_desktop():
-    """检测范围四端同词：安卓也必须有「验证待测 / 全部重测」两档。
+def test_verification_scopes_are_named_the_same_on_every_surface():
+    """验证范围四档，四端同名：验证待测 / 重测当前列表 / 全部重测 / 重验失败。
 
-    「验证当前列表」这个词只说明测哪些行，不说明测不测测过的，用户没法预判
-    点下去要等多久。桌面与网页都分两档，安卓单列一个动作就出现了第三种说法。
+    以前的约束是「只许两档」，理由是对「要不要重测测过的」说不清。现在多出来的
+    两档各自把两个维度都写在名字里：重测当前列表=范围是筛选命中、无视新鲜度；
+    重验失败=范围是验过但不行的。范围与新鲜度都不再靠猜。
     """
+    from core import detection
+
+    assert detection.SCOPES == ("pending", "all", "filtered", "failed")
+    assert detection.LABELS["filtered"] == "重测当前列表"
+    assert detection.LABELS["failed"] == "重验失败"
+
     screen = _read("ui/screens/ProxyListScreen.kt")
-    assert "验证待测" in screen and "全部重测" in screen
-    assert "验证当前列表" not in screen
+    for label in ("验证待测", "重测当前列表", "全部重测", "重验失败"):
+        assert label in screen, f"安卓菜单缺「{label}」"
+
     vm = _read("ui/ProxyListViewModel.kt")
-    assert 'const val SCOPE_PENDING = "pending"' in vm
-    assert 'const val SCOPE_ALL = "all"' in vm
+    for scope in ("pending", "all", "filtered", "failed"):
+        assert f'const val SCOPE_{scope.upper()} = "{scope}"' in vm
     # 待测按可用性有效期判，不看延迟有效期
     assert "ALIVE_TTL_MS" in vm and "lastChecked" in vm
+
+    main_win = (ROOT / "ui/main_window.py").read_text(encoding="utf-8")
+    for label in ("重测筛选", "重验失败"):
+        assert label in main_win, f"桌面按钮缺「{label}」"
+    assert "SCOPE_FILTERED" in main_win and "SCOPE_FAILED" in main_win
+
+    probe = (ROOT / "console/plugins/probe.py").read_text(encoding="utf-8")
+    assert 'scope == "filtered"' in probe, "网页接口没有按筛选重测的分支"
+    assert "core.nodefilter" in probe, "重测筛选必须与节点表用同一份筛选实现"
+    web = (ROOT / "console/web/index.html").read_text(encoding="utf-8")
+    assert "重测筛选" in web and "重验失败" in web
+
+
+def test_clear_bad_uses_the_failure_limit_from_settings():
+    """清理失效按设置里的「最大失败次数」删，不许写死一个数。"""
+    vm = _read("ui/ProxyListViewModel.kt")
+    assert "fun clearBad()" in vm
+    body = vm[vm.index("fun clearBad()"):]
+    body = body[:body.index("}")]
+    assert "prefs.maxFail" in body, "清理失效没读设置里的失败次数上限"
+    assert "deleteBadByFail(" not in vm, "写死阈值的入口不允许在界面上被调用"
+    # 探测结束不许顺手删数据：验证是只读动作，删由用户在「清理失效」里决定
+    assert "repo.deleteBadByFail(8)" not in vm
+    screen = _read("ui/screens/ProxyListScreen.kt")
+    assert "state.failLimit" in screen, "菜单里要说清按几次算失效"
 
 
 def test_fetch_limits_reach_the_discoverer():

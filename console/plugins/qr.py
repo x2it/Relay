@@ -97,14 +97,14 @@ def apply(ctx, config):
 
     def sub_url(c):
         """订阅地址的可用性信息（前端据此显示/提示，不再让用户自己猜）。"""
-        ep = subs.endpoint(_sub_params(c), _req_host(c))
+        ep = subs.endpoint(_sub_params(c), _req_host(c), c.get("headers"))
         return json_res(ep)
 
     def sub_qr(c):
         if not qr.available:
             return json_res({"error": "unavailable",
                              "detail": "未安装 segno，二维码不可用（pip install segno）"}, 503)
-        ep = subs.endpoint(_sub_params(c), _req_host(c))
+        ep = subs.endpoint(_sub_params(c), _req_host(c), c.get("headers"))
         return Response(qr.svg(ep["url"]).encode("utf-8"), 200,
                         "image/svg+xml; charset=utf-8",
                         [("X-Relay-Scan-Ok", "1" if ep["scan_ok"] else "0")])

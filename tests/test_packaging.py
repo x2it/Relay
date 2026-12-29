@@ -23,7 +23,7 @@ def test_version_info_template_uses_real_version():
     spec = (ROOT / "Relay.spec").read_text(encoding="utf-8")
     head = spec.split("a = Analysis")[0]
     ns = {"__file__": str(ROOT / "Relay.spec")}
-    exec(compile(head, "Relay.spec", "exec"), ns)  # noqa: S102，只执行版本段
+    exec(compile(head, "Relay.spec", "exec"), ns)    # noqa: S102  只执行 spec 的版本段
     text = Path(ns["_verfile"]).read_text(encoding="utf-8")
     assert f"FileVersion', '{APP_VERSION}'" in text
     assert f"ProductVersion', '{APP_VERSION}'" in text

@@ -33,7 +33,8 @@ button { cursor: pointer; }
 code, .mono { font-family: var(--mono); font-size: .93em; }
 .dim { color: var(--text-faint); }
 .link { color: var(--primary); font-size: 12.5px; }
-.link:hover { text-decoration: underline; }
+/* 悬停不画下划线，与署名同一套反馈：字色加深代替横线 */
+.link:hover { color: var(--primary-hover); }
 
 /* 滚动条：全局统一规格——常显、10px、握把比底亮一档、悬停变主色 */
 * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 30%, transparent) transparent; }
@@ -928,9 +929,17 @@ input[type="checkbox"]:checked::after {
 .brand-sign {
   display: block; margin-top: 10px; font-size: 11.5px; line-height: 1.5;
   color: var(--text-faint); text-decoration: none; letter-spacing: .2px;
-  border-bottom: 1px solid transparent; width: fit-content;
+  width: fit-content; padding: 1px 5px; margin-left: -5px; border-radius: 6px;
+  transition: color .12s ease, background-color .12s ease;
 }
-.brand-sign:hover { color: var(--primary); border-bottom-color: var(--primary); }
+/* 悬停不画下划线。一条横线压在文字下方，读起来像错误标记，
+   也把「这是链接」的反馈误读成「这里是正文」。
+   改用浅底色加字色：链接感一样在，横线没有了。 */
+.brand-sign:hover {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+.brand-sign:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 /* 来源清单（订阅源 / 公开源）：一行一件事，右侧动作，够窄时换行不挤压 */
 .src-list { display: flex; flex-direction: column; }
@@ -1127,3 +1136,15 @@ input[type="checkbox"]:checked::after {
   #nodeBody td[data-label="评分"] .score-bar { flex: 1 1 auto; }
   #nodeBody td[data-label="评分"] .score-track { width: 100%; }
 }
+
+/* ---------- 部署形态自适应 ----------
+   桌面端（本机有代理进程）与云端/公网部署的能力边界不同：
+   公网部署没有 127.0.0.1 代理端口，「本地代理 / 系统代理 / 手机访问」这些
+   入口不仅无效，还会教错用户。默认隐藏云端专属说明，检测到 cloud 再显示。 */
+[data-cloud-only] { display: none !important; }
+body[data-mode="cloud"] [data-cloud-only] { display: block !important; }
+body[data-mode="cloud"] dl[data-cloud-only] { display: block !important; }
+body[data-mode="cloud"] li[data-cloud-only] { display: list-item !important; }
+body[data-mode="cloud"] span[data-cloud-only] { display: inline !important; }
+body[data-mode="cloud"] p[data-cloud-only] { display: block !important; }
+body[data-mode="cloud"] .qr-state [data-desktop-only] { display: none !important; }

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+from typing import Dict, Optional
 
 from console import publicurl
 from console.api import Response, json_res
@@ -36,19 +37,33 @@ def _params(c) -> dict:
         except (TypeError, ValueError):
             return default
 
-    return {
+    mode = str(p.get("mode") or "all").lower()
+    if mode not in ("all", "selective"):
+        mode = "all"
+    # limit 是 top 的对外友好别名：limit=24 导出评分前 24 个可用节点。
+    # 显式给了 limit 而没单独指定质量门槛时，自动放宽默认门槛——
+    # 否则「我要 24 个」仍被默认 1500ms/200KB/s 裁成 5 个，容易让人以为参数没生效。
+    limit = _int("limit") or _int("top")
+    explicit_quality = any(k in p for k in ("max_latency", "min_speed"))
+    all_export = str(p.get("all", "0")).lower() in ("1", "true", "yes")
+    relaxed = all_export or (limit > 0 and not explicit_quality)
+    params = {
         "target": (p.get("target") or "clash").lower(),
         "only_alive": str(p.get("only_alive", "1")) not in ("0", "false", "no"),
         "require_https": str(p.get("https", "")) in ("1", "true", "yes"),
-        # 与 core.subscription.build 的默认门槛保持同一口径：
-        # 延迟 ≤ 1500ms、速度 ≥ 200KB/s，保证第三方客户端继承到的就是
-        # Relay 判定为「够用」的线路。显式传 0 才表示不设限（排查/特殊需求）。
-        "max_latency_ms": _int("max_latency", core_sub.DEFAULT_EXPORT_MAX_LATENCY_MS),
-        "min_speed_kbps": _float("min_speed", core_sub.DEFAULT_EXPORT_MIN_KBPS),
-        "top": _int("top"),
+        # 默认门槛与「够用标准」同口径：延迟 ≤ 1500ms、速度 ≥ 200KB/s
+        "max_latency_ms": 0 if relaxed else _int("max_latency", core_sub.DEFAULT_EXPORT_MAX_LATENCY_MS),
+        "min_speed_kbps": 0.0 if relaxed else _float("min_speed", core_sub.DEFAULT_EXPORT_MIN_KBPS),
+        "top": 0 if all_export else limit,
+        "all": all_export,
         "smart": str(p.get("smart", "1")) not in ("0", "false", "no"),
         "mixed_port": _int("port", 7890),
+        "mode": mode,
+        "proxy_domains": str(p.get("domains") or p.get("proxy_domains") or "").strip(),
+        "external_controller": str(p.get("external_controller")
+                                   or p.get("controller") or "").strip(),
     }
+    return params
 
 
 def _is_lan_address(host: str) -> bool:
@@ -98,13 +113,14 @@ class SubsService:
         return core_sub.all_targets()
 
     def build(self, params: dict):
-        kw = {k: v for k, v in params.items() if k != "target"}
+        kw = {k: v for k, v in params.items() if k not in ("target", "all")}
         body, ctype, notes = core_sub.build(params.get("target", "clash"),
                                            self.pool.all(), **kw)
         return {"content": body, "content_type": ctype, "notes": notes,
                 "nodes": len([ln for ln in body.splitlines() if ln.strip()])}
 
-    def endpoint(self, params: dict, request_host: str = "") -> dict:
+    def endpoint(self, params: dict, request_host: str = "",
+                 headers: Optional[Dict[str, str]] = None) -> dict:
         """订阅地址 + 它到底能不能被手机连上。
 
         旧版把主机写死成 127.0.0.1，手机扫码后永远连不上（那是手机自己的
@@ -141,8 +157,13 @@ class SubsService:
 
         # 基址：能用公网地址就用公网地址（第三方才连得上），
         # 否则退回本机主机 + 本地端口（桌面端自用）。
-        base = publicurl.public_base({"headers": {"host": request_host}
-                                      if request_host else {}})
+        # 传完整请求头：public_base 会依次认「部署层声明的域名 → 本次请求
+        # 推导出的对外主机 → x-forwarded-host → host」，公网部署下拿到的
+        # 是真实公网域名，而不是网关改写过的 127.0.0.1:3000。
+        hdrs = dict(headers or {})
+        if request_host and not hdrs.get("host"):
+            hdrs["host"] = request_host
+        base = publicurl.public_base({"headers": hdrs})
         base_host = base.split("://", 1)[-1].split("/")[0]
         scheme = base.split("://", 1)[0] if "://" in base else "http"
         # 端口以访问者实际用的为准：反代在非默认端口时，端口只在 Host 里，
@@ -163,7 +184,19 @@ class SubsService:
                                         token=token, scheme=scheme, **opts)
         # 再补上平台那一层的凭据（sharecode）：两把钥匙缺一不可
         url = publicurl.with_credentials(url, self._app)
-        scan_ok = (not netinfo.is_loopback(host)) and netinfo.listens_lan(bound)
+        # 「能不能被手机连上」的判据必须是**这个地址在对方环境里是否可达**，
+        # 而不是「本机有没有监听局域网」。公网部署里订阅地址是公网域名，
+        # 本机当然没有局域网监听——按老口径会判成「连不上」，让用户去开
+        # 一个对他毫无作用的「手机访问」开关，纯属误导。
+        host_only = (host or "").split(":")[0]
+        is_public = bool(host_only) and not netinfo.is_loopback(host_only) \
+            and not _is_lan_address(host_only)
+        if is_public:
+            scan_ok, scope = True, "public"
+        elif host_only and not netinfo.is_loopback(host_only) and netinfo.listens_lan(bound):
+            scan_ok, scope = True, "lan"
+        else:
+            scan_ok, scope = False, "loopback"
         return {
             "url": url,
             "host": host,
@@ -171,9 +204,13 @@ class SubsService:
             "bound": bound,
             "lan_ip": netinfo.lan_ip(),
             "scan_ok": scan_ok,
+            # public：公网域名，任意网络可达；lan：局域网地址，需同一 Wi-Fi；
+            # loopback：本机地址，只有本机能用。
+            "scope": scope,
             "has_token": bool(publicurl.credential_query(self._app)),
             "reason": "" if scan_ok else (
-                "本地代理只监听 127.0.0.1，手机连不到" if not netinfo.listens_lan(bound)
+                "地址只在本机可用（回环），手机连不到" if scope == "loopback"
+                and not netinfo.listens_lan(bound)
                 else "没取到局域网 IP"),
         }
 
@@ -247,7 +284,7 @@ def apply(ctx, config):
                              "detail": f"未知格式 {params['target']}"}, 400)
         req_host = (c["headers"].get("host") or "") if c.get("headers") else ""
         built = subs.build(params)
-        ep = subs.endpoint(params, req_host)
+        ep = subs.endpoint(params, req_host, c.get("headers"))
         built.update({"target": params["target"], "url": ep["url"],
                       "endpoint": ep, "params": params})
         # 出口清单：订阅里到底有几个真实出口、分别落在哪。

@@ -605,7 +605,8 @@ def _priority_key(p: Dict) -> tuple:
 
 def _recheck_dead_by_fetch(nodes: List[Dict], on_alive, on_dead, report,
                            cancel=None, timeout: float = 12.0,
-                           limit: int = 120, workers: int = 8) -> int:
+                           limit: int = 120, workers: int = 8,
+                           test_url: str = CHECK_TEST_URL) -> int:
     """批量验证判死的节点，按取数链路复核一次，返回复核通过的个数。
 
     为什么必须复核：批量验证是「一个内核 + 每个节点一个 socks 口」并行跑，
@@ -630,7 +631,7 @@ def _recheck_dead_by_fetch(nodes: List[Dict], on_alive, on_dead, report,
             return
         started = time.time()
         try:
-            res = node_tunnel.fetch_via_node_full(p, CHECK_TEST_URL,
+            res = node_tunnel.fetch_via_node_full(p, test_url,
                                                   timeout=timeout,
                                                   max_bytes=64 * 1024)
         except Exception:  # noqa: BLE001
@@ -659,7 +660,8 @@ def check_batch(proxies: List[Dict],
                 workers: int = CHECK_WORKERS,
                 on_done: Optional[Callable[[Dict, int, int], None]] = None,
                 only_unchecked: bool = False,
-                cancel_event: Optional["threading.Event"] = None) -> Tuple[List[Dict], bool]:
+                cancel_event: Optional["threading.Event"] = None,
+                test_url: str = CHECK_TEST_URL) -> Tuple[List[Dict], bool]:
     """两段式验证：TCP 快筛 → 分批真探测，边验边出结果。
 
     返回 (proxies, was_cancelled)。
@@ -738,7 +740,8 @@ def check_batch(proxies: List[Dict],
     if enc and not _is_cancel():
         try:
             from core.batch_probe import BatchProber
-            prober = BatchProber(chunk=300, concurrency=max(16, workers // 2))
+            prober = BatchProber(chunk=300, concurrency=max(16, workers // 2),
+                                 url=test_url)
 
             def _on_verified(idx, r):
                 p = enc[idx]
@@ -764,7 +767,7 @@ def check_batch(proxies: List[Dict],
                     cancelled = True
                     break
                 try:
-                    check_one(p)
+                    check_one(p, test_url=test_url)
                 except Exception:
                     _mark_dead(p)
                 _report(p)
@@ -774,7 +777,8 @@ def check_batch(proxies: List[Dict],
         if not _is_cancel():
             try:
                 _recheck_dead_by_fetch(enc, _mark_alive, _mark_dead, _report,
-                                       cancel=lambda: _is_cancel())
+                                       cancel=lambda: _is_cancel(),
+                                       test_url=test_url)
             except Exception as exc:  # noqa: BLE001 - 复核失败不影响主结论
                 print(f"[check] 判死复核未完成：{exc}")
 
@@ -789,7 +793,7 @@ def check_batch(proxies: List[Dict],
             if _is_cancel():
                 return
             try:
-                check_one(p)
+                check_one(p, test_url=test_url)
             except Exception:
                 _mark_dead(p)
             _report(p)

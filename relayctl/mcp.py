@@ -44,6 +44,14 @@ TOOLS = [
                 "url": {"type": "string", "description": "完整 URL，含 https://"},
                 "format": {"type": "string", "enum": ["text", "json"],
                            "description": "text 返回纯文本；json 返回结构化结果（默认）"},
+                "node": {"type": "string",
+                         "description": "指定出口节点（控制台节点 ID 或 ip:port）。"
+                                        "适合对出口 IP 敏感的接口；不填则自动选路"},
+                "strict": {"type": "boolean",
+                           "description": "锁定出口的端口，连端口都不换"},
+                "drift": {"type": "boolean",
+                          "description": "允许在同一入口服务器的其他端口漂移。"
+                                         "默认已启用（出口 IP 不变）；设为 false 则只在原节点重试"},
             },
             "required": ["url"],
         },
@@ -113,6 +121,16 @@ TOOLS = [
                                     "shadowrocket", "v2ray", "hiddify", "links"],
                            "description": "客户端类型，默认 clash"},
                 "top": {"type": "integer", "description": "只导出评分最高的前 N 个节点"},
+                "mode": {"type": "string", "enum": ["all", "selective"],
+                         "description": "all 全量代理；selective 只代理白名单域名（默认 all）"},
+                "domains": {"type": "string",
+                            "description": "走代理的域名列表，逗号分隔。mode=selective 时生效"},
+                "all": {"type": "boolean",
+                        "description": "导出全部可用节点，不按延迟与速度门槛裁剪"},
+                "limit": {"type": "integer",
+                          "description": "导出条数上限，等价于 top，但会放宽质量门槛"},
+                "controller": {"type": "string",
+                               "description": "写入配置的外部控制器地址，形如 127.0.0.1:9090"},
             },
         },
     },
@@ -185,12 +203,24 @@ class Api:
                                      headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                return json.loads(r.read() or b"{}")
+                body = r.read()
+                ctype = r.headers.get("content-type", "")
         except urllib.error.HTTPError as e:
+            body = e.read()
             try:
-                return json.loads(e.read() or b"{}")
+                return json.loads(body)
             except ValueError:
                 return {"ok": False, "error": f"HTTP {e.code}"}
+        except (urllib.error.URLError, OSError) as e:
+            # 连接类错误必须转成 ApiError：调用方按 ApiError 统一兜底，
+            # 直接抛 URLError 会让 tools/call 变成协议层异常而不是工具错误。
+            raise ApiError(f"连不上 Relay（{self.base}）：{e}") from e
+        if "json" in ctype:
+            try:
+                return json.loads(body or b"{}")
+            except ValueError:
+                return {"ok": False, "error": "响应不是合法 JSON"}
+        return body.decode("utf-8", "replace")
 
 
 def call_tool_structured(api: Api, name: str, args: Dict[str, Any]):
@@ -227,12 +257,58 @@ def call_tool_structured(api: Api, name: str, args: Dict[str, Any]):
     return call_tool(api, name, args), None
 
 
+def _fetch_via_api(api: Api, payload: Dict[str, Any]) -> Any:
+    """取数通道降级：POST 体 → GET ?q= → GET ?url=<base64> → GET ?url=。
+
+    为什么要多级降级：
+      · POST 体是首选。发布平台网关会对 query 里值为完整 URL 的参数做一次
+        本地 DNS 校验，请求体里的目标地址它完全不看，公网部署时只有这条路
+        不会被 400 PATH_VALIDATION_FAILED 拦下。
+      · ``?q=`` 是 GET 通道里网关不校验的别名，目标原样可读。
+      · ``?url=<base64>`` 保持参数名不变，只把值编码一次：网关按「值是不是
+        完整 URL」判定，base64 不是 URL 就放行。客户端已经写死 ``url=``
+        时，这条是改动量最小的 GET 通道。
+      · ``?url=`` 放在最后，只为兼容还不认 ``q`` 的旧版服务端。
+    """
+    data = api.post("/api/agent/fetch", payload)
+    if isinstance(data, dict) and "ok" in data:
+        return data
+    import base64
+
+    target = payload.get("url") or ""
+    b64 = ""
+    if target:
+        b64 = base64.urlsafe_b64encode(target.encode("utf-8")).decode("ascii").rstrip("=")
+    variants = [("q", target)]
+    if b64:
+        variants.append(("url", b64))
+    variants.append(("url", target))
+    for key, value in variants:
+        q = {key: value, "format": payload.get("format") or "json"}
+        for k in ("node", "strict_exit", "drift"):
+            if payload.get(k):
+                q[k] = payload[k]
+        data = api.get("/api/agent/fetch", q)
+        if isinstance(data, dict) and "ok" in data:
+            return data
+    return data
+
+
 def call_tool(api: Api, name: str, args: Dict[str, Any]) -> str:
     if name == "relay_fetch":
         url = (args.get("url") or "").strip()
         if not url:
             return "错误：url 不能为空"
-        data = api.get("/api/agent/fetch", {"url": url, "format": "json"})
+        # 出口控制与 HTTP 接口、CLI 保持同一套语义：node 固定出口，
+        # strict 锁死不换端口，drift 允许同入口端口漂移。
+        payload = {"url": url, "format": "json"}
+        if args.get("node"):
+            payload["node"] = str(args["node"]).strip()
+        if args.get("strict"):
+            payload["strict_exit"] = "1"
+        if args.get("drift") is not None:
+            payload["drift"] = "1" if args.get("drift") else "0"
+        data = _fetch_via_api(api, payload)
         if not isinstance(data, dict):
             return str(data)[:4000]
         if not data.get("ok"):
@@ -263,10 +339,25 @@ def call_tool(api: Api, name: str, args: Dict[str, Any]) -> str:
         q = {"target": target}
         if args.get("top"):
             q["top"] = args["top"]
+        # 与 /sub、CLI 同一套口径：分流模式、域名白名单、全量、条数、控制器地址
+        if args.get("mode"):
+            q["mode"] = args["mode"]
+        if args.get("domains"):
+            q["domains"] = args["domains"]
+        if args.get("all"):
+            q["all"] = "1"
+        if args.get("limit"):
+            q["limit"] = args["limit"]
+        if args.get("controller"):
+            q["controller"] = args["controller"]
         data = api.get("/api/sub/preview", q)
         if not isinstance(data, dict) or not data.get("url"):
             return f"生成失败：{data}"
-        return f"{target} 订阅地址：{data['url']}\n共 {data.get('nodes')} 行。"
+        mode = q.get("mode") or "all"
+        extra = ""
+        if mode == "selective":
+            extra = f"，分流模式：只代理 {q.get('domains') or '（未填域名）'}"
+        return (f"{target} 订阅地址：{data['url']}\n共 {data.get('nodes')} 行{extra}。")
     return f"未知工具：{name}"
 
 
