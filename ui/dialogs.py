@@ -162,7 +162,7 @@ class RoutingDialog(_PrefsDialog):
     SUBTITLE = "抓多少、测哪些、什么样的算合格、失效后换不换"
     TIP = NL.join([
         "抓取范围由「公开源」里逐条开关决定；这里管一次抓取的量与并发。",
-        "并发源数：同时抓几个源。免费源多数会超时，开太多反而互相抢占带宽。",
+        "同时抓取的源：一次并发请求几个源。免费源多数会超时，开太多反而互相抢占带宽。",
         "单源上限 / 本次总量：单个源最多留多少条、一轮最多留多少条，超出按来源顺序截断。",
         "检测范围：「只测待测」只测没测过或 10 分钟内没测过的；「全部重测」不看新鲜度，一条不留。",
         "快筛样本：抓完先抽这么多个试开隧道，填 0 就是不抽样、全部试一遍（更慢，结论更硬）。",
@@ -179,7 +179,7 @@ class RoutingDialog(_PrefsDialog):
         self.workers_var = tk.StringVar(value=str(s.get("fetch_workers") or fetcher.FETCH_WORKERS))
         self.per_src_var = tk.StringVar(value=str(s.get("fetch_per_source") or fetcher.MAX_PER_SOURCE))
         self.total_var = tk.StringVar(value=str(s.get("fetch_total") or fetcher.MAX_FETCH_RESULTS))
-        self._field("并发源数 (1-32)", self.workers_var)
+        self._field("同时抓取的源 (1-32)", self.workers_var)
         self._field("单源上限 (条)", self.per_src_var)
         self._field("本次总量 (条)", self.total_var)
 
@@ -221,7 +221,7 @@ class RoutingDialog(_PrefsDialog):
         if max_lat <= 0 or min_spd < 0:
             raise ValueError("延迟上限需大于 0，速度下限不能为负")
         if not (1 <= workers <= 32):
-            raise ValueError("并发源数需在 1-32 之间")
+            raise ValueError("同时抓取的源需在 1-32 之间")
         if not (1 <= per_src <= 20000):
             raise ValueError("单源上限需在 1-20000 条之间")
         if not (1 <= total <= 50000):

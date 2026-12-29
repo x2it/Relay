@@ -26,8 +26,8 @@ android {
         applicationId = "com.freeproxy.app"
         minSdk = 24
         targetSdk = 33
-        versionCode = 100
-        versionName = "3.17.7"
+        versionCode = 101
+        versionName = "3.17.8"
         vectorDrawables { useSupportLibrary = true }
 
         // sing-box 原生库只保留 arm64（现代安卓手机），APK 体积大幅下降
@@ -111,7 +111,6 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.navigation:navigation-compose:2.7.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0")
 

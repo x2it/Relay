@@ -14,10 +14,10 @@ ANDROID = os.path.join(ROOT, "android", "app", "src", "main", "java", "com", "fr
 
 # 参数键 -> 设置页上该出现的痕迹（控件标签或含义词）
 KNOBS = {
-    "validationConcurrency": ("并发验证", "validationConcurrency"),
+    "validationConcurrency": ("同时探测的节点", "validationConcurrency"),
     "retestIntervalMin": ("重测间隔", "retestIntervalMin"),
     "autoTestLevels": ("自动探测层级", "autoTestLevels"),
-    "autoPickTopN": ("自动挑最快候选", "autoPickTopN"),
+    "autoPickTopN": ("候选节点数", "autoPickTopN"),
 }
 
 

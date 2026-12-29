@@ -149,7 +149,7 @@ def test_prefs_dialog_offers_scope_and_sample():
     assert "检测范围" in block and "快筛样本" in block
     assert "check_scope" in block and "quick_sample" in block
     # 抓取量也是这一域：抓多少、单源留多少、一次最多留多少
-    for label in ("并发源数", "单源上限", "本次总量"):
+    for label in ("同时抓取的源", "单源上限", "本次总量"):
         assert label in block, f"验证与选路缺「{label}」"
     for key in ("fetch_workers", "fetch_per_source", "fetch_total"):
         assert key in block, f"验证与选路没有写回 {key}"

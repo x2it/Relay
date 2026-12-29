@@ -4,59 +4,43 @@
 
 每条写四件事：现象、根因、修法、由哪条断言钉住。不写需求来源与处理过程。
 
-## v3.17.7
+## v3.17.8
 
-这一轮只做三件看得见的事：把压在节点页上的黑块换成一条细线，把卡面上去掉会让读者犹豫的信息，把退出键补进快捷键表。
+这一轮解决的是同一条崩溃链：堆被撑满 → 处理崩溃的代码自己再分配 → 再崩一次。顺带把「只测了 Google 却显示可达 YouTube」这条不实标注从源头切断，并把设置页里三处说得太像的模块各归其位。
 
-### 节点页顶上的黑块
+### 打开日志页就闪退
 
-**现象**：安卓节点页还没下拉，搜索框上就压着一块带阴影的深色圆角块，拉一下还会整块盖住列表头。
+**现象**：真机日志出现成批 `java.lang.OutOfMemoryError`，栈顶是 `Integer.valueOf` 与一帧 `doFrame`，混淆后看不出是哪个文件；用户复现路径是「刚下拉了一下」「点开设置里的日志」。
 
-**根因**：下拉刷新用了 material3 自带的下拉容器，它画的是带阴影的 `Surface`，底色取 `surfaceContainerHigh`，深色主题下就是这个黑块；它又是叠在列表上的，天然会遮内容。
+**根因**：日志对话框把整份文本（崩溃日志可达 64KB、运行日志可达 256KB）塞进一个 `Text`，外层只有 `verticalScroll`。Compose 要为整段做一次文字布局，几十万字符的堆栈会在一次帧内展开成大量字形与行框；256MB 的堆在这就不再够用。
 
-**修法**：指示器换成本地一条贴顶 2dp 细线，长度跟手指下拉的比例走，刷新时满格；固定占位，出现与消失都不跳动，也不遮任何内容。顶部那条 2dp 进度条与它同一套语言。
+**修法**：日志按行放进 `LazyColumn`，只排版屏幕上的行，最多展示 320 行，超出部分写明还有多少行；完整内容仍可点「复制全部」带走。日志读取改为流式尾读 `TailFile.readTail`，崩溃处理器在堆剩余不足 8MB 时只写一行摘要，不再拼堆栈。同一异常类型与栈顶帧重复出现只记一次。
 
-**断言**：`test_android_readability.test_pull_to_refresh_is_a_hairline_not_a_black_block`。
+**断言**：`test_android_memory.test_log_dialog_never_lays_out_one_giant_text`、同文件的 `test_logs_never_read_whole_file_in_memory`、`test_crash_handler_stays_alloc_free_when_heap_is_tight`、`test_crash_log_does_not_repeat_the_same_crash`。
 
-### 卡面上的「失败 2」
+### 只测 Google 却写「可达 Google · YouTube」
 
-**现象**：一个可达的节点旁边写着「失败 2」，读者第一反应是「这条到底能不能用」，答案却在别处。
+**现象**：设置里目标站点只选 Google，节点卡却写着「可达 Google · YouTube」。
 
-**修法**：失败次数与上限从卡面移走，放进长按操作单（「清理失效」的判据就在那里），并写明「达 N 次自动清理」。卡面只留延迟、实测速度与比例条。
+**根因**：安卓从未探测过 youtube.com。库表 `validYoutube` 列存的是 GitHub 的结论（属性名就叫 `validGithub`），卡片却按字面把它当 YouTube 展示；同时 `updateValidation` 用 `r.okL3 || r.targetKey == "google"` 写站点键，一次失败的探测也会留下「可达 google」的证据。
 
-**断言**：`test_android_readability.test_card_face_reports_rates_not_failure_tallies`。
+**修法**：站点名只由 `reachedSites()` 推导，来源是站点键与三个布尔列，逐条映射到真实站点名；站点键只在探测成功时写入。失败的探测不再留下证据。
 
-### 名称行的三截颜色
+**断言**：`test_android_memory.test_card_never_names_a_site_that_was_not_probed`。
 
-**现象**：标题之后跟一枚 BGP 块、再跟一枚 Shadowsocks 块，三截底色并排，小屏上像三个互不相干的标签。
+### 设置页里说得太像的三块
 
-**修法**：协议与属性合成一句灰字「Shadowsocks · BGP」，只有标题是 `host:port` 时才用等宽字体。
+**现象**：「并发源数」与「并发验证」都叫并发；「自动挑最快候选」离开关三组远，只在那一个开关打开时才有意义；「抓取量」下面三段说明在讲同一件事。
 
-**断言**：`test_android_readability.test_name_line_has_one_meta_string_not_stacked_chips`。
+**修法**：两个并发改名为「同时抓取的源」「同时探测的节点」，桌面端同步改；「候选节点数」移进「高级」，只在「连接前自动挑最快」打开时出现；抓取量的三段说明合成一段，保留取样口径那一句。日志对话框原本的「诊断报告」页是把崩溃、内核、运行三页再拼一遍，改为一个「复制全部」动作，三份数据三页，不再有第四页。
 
-### 锁定出口之后后台仍在换节点
+**断言**：`test_settings_wiring`、`test_android_parity.test_fetch_limits_reach_the_discoverer`、`test_detection.test_prefs_dialog_offers_scope_and_sample`。
 
-**现象**：节点页锁定了一座节点，维持线程仍会在它这轮不达标时切到下一个，出口 IP 悄悄变了；按 IP 风控的平台会直接掉登录态。
+## v3.17.7（索引）
 
-**根因**：`ReadyWatchdog` 只认「当前选中」，不读锁定；锁定只作用在连接入口与自动挑路。
-
-**修法**：维持线程读锁定状态，锁了就只复测并如实报告「出口已锁定，不自动切换」；锁定节点不可用也不补货；锁着却没有当前节点时同样不替用户挑一个顶上。
-
-**断言**：`test_android_lock_exit.test_watchdog_never_swaps_a_locked_exit`、`test_watchdog_reads_lock_from_preferences`。
-
-### Ctrl+Q 写着却改不了
-
-**现象**：帮助页写着 Ctrl+Q 退出，F1 一览里没有它，改键也改不到。
-
-**根因**：退出是在 `__init__` 里单独 `root.bind` 的，不在 `keymap.DEFAULTS` 里；两处硬绑定还让改键之后旧键仍然生效。
-
-**修法**：退出进表（`quit`，默认 `Control-q`），处理函数走同一张表，删掉硬绑定。
-
-**断言**：`test_keymap.test_quit_is_in_the_table_not_hardwired`。
-
-### Web 控制台顶栏
-
-五个验证按钮同权重平铺，和「快速开始」抢视线；手机上还要横滑才看得到主操作。桌面端收成一段带分隔的分段控件，手机上主操作独占一行、验证动作横滑。
+| 版本 | 内容 | 断言 |
+| --- | --- | --- |
+| v3.17.7 | 安卓下拉刷新改贴顶 2dp 跟手细线（原容器在深色主题下是压在搜索框上的黑块）；卡面去掉「失败 N」，移到长按操作单；名称行收成一句灰字；锁定出口后维持线程只复测不换节点；桌面 Ctrl+Q 进快捷键表；发布校验文件改由生成器算出 | `test_android_readability.py`、`test_android_lock_exit.py`、`test_keymap.py`、`test_brand.py` |
 
 ## v3.17.6（索引）
 

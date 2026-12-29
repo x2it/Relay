@@ -314,7 +314,8 @@ def test_android_usable_semantics_match_desktop():
     assert "QuickChip.HTTP_ONLY" in vm
 
     screen = _read(java, "ui", "screens", "ProxyListScreen.kt")
-    assert '"仅 HTTP 明文"' in screen, "列表必须显式标注仅 HTTP 节点（写全，不用缩写）"
+    row_text = _read(java, "ui", "ProxyRowText.kt")
+    assert '"仅 HTTP 明文"' in row_text, "列表必须显式标注仅 HTTP 节点（写全，不用缩写）"
     assert "state.httpOnly" in screen
 
     home = _read(java, "ui", "HomeViewModel.kt")

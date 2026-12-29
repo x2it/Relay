@@ -9,9 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,6 +28,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.freeproxy.app.AppLog
+import com.freeproxy.app.BuildConfig
 import com.freeproxy.app.CrashLog
 import com.freeproxy.app.ui.theme.OnSurface
 import com.freeproxy.app.ui.theme.OnSurfaceDim
@@ -34,17 +37,21 @@ import com.freeproxy.app.ui.theme.Seed
 import com.freeproxy.app.vpn.SingBoxManager
 import com.freeproxy.app.vpn.VpnStateManager
 
-/** 日志来源 */
+/** 日志来源：三份真实数据各一页；不再另设「合并报告」页把这三份再拼一遍 */
 private enum class LogTab(val title: String) {
-    CRASH("崩溃日志"),
-    KERNEL("内核日志"),
-    REPORT("诊断报告"),
+    CRASH("崩溃"),
+    KERNEL("内核"),
+    APP("运行"),
 }
 
 /**
- * 日志查看对话框：一键复制真实堆栈 / sing-box 内核日志 / 合并诊断报告。
+ * 日志查看对话框。
  *
- * 单一滚动容器，避免嵌套滚动导致文字被截断或换行破碎。
+ * 为什么按行放进 LazyColumn，而不是一节 Text：这里的内容是几万到几十万字符的堆栈。
+ * 旧实现在 `verticalScroll` 里用一个 Text 渲染整份文本，Compose 要把整段做一次文字布局，
+ * 长英文路径与中文都会展开成大量字形与行框 —— 打开这个对话框本身就足以把 256MB 的堆吃干净，
+ * 表现就是「点一下日志、或者下拉一下就闪退」，堆栈里只剩一帧 doFrame，看不出是谁。
+ * 现在每行一个 Text，只排版屏幕上那几十行。
  */
 @Composable
 fun CrashLogDialog(onDismiss: () -> Unit) {
@@ -52,26 +59,34 @@ fun CrashLogDialog(onDismiss: () -> Unit) {
     var tab by remember { mutableStateOf(LogTab.CRASH) }
     var version by remember { mutableStateOf(0) }
 
-    fun crashText(): String = CrashLog.read(ctx)
-    fun kernelText(): String = SingBoxManager.kernelLogTail(400)
-    fun reportText(): String = buildString {
+    // 每页只展示尾部若干行：完整内容仍在文件里，需要带走时点「复制全部」
+    val shownLines = 320
+
+    val raw: String = remember(version, tab) {
+        when (tab) {
+            LogTab.CRASH -> CrashLog.read(ctx)
+            LogTab.KERNEL -> SingBoxManager.kernelLogTail(400)
+            LogTab.APP -> AppLog.read(ctx)
+        }
+    }
+    val lines: List<String> = remember(raw) { raw.lines().takeLast(shownLines) }
+    val hidden: Int = remember(raw) { (raw.lines().size - shownLines).coerceAtLeast(0) }
+
+    /** 一次性带走全部现场：环境快照 + 内核 + 运行 + 崩溃。只在点了复制时才拼。 */
+    fun fullReport(): String = buildString {
         append("===== Relay 诊断报告 =====\n")
-        append("版本: ${com.freeproxy.app.BuildConfig.VERSION_NAME}\n")
+        append("版本: ${BuildConfig.VERSION_NAME}\n")
         append(
             "生成时间: " + java.text.SimpleDateFormat(
                 "yyyy-MM-dd HH:mm:ss", java.util.Locale.US,
             ).format(java.util.Date()) + "\n\n",
         )
-        // 环境快照：设备/系统/内核状态。这是判断「内核到底起没起来」的第一眼依据，
-        // 放在最前面，用户不必自己从一堆日志里找。
         append("===== 环境快照 =====\n")
         append(SingBoxManager.envSnapshot(ctx))
         append("\n===== sing-box 内核日志 =====\n")
-        append(kernelText())
-        // 运行日志读**落盘文件**而不是内存：进程重启后内存日志是空的，
-        // 那正是 v3.3.21 真机报告「App 运行日志 (无)」的原因。
+        append(SingBoxManager.kernelLogTail(400))
         append("\n\n===== App 运行日志 =====\n")
-        val disk = com.freeproxy.app.AppLog.read(ctx)
+        val disk = AppLog.read(ctx)
         val mem = VpnStateManager.recentLogs.value
         if (disk.isBlank() && mem.isEmpty()) {
             append("(无：App 启动后尚未执行任何操作。\n")
@@ -85,23 +100,15 @@ fun CrashLogDialog(onDismiss: () -> Unit) {
             }
         }
         append("\n===== 崩溃堆栈 =====\n")
-        append(crashText().ifBlank { "(无)" })
+        append(CrashLog.read(ctx).ifBlank { "(无)" })
     }
 
-    val content: String = remember(version, tab) {
-        when (tab) {
-            LogTab.CRASH -> crashText()
-            LogTab.KERNEL -> kernelText()
-            LogTab.REPORT -> reportText()
-        }
-    }
-
-    fun copyLog() {
-        if (content.isBlank()) return
+    fun copyText(text: String, what: String) {
+        if (text.isBlank()) return
         runCatching {
             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("Relay ${tab.title}", content))
-            Toast.makeText(ctx, "${tab.title}已复制", Toast.LENGTH_SHORT).show()
+            cm.setPrimaryClip(ClipData.newPlainText("Relay $what", text))
+            Toast.makeText(ctx, "${what}已复制", Toast.LENGTH_SHORT).show()
         }.onFailure {
             Toast.makeText(ctx, "复制失败，请手动长按选择", Toast.LENGTH_SHORT).show()
         }
@@ -111,56 +118,62 @@ fun CrashLogDialog(onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
-            Text("日志与诊断", color = OnSurface, fontWeight = FontWeight.Bold)
-        },
-        text = {
-            // 单一滚动容器，堆栈长文本可完整滚动与长按选择
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                Row(Modifier.fillMaxWidth()) {
-                    LogTab.values().forEach { t ->
-                        TextButton(onClick = { tab = t; version++ }) {
-                            Text(
-                                if (t == tab) "● ${t.title}" else "○ ${t.title}",
-                                color = if (t == tab) Seed else OnSurfaceDim,
-                                fontWeight = if (t == tab) FontWeight.Bold else FontWeight.Normal,
-                                fontSize = 12.sp,
-                            )
-                        }
+            Row(Modifier.fillMaxWidth()) {
+                LogTab.values().forEach { t ->
+                    TextButton(onClick = { tab = t; version++ }) {
+                        Text(
+                            if (t == tab) "● ${t.title}" else "○ ${t.title}",
+                            color = if (t == tab) Seed else OnSurfaceDim,
+                            fontWeight = if (t == tab) FontWeight.Bold else FontWeight.Normal,
+                            fontSize = 12.sp,
+                        )
                     }
                 }
-                if (content.isBlank()) {
+            }
+        },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    when (tab) {
+                        LogTab.CRASH -> "闪退时自动保存的真实堆栈，同一崩溃只留一份"
+                        LogTab.KERNEL -> "sing-box 内核日志：域名解析、出站拨号、TLS 握手失败都写在这里"
+                        LogTab.APP -> "App 运行日志：抓取、验证、连接各步骤的落盘记录"
+                    },
+                    color = OnSurfaceDim,
+                    fontSize = 11.sp,
+                )
+                Spacer(Modifier.height(6.dp))
+                if (lines.isEmpty()) {
                     Text(
                         when (tab) {
                             LogTab.CRASH -> "没有崩溃记录。App 发生闪退时，堆栈会自动保存在这里。"
                             LogTab.KERNEL -> "内核日志为空。启动一次连接或一次「找可用」后再来看。"
-                            LogTab.REPORT -> "暂无诊断内容。"
+                            LogTab.APP -> "运行日志为空。先跑一次「找可用」或「连接」再来看。"
                         },
                         color = OnSurfaceDim,
                         fontSize = 13.sp,
                     )
                 } else {
-                    Text(
-                        when (tab) {
-                            LogTab.CRASH -> "以下是最近一次或多次崩溃的真实堆栈，点「复制」后可直接粘贴反馈。"
-                            LogTab.KERNEL -> "sing-box 内核的真实日志：节点域名解析失败、出站拨号失败、TLS 握手失败都会写在这里。"
-                            LogTab.REPORT -> "环境快照 + 内核日志 + App 运行日志 + 崩溃堆栈的合并报告，点「复制」一次带走全部信息。"
-                        },
-                        color = OnSurfaceDim,
-                        fontSize = 12.sp,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        content,
-                        color = OnSurface,
-                        fontSize = 9.sp,
-                        lineHeight = 12.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    if (hidden > 0) {
+                        Text(
+                            "只显示最后 ${lines.size} 行（另有 $hidden 行未展示）。要完整内容请点「复制全部」。",
+                            color = OnSurfaceDim,
+                            fontSize = 10.sp,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
+                        items(lines) { ln ->
+                            Text(
+                                ln,
+                                color = OnSurface,
+                                fontSize = 9.sp,
+                                lineHeight = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -170,25 +183,25 @@ fun CrashLogDialog(onDismiss: () -> Unit) {
             }
         },
         dismissButton = {
-            if (content.isNotBlank()) {
-                Row {
-                    TextButton(onClick = { copyLog() }) {
-                        Text("复制", color = Seed, fontWeight = FontWeight.Bold)
+            Row {
+                TextButton(onClick = { copyText(raw, tab.title + "日志") }) {
+                    Text("复制", color = Seed)
+                }
+                Spacer(Modifier.width(2.dp))
+                TextButton(onClick = { copyText(fullReport(), "诊断报告") }) {
+                    Text("复制全部", color = Seed)
+                }
+                Spacer(Modifier.width(2.dp))
+                TextButton(onClick = {
+                    when (tab) {
+                        LogTab.CRASH -> CrashLog.clear(ctx)
+                        LogTab.KERNEL -> SingBoxManager.clearKernelLog()
+                        LogTab.APP -> AppLog.clear(ctx)
                     }
-                    Spacer(Modifier.width(4.dp))
-                    TextButton(onClick = {
-                        when (tab) {
-                            LogTab.CRASH -> CrashLog.clear(ctx)
-                            LogTab.KERNEL -> SingBoxManager.clearKernelLog()
-                            LogTab.REPORT -> {
-                                CrashLog.clear(ctx)
-                                SingBoxManager.clearKernelLog()
-                            }
-                        }
-                        version++
-                    }) {
-                        Text("清空", color = OnSurfaceDim)
-                    }                }
+                    version++
+                }) {
+                    Text("清空", color = OnSurfaceDim)
+                }
             }
         },
     )

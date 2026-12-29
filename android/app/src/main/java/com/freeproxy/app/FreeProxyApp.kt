@@ -114,7 +114,6 @@ class FreeProxyApp : Application() {
 object CrashLog {
     private const val FILE_NAME = "relay-crash.log"
     private const val MAX_BYTES = 256 * 1024L
-    private const val KEEP_TAIL_LINES = 400
 
     private val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
 
@@ -123,9 +122,31 @@ object CrashLog {
         runCatching {
             val file = File(ctx.filesDir, FILE_NAME)
             if (file.exists() && file.length() > MAX_BYTES) {
-                // 超限时只保留尾部，避免日志无限增长
-                val kept = file.readLines().takeLast(KEEP_TAIL_LINES)
-                file.writeText(kept.joinToString("\n"))
+                // 超限时只保留尾部。裁剪也必须流式：这一刻进程往往正处在 OOM 里，
+                // 旧写法 readLines() 会把整份文件读进内存，等于在火里再浇一桶油。
+                TailFile.trimTo(file, (MAX_BYTES / 2).toInt())
+            }
+            // 同一个崩溃在一次运行里会重复触发很多次（每帧一次 OOM 就是一条），
+            // 旧日志里因此出现整段整段一样的记录，用户复制反馈时九成内容是重复。
+            // 同一签名已在尾部出现就跳过，只保留第一次的完整堆栈。
+            // 只按「异常类型 + 栈顶帧」判重：OOM 的 message 里带着每次不同的剩余字节数，
+            // 连 message 一起比就永远比不中，日志照样一屏一屏地刷。
+            val type = t.javaClass.name
+            val head = t.stackTrace.firstOrNull()?.toString() ?: ""
+            val tailNow = TailFile.readTail(file, 4096)
+            if (head.isNotEmpty() && tailNow.contains(type) && tailNow.contains(head)) {
+                return@runCatching
+            }
+            // 堆已经贴底时不许再拼大字符串：OOM 发生时最主要的失败原因就是
+            // 「处理 OOM 的代码自己再分配内存」。这时只留一行摘要，够定位机型与类型。
+            val tight = runCatching {
+                val rt = Runtime.getRuntime()
+                (rt.maxMemory() - (rt.totalMemory() - rt.freeMemory())) < 8L * 1024 * 1024
+            }.getOrDefault(true)
+            if (tight) {
+                file.appendText("\n===== " + stamp.format(Date()) + " | " + label +
+                    " =====\n" + t.javaClass.name + " (堆内存紧张，省略堆栈)\n")
+                return@runCatching
             }
             val sb = StringBuilder()
             sb.append("\n===== ").append(stamp.format(Date())).append(" | ").append(label)
@@ -149,7 +170,7 @@ object CrashLog {
     /** 读取日志内容（供设置页展示）；没有记录时返回空串。 */
     fun read(ctx: android.content.Context): String = runCatching {
         val file = File(ctx.filesDir, FILE_NAME)
-        if (!file.exists()) "" else file.readText().takeLast(64 * 1024)
+        if (!file.exists()) "" else TailFile.readTail(file, 64 * 1024)
     }.getOrDefault("")
 
     /** 清空日志。 */

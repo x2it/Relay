@@ -1,6 +1,7 @@
 package com.freeproxy.app
 
 import android.content.Context
+import com.freeproxy.app.io.TailFile
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -17,7 +18,6 @@ import java.util.Locale
 object AppLog {
     private const val FILE_NAME = "relay-app.log"
     private const val MAX_BYTES = 512 * 1024L
-    private const val KEEP_TAIL_LINES = 800
     private val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
     private val lock = Any()
 
@@ -34,8 +34,8 @@ object AppLog {
             runCatching {
                 val f = File(d, FILE_NAME)
                 if (f.exists() && f.length() > MAX_BYTES) {
-                    val kept = f.readLines().takeLast(KEEP_TAIL_LINES)
-                    f.writeText(kept.joinToString("\n") + "\n")
+                    // 同样走尾读：运行日志长到几 MB 时，整份 readLines() 会自己变成 OOM 源
+                    TailFile.trimTo(f, (MAX_BYTES / 2).toInt())
                 }
                 f.appendText("${stamp.format(Date())} $level $msg\n")
             }
@@ -44,7 +44,7 @@ object AppLog {
 
     fun read(ctx: Context): String = runCatching {
         val f = File(ctx.filesDir, FILE_NAME)
-        if (!f.exists()) "" else f.readText().takeLast(256 * 1024)
+        if (!f.exists()) "" else TailFile.readTail(f, 256 * 1024)
     }.getOrDefault("")
 
     fun clear(ctx: Context) {

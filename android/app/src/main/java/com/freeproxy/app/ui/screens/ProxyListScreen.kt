@@ -87,6 +87,7 @@ import com.freeproxy.app.data.model.FailText
 import com.freeproxy.app.data.model.ProxyInfo
 import com.freeproxy.app.data.model.ProxyType
 import com.freeproxy.app.data.model.SpeedLevel
+import com.freeproxy.app.ui.ProxyRowText
 import com.freeproxy.app.ui.components.RelayScrollHint
 import com.freeproxy.app.ui.ProxyListState
 import com.freeproxy.app.ui.QuickChip
@@ -1100,6 +1101,8 @@ private fun ProxyRow(
     onSelect: () -> Unit,
     onLongPress: () -> Unit,
 ) {
+    // 卡片上所有文字按节点缓存：正则、格式化、字符串拼接不再每帧重跑
+    val ui = remember(p, failLimit) { ProxyRowText.of(p, failLimit) }
     val selected = p.selected
     val bg = if (selected) Seed.copy(alpha = 0.05f) else Surface2
     val borderColor = if (selected) Seed else Outline.copy(alpha = 0.4f)
@@ -1136,14 +1139,13 @@ private fun ProxyRow(
             Column(Modifier.weight(1f)) {
                 // 行 1：节点名 + 锁定标记 + 属性标签 + 协议徽章
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val plain = p.nodeName.isNullOrBlank()
                     Text(
-                        p.displayTitle(),
+                        ui.title,
                         style = MaterialTheme.typography.titleSmall,
                         color = OnSurface,
                         fontWeight = FontWeight.SemiBold,
                         // 地址（host:port）等宽利于比对；中文节点名用正文字体，等宽会把字距撑开
-                        fontFamily = if (plain) FontFamily.Monospace else FontFamily.Default,
+                        fontFamily = if (ui.monospaceTitle) FontFamily.Monospace else FontFamily.Default,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
@@ -1161,14 +1163,10 @@ private fun ProxyRow(
                     // 「标题 + BGP 块 + Shadowsocks 块」三截颜色挤在同一行，
                     // 小屏上像三个互不相干的标签，读不出哪个是名字。
                     run {
-                        val meta = buildList {
-                            add(p.type.value)
-                            addAll(p.displayTags())
-                        }.joinToString(" · ")
-                        if (meta.isNotBlank()) {
+                        if (ui.meta.isNotBlank()) {
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                meta,
+                                ui.meta,
                                 color = OnSurfaceDim,
                                 fontSize = 10.sp,
                                 maxLines = 1,
@@ -1181,7 +1179,7 @@ private fun ProxyRow(
                 // 行 2：延迟 · 实测速度。地区只在标题是地址时补一下 —— 节点名本身写着香港/日本，
                 // 再跟一个 HK 就是同一件事说两遍，白占一列宽度。
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (p.nodeName.isNullOrBlank()) {
+                    if (ui.monospaceTitle) {
                         // 与筛选同源：都走 regionCode()，否则列表显示「未知」而筛选里却有这个国家
                         Text(
                             p.regionCode() ?: "地区未知",
@@ -1192,7 +1190,7 @@ private fun ProxyRow(
                         Spacer(Modifier.width(10.dp))
                     }
                     Text(
-                        p.latencyMs?.let { "${it}ms" } ?: "未测",
+                        ui.latency,
                         color = latColor,
                         style = TextStyle(
                             fontSize = 12.sp,
@@ -1203,8 +1201,7 @@ private fun ProxyRow(
                     // 速度只写实测值；没测过就不写，绝不由延迟推导「快 / 中 / 慢」。
                     // 数字后面给一条 3dp 比例条：同为 100ms 的两个节点，靠这条一眼看出
                     // 一个 300 KB/s、一个 2 MB/s，不用去比字。
-                    p.speedText()?.let { s ->
-                        val kbps = p.downloadKbps ?: 0L
+                    ui.speed?.let { s ->
                         Spacer(Modifier.width(10.dp))
                         Box(
                             Modifier
@@ -1214,11 +1211,11 @@ private fun ProxyRow(
                         ) {
                             Box(
                                 Modifier
-                                    .fillMaxWidth(speedRatio(kbps))
+                                    .fillMaxWidth(ui.speedRatio)
                                     .fillMaxHeight()
                                     .clip(RoundedCornerShape(2.dp))
                                     .background(
-                                        when (SpeedLevel.fromKbps(kbps)) {
+                                        when (ui.speedLevel) {
                                             SpeedLevel.FAST -> Good
                                             SpeedLevel.MEDIUM -> Warn
                                             else -> Bad
@@ -1245,32 +1242,16 @@ private fun ProxyRow(
                 // 行 3：只有存在异常或证据时才出现，自动换行，不再把一行挤到超出卡片。
                 // 站点可达写全名而不是 G/Y/F 缩写：缩写只有开发者看得懂，且三枚字母挤在一起
                 // 和「证书异常」这类真正要处理的信息抢注意力。
-                val marks = buildList {
-                    if (p.httpOnly()) add("仅 HTTP 明文" to Warn)
-                    if (p.failReason == "cert") add("证书异常" to Bad)
-                    // 站点可达的前提是 HTTPS 隧道成立：仅 HTTP 节点上残留的旧站点标记不可当证据
-                    if (p.httpsTunnel) {
-                        val sites = buildList {
-                            if (p.validGoogle) add("Google")
-                            if (p.validGithub) add("YouTube")
-                            if (p.validFacebook) add("Facebook")
-                        }
-                        if (sites.isNotEmpty()) add("可达 ${sites.joinToString(" · ")}" to Good)
-                    }
-                    FailText.of(p.failReason)?.takeIf { it != "证书异常" }?.let {
-                        add(it.take(20) to Warn)
-                    }
-                }
-                if (marks.isNotEmpty()) {
+                if (ui.marks.isNotEmpty()) {
                     Spacer(Modifier.height(4.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        marks.forEach { (text, tint) ->
+                        ui.marks.forEach { m ->
                             Text(
-                                text,
-                                color = tint,
+                                m.text,
+                                color = m.tint,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
@@ -1505,9 +1486,3 @@ private fun SheetAction(
  * 线性刻度下 200 KB/s 只有满格的十分之一，看不见；对数刻度让 100 KB/s 与 2 MB/s
  * 落在一眼能分辨的两段，且任何实测值都给至少一小段，避免「测到了却像没测」。
  */
-private fun speedRatio(kbps: Long): Float {
-    if (kbps <= 0) return 0f
-    val full = kotlin.math.ln(2048.0)
-    val r = (kotlin.math.ln(kbps.coerceAtMost(8192).toDouble()) / full).toFloat()
-    return r.coerceIn(0.14f, 1f)
-}

@@ -253,7 +253,7 @@ fun SettingsScreen(
             val fetchPerSource by vm.fetchPerSource.collectAsState(initial = 500)
             val fetchTotal by vm.fetchTotal.collectAsState(initial = 3000)
             TStepper(
-                label = "并发源数",
+                label = "同时抓取的源",
                 value = fetchWorkers,
                 unit = " 个源",
                 range = 1..32,
@@ -280,24 +280,12 @@ fun SettingsScreen(
                 onChange = vm::setFetchTotal,
             )
             Text(
-                "抓哪些源由「公开源」页的开关决定；这三个数只决定一次抓多少。单源上限大于总量时，以总量为准。",
+                "源由「公开源」页的开关决定，这三项只决定一次抓多少：单源上限超过总量时以总量为准。" +
+                    "本次总量同时是节点池的保留上限，超出部分抓完即清，节点页「库内」报清理后的真实条数。" +
+                    "「找可用」不受并发源数影响：先测 480 条起步样本，够数即停，不够就翻倍扩样直到测完候选。",
                 fontSize = 11.sp,
                 color = OnSurfaceMute,
-                modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
-            )
-            Text(
-                "本次总量同时是节点池的保留上限：抓完超出这个数的部分会被清理掉，节点页「库内」" +
-                    "报的就是清理后的真实条数。",
-                fontSize = 11.sp,
-                color = OnSurfaceMute,
-                modifier = Modifier.padding(start = 4.dp, top = 0.dp, bottom = 0.dp),
-            )
-            Text(
-                "「找可用」不按固定条数取样：先测 480 条起步样本，够数即停；不够就翻倍扩样，" +
-                    "直到把候选测完。所以它受这里抓进来的节点数量限制，不受并发源数影响。",
-                fontSize = 11.sp,
-                color = OnSurfaceMute,
-                modifier = Modifier.padding(start = 4.dp, top = 0.dp, bottom = 4.dp),
+                modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 4.dp),
             )
 
             // ==================== 检测与并发 ====================
@@ -309,7 +297,7 @@ fun SettingsScreen(
                 initial = setOf("L1_TCP", "L2_HTTP", "L3_HTTPS_GOOGLE")
             )
             TStepper(
-                label = "并发验证",
+                label = "同时探测的节点",
                 value = concurrency,
                 unit = " 个",
                 range = 2..24,
@@ -325,15 +313,6 @@ fun SettingsScreen(
                 step = 5,
                 color = Seed,
                 onChange = vm::setRetestIntervalMin,
-            )
-            TStepper(
-                label = "自动挑最快候选",
-                value = topN,
-                unit = " 个",
-                range = 3..20,
-                step = 1,
-                color = Seed,
-                onChange = vm::setAutoPickTopN,
             )
             Text(
                 "自动探测层级：验证待测、全部重测、找可用共用这三档；关掉某一档就不再跑它。",
@@ -374,8 +353,7 @@ fun SettingsScreen(
                 }
             }
             Text(
-                "并发验证同时探测多少个节点，越高越快也越吃网络；重测间隔内已验证过的节点会跳过，" +
-                    "「全部重测」会无视它。自动挑最快候选只在这一范围内比延迟。",
+                "同时探测的节点数越高越快也越吃网络；重测间隔内已验证过的节点会跳过，「全部重测」会无视它。",
                 fontSize = 11.sp,
                 color = OnSurfaceMute,
                 modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 4.dp),
@@ -494,6 +472,19 @@ fun SettingsScreen(
                 color = Seed,
                 onChange = onAutoPickToggle,
             )
+            if (autoPick) {
+                // 候选数与它的开关放一起：原先它落在「检测与并发」组，离开关三组远，
+                // 看起来像两个互不相干的数字，而它只在这个开关打开时才有意义
+                TStepper(
+                    label = "候选节点数",
+                    value = topN,
+                    unit = " 个",
+                    range = 3..20,
+                    step = 1,
+                    color = Seed,
+                    onChange = vm::setAutoPickTopN,
+                )
+            }
             TSwitch(
                 label = "本地代理",
                 sub = if (localProxyRunning) "127.0.0.1:${localProxyPort ?: 8080} · 给其它 App 手动填的代理地址"

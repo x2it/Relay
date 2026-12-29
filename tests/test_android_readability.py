@@ -107,10 +107,14 @@ def test_name_line_has_one_meta_string_not_stacked_chips():
     """名字那一行只留「标题 + 一句灰字（协议 · 属性）」。
 
     以前是标题 + BGP 块 + Shadowsocks 块，三截底色并排，小屏上像三个不相干的标签。
+    现在整句由 ProxyRowText.of 生成一次，行里只渲染这一个字段。
     """
+    text_of = (ROOT / "android/app/src/main/java/com/freeproxy/app/ui/ProxyRowText.kt").read_text(encoding="utf-8")
     s = _src()
     row = s[s.index("private fun ProxyRow("):]
     row = row[:row.index("// 行 2：")]
-    assert "joinToString(\" · \")" in row, "协议与属性要合成一句"
+    # 归并在 ProxyRowText.of：协议与属性合成一句，行里只取这一个字段
+    assert "joinToString(\" · \")" in text_of, "协议与属性要合成一句"
+    assert "ui.meta," in row, "行里应渲染这一句而不是堆徽章"
     assert 'background(Seed.copy(alpha = 0.10f))' not in row, "协议不再占一枚底色块"
     assert "p.displayTags().forEach" not in row, "属性不再逐个占块"

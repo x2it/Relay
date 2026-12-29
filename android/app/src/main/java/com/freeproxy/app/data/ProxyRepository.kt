@@ -149,13 +149,16 @@ class ProxyRepository(ctx: Context) {
     suspend fun updateValidation(id: Long, r: ValResult) {
         val p = dao.getById(id) ?: return
         val keys = buildSet {
-            if (r.okL3 || r.targetKey == "google") add("google")
-            if (r.okGithub || r.targetKey == "github") add("github")
-            if (r.okFb || r.targetKey == "facebook") add("facebook")
+            // 只有真的打开过才写键。旧写法是 `r.okL3 || r.targetKey == "google"`，
+            // 于是一次失败的验证也会把 "google" 记成「可达」，节点卡随后就一直宣称
+            // 可达一个根本没打通的站点。键是「证据」，不能当作「试过」的记录。
+            if (r.okL3) add("google")
+            if (r.okGithub) add("github")
+            if (r.okFb) add("facebook")
             // X 走站点键而不是布尔列：验证过一次就把 "x" 留在 lastSitesOk 里，
             // 下次选路复用结果，不必重复探测。
-            if (r.targetKey == "x") add("x")
-            if (r.targetKey?.startsWith("custom:") == true) add(r.targetKey)
+            if (r.ok && r.targetKey == "x") add("x")
+            if (r.ok && r.targetKey?.startsWith("custom:") == true) add(r.targetKey)
             p.lastSitesOk.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { add(it) }
         }
         dao.updateValidation(

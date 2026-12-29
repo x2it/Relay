@@ -37,7 +37,7 @@ def test_every_target_site_has_a_reaches_branch():
 def test_probe_key_of_x_is_persisted():
     """X 没有独立布尔列，验证结果要落进 lastSitesOk，否则下次还得重测。"""
     src = _read("data/ProxyRepository.kt")
-    assert 'if (r.targetKey == "x") add("x")' in src
+    assert 'if (r.ok && r.targetKey == "x") add("x")' in src, "站点键只能在探测成功时写入，否则失败的探测也会被记成可达"
     assert '"x" in keys' in _read("net/ReadyCriteria.kt")
 
 
@@ -102,7 +102,7 @@ def test_fetch_limits_reach_the_discoverer():
     vm = _read("ui/ProxyListViewModel.kt")
     assert "perSource = perSource" in vm and "totalCap = totalCap" in vm
     screen = _read("ui/screens/SettingsScreen.kt")
-    for label in ("并发源数", "单源上限", "本次总量"):
+    for label in ("同时抓取的源", "单源上限", "本次总量"):
         assert label in screen, f"设置页缺「{label}」"
 
 

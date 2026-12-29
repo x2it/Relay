@@ -232,6 +232,33 @@ data class ProxyInfo(
 
     /** 仅 HTTP：能连、能代理明文 http，但建不了 HTTPS 隧道，浏览器用不了。 */
     fun httpOnly(): Boolean = lastChecked > 0 && !httpsTunnel && workCount > 0
+
+    /**
+     * 这条节点实测过、并且确实打开的站点名。
+     *
+     * 唯一来源是 lastSitesOk 里的站点键，外加「有独立布尔列且为真」的三个预设站。
+     * 这里绝不允许出现没测过的站点名：旧界面把 validYoutube 列当作 YouTube 去展示，
+     * 而 Android 从来没有探测过 youtube.com（这个列存的是 GitHub 的结论），
+     * 于是「只选了 Google」的用户看到节点上写着「可达 Google · YouTube」。
+     * 站点名只由真实键推导，键只由探测成功写入 —— 这两句话必须同时成立。
+     */
+    fun reachedSites(): List<String> {
+        val keys = lastSitesOk.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val out = LinkedHashSet<String>()
+        keys.forEach { k ->
+            when {
+                k == "google" -> out.add("Google")
+                k == "youtube" || k == "github" -> out.add("GitHub")
+                k == "facebook" -> out.add("Facebook")
+                k == "x" -> out.add("X")
+                k.startsWith("custom:") -> out.add(k.removePrefix("custom:"))
+            }
+        }
+        if (validGoogle) out.add("Google")
+        if (validGithub) out.add("GitHub")
+        if (validFacebook) out.add("Facebook")
+        return out.toList()
+    }
 }
 
 /**
