@@ -144,21 +144,21 @@ async def main() -> int:
     for r in results:
         if r.get("case", "").startswith("访问凭据"):
             if not r.get("visible"):
-                print(f"✗ {r['case']}：未出现（可能因为会话里已有凭据）")
+                print(f"未出现 · {r['case']}（会话里可能已有凭据）")
                 continue
             if r.get("overflowsBottom"):
                 ok = False
-            print(f"✓ {r['case']}：{r.get('title')} · 输入框 {r.get('hasInput')} · 溢出 {r.get('overflowsBottom')}")
+            print(f"· {r['case']}：{r.get('title')} · 输入框 {r.get('hasInput')} · 溢出 {r.get('overflowsBottom')}")
             continue
         if not r.get("found"):
-            print(f"✗ {r.get('case')}：没找到对话框")
+            print(f"没找到 · {r.get('case')}")
             ok = False
             continue
         if r.get("overflowsBottom") or r.get("overflowsRight"):
             ok = False
         if r.get("nativeDialogOpen"):
             ok = False
-        print(f"✓ {r.get('case')}")
+        print(f"· {r.get('case')}")
         print(f"    标题：{r.get('title')}")
         print(f"    说明：{r.get('desc')[:60]}")
         print(f"    按钮：{r.get('buttons')}")

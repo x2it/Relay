@@ -10,7 +10,7 @@ import sys
 
 # 应用基础信息
 APP_NAME = "Relay"
-APP_VERSION = "3.17.4"
+APP_VERSION = "3.17.5"
 
 # ---------- 出品方身份（唯一来源：标题栏、顶栏署名、关于卡、Web 页脚都读这里） ----------
 BRAND_NAME = "知行工作室"
@@ -259,7 +259,9 @@ def _gh_mirrors(url):
 
 _GH = "https://raw.githubusercontent.com/"
 
-# 36 个内置开源数据源（A/B/D/E 四类，经 2026-12 实测剔除超时/404/零产出/极低产源）
+# 31 个内置开源数据源（A/B/D/E 四类）。2026-12 实测审计：
+# 可达性、产出量、单主机端口数三项都过筛才留；剔除 5 个低产源与 1 个扫描型源
+# （zloi-user HTTPS 一台主机 3963 个端口，收进来等于让客户端替人扫端口）。
 DEFAULT_SOURCES = [
     # ============== A 类：JSON/API 源 (1) ==============
     _src("proxy-list.download HTTP",
@@ -275,8 +277,6 @@ DEFAULT_SOURCES = [
          protocol="socks5", mirrors=_gh_mirrors(_GH + "TheSpeedX/PROXY-List/master/socks5.txt")),
     _src("github/ShiftyTR HTTP", _GH + "ShiftyTR/Proxy-List/master/http.txt",
          protocol="http", mirrors=_gh_mirrors(_GH + "ShiftyTR/Proxy-List/master/http.txt")),
-    _src("github/ShiftyTR HTTPS", _GH + "ShiftyTR/Proxy-List/master/https.txt",
-         protocol="https", mirrors=_gh_mirrors(_GH + "ShiftyTR/Proxy-List/master/https.txt")),
     _src("github/hookzof SOCKS5", _GH + "hookzof/socks5_list/master/proxy.txt",
          protocol="socks5", mirrors=_gh_mirrors(_GH + "hookzof/socks5_list/master/proxy.txt")),
     _src("github/clarketm", _GH + "clarketm/proxy-list/master/proxy-list-raw.txt",
@@ -289,10 +289,6 @@ DEFAULT_SOURCES = [
          protocol="socks5", mirrors=_gh_mirrors(_GH + "monosans/proxy-list/main/proxies/socks5.txt")),
     _src("github/prxchk HTTP", _GH + "prxchk/proxy-list/main/http.txt",
          protocol="http", mirrors=_gh_mirrors(_GH + "prxchk/proxy-list/main/http.txt")),
-    _src("github/prxchk SOCKS4", _GH + "prxchk/proxy-list/main/socks4.txt",
-         protocol="socks4", mirrors=_gh_mirrors(_GH + "prxchk/proxy-list/main/socks4.txt")),
-    _src("github/prxchk SOCKS5", _GH + "prxchk/proxy-list/main/socks5.txt",
-         protocol="socks5", mirrors=_gh_mirrors(_GH + "prxchk/proxy-list/main/socks5.txt")),
     _src("github/jetkai HTTP", _GH + "jetkai/proxy-list/main/online-proxies/txt/proxies-http.txt",
          protocol="http", mirrors=_gh_mirrors(_GH + "jetkai/proxy-list/main/online-proxies/txt/proxies-http.txt")),
     _src("github/jetkai SOCKS4", _GH + "jetkai/proxy-list/main/online-proxies/txt/proxies-socks4.txt",
@@ -303,8 +299,6 @@ DEFAULT_SOURCES = [
          protocol="http", mirrors=_gh_mirrors(_GH + "ALIILAPRO/Proxy/main/http.txt")),
     _src("github/zloi-user HTTP", _GH + "zloi-user/hideip.me/main/http.txt",
          protocol="http", mirrors=_gh_mirrors(_GH + "zloi-user/hideip.me/main/http.txt")),
-    _src("github/zloi-user HTTPS", _GH + "zloi-user/hideip.me/main/https.txt",
-         protocol="https", mirrors=_gh_mirrors(_GH + "zloi-user/hideip.me/main/https.txt")),
     _src("github/zloi-user SOCKS4", _GH + "zloi-user/hideip.me/main/socks4.txt",
          protocol="socks4", mirrors=_gh_mirrors(_GH + "zloi-user/hideip.me/main/socks4.txt")),
     _src("github/zloi-user SOCKS5", _GH + "zloi-user/hideip.me/main/socks5.txt",
@@ -313,8 +307,6 @@ DEFAULT_SOURCES = [
          protocol="https", mirrors=_gh_mirrors(_GH + "roosterkid/openproxylist/main/HTTPS_RAW.txt")),
     _src("github/vakhov HTTP", _GH + "vakhov/fresh-proxy-list/master/http.txt",
          protocol="http", mirrors=_gh_mirrors(_GH + "vakhov/fresh-proxy-list/master/http.txt")),
-    _src("github/vakhov SOCKS5", _GH + "vakhov/fresh-proxy-list/master/socks5.txt",
-         protocol="socks5", mirrors=_gh_mirrors(_GH + "vakhov/fresh-proxy-list/master/socks5.txt")),
 
     # ============== D 类：TXT/CSV 镜像池 (2) ==============
     _src("openproxylist.xyz HTTP", "https://openproxylist.xyz/http.txt",

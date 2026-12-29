@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from console.api import error_res, json_res
 from core import capabilities as caps
+from core import sourceguard
 from core import store as core_store
 
 # 动态取注册表：注册表是进程级的，测试里会换成全新的实例，别名会指向旧对象
@@ -20,6 +21,13 @@ def _registry():
 
 PARSERS = ("auto", "plain", "clash", "v2ray", "surge", "quantumult", "json")
 PROTOCOLS = ("http", "https", "socks4", "socks5", "vmess", "vless", "trojan", "ss", "ssr", "hysteria2", "tuic")
+
+
+def _state(s: dict) -> str:
+    try:
+        return sourceguard.source_state(s)
+    except Exception:  # noqa: BLE001
+        return "ok"
 
 
 def _payload(c) -> dict:
@@ -59,6 +67,11 @@ def _public(s: dict, idx: int) -> dict:
         "last_count": int(s.get("last_count") or 0),
         "last_error": s.get("last_error") or "",
         "last_fetched_at": s.get("last_fetched_at") or 0,
+        # 源还值不值得抓：正常 / 长期未更新 / 已停用（连续失败或结构异常）
+        "state": _state(s),
+        "state_label": sourceguard.STATE_LABELS.get(_state(s), "正常"),
+        "skipped": s.get("last_skipped") or "",
+        "err_streak": int(s.get("err_streak") or 0),
         "deletable": not core_store.is_default_source(s.get("url") or ""),
     }
 
@@ -101,7 +114,8 @@ def apply(ctx, config):
         st = core_store.source_stats(items)
         return json_res({"items": [_public(s, i) for i, s in enumerate(items)],
                          "total": st["total"], "enabled": st["enabled"],
-                         "ok": st["ok"], "err": st["err"], "untested": st["untested"],
+                         "ok": st["ok"], "err": st["err"], "suspect": st["suspect"],
+                         "untested": st["untested"],
                          "parsers": list(PARSERS), "protocols": list(PROTOCOLS)})
 
     def add_route(c):
@@ -181,6 +195,32 @@ def apply(ctx, config):
         _save(items)
         return json_res({"ok": True, "removed": gone.get("name"), "total": len(items)}, 200)
 
+    def reset_route(c):
+        """把某条源的失败计数与结构异常标记清掉，让它重新参与批量抓取。
+
+        清标记不等于「相信它」：下一次抓取仍然按同一套规则过筛，
+        结构异常会再次被标出来，失败也会从 1 重新数。
+        """
+        body = _payload(c)
+        items = _list()
+        indexes = body.get("index")
+        if isinstance(indexes, int):
+            indexes = [indexes]
+        if not isinstance(indexes, list) or not indexes:
+            return error_res("invalid_source", "缺少 index", status=400)
+        touched = 0
+        for idx in indexes:
+            if not isinstance(idx, int) or not (0 <= idx < len(items)):
+                return error_res("not_found", "没有这一条公开源", status=404)
+            items[idx].update({"err_streak": 0})
+            if items[idx].get("last_status") == "SUSPECT":
+                items[idx]["last_status"] = "N"
+                items[idx]["last_error"] = ""
+            touched += 1
+        _save(items)
+        return json_res({"ok": True, "reset": touched,
+                         "items": [_public(s, i) for i, s in enumerate(items)]}, 200)
+
     # ---------------- 能力（给 Agent / CLI / MCP 用） ----------------
     def cap_sources(args, c):
         items = _list()
@@ -198,6 +238,7 @@ def apply(ctx, config):
                 {"key": "enabled", "label": "启用"},
                 {"key": "ok", "label": "正常"},
                 {"key": "err", "label": "失败"},
+                {"key": "suspect", "label": "结构异常"},
                 {"key": "untested", "label": "未测"}]},
             {"type": "table", "source": "items", "columns": [
                 {"key": "name", "label": "名称"},
@@ -205,6 +246,8 @@ def apply(ctx, config):
                 {"key": "parser", "label": "解析器"},
                 {"key": "enabled", "label": "启用"},
                 {"key": "last_status", "label": "上次"},
+                {"key": "state_label", "label": "源状态"},
+                {"key": "skipped", "label": "剔除原因"},
                 {"key": "last_error", "label": "失败原因"},
                 {"key": "last_count", "label": "源内条数"}]}],
     ))
@@ -214,6 +257,7 @@ def apply(ctx, config):
     ctx.effect(lambda: router.add("PATCH", "/api/sources", update_route), lambda _=None: None)
     ctx.effect(lambda: router.add("POST", "/api/sources/toggle", toggle_route), lambda _=None: None)
     ctx.effect(lambda: router.add("DELETE", "/api/sources", remove_route), lambda _=None: None)
+    ctx.effect(lambda: router.add("POST", "/api/sources/reset", reset_route), lambda _=None: None)
 
 
 PLUGIN = {

@@ -43,5 +43,7 @@ def test_github_raw_sources_have_mirrors():
 
 
 def test_socks4_sources_present():
+    # SOCKS4 在公开池里本就稀少，2026-12 实测只剩三个能稳定产出（TheSpeedX /
+    # zloi-user / monosans）；凑数保留低产源只会让每次抓取多等一个超时。
     socks4 = [s for s in config.DEFAULT_SOURCES if s["protocol"] == "socks4"]
-    assert len(socks4) >= 5
+    assert len(socks4) >= 3

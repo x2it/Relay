@@ -27,7 +27,8 @@ def apply(ctx, config):
             def on_progress(done, total, name, count, ok):
                 tasks.update(task["id"], progress=done, total=total,
                              message=f"{name} · {count} 个" if ok else f"{name} · 失败")
-                tasks.log(task["id"], f"{'✓' if ok else '✗'} {name} {count}")
+                # 任务日志是文字流，不做符号装饰：成功写「完成」，失败写「失败」。
+                tasks.log(task["id"], f"{'完成' if ok else '失败'} · {name} · {count} 个")
             items = fetcher(sources(), on_progress=on_progress)
             added, dup = pool.add(items)
             tasks.update(task["id"], message=f"新增 {added} 个节点")

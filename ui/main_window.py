@@ -175,13 +175,14 @@ def _traffic_line(st: dict) -> str:
     direct = st.get("direct", 0)
     fail = st.get("fail", 0)
     internal = st.get("internal", 0)
-    # 总数用「已结案」的四项相加，而不是拿入口处就 +1 的 requests 去当分母：
-    # 请求进来时 requests 先加一、结案时才有归宿，那一瞬间两个数必然不等。
-    # 界面按结案数报，等式恒成立；还有几个正在处理就单列「进行中」。
+    # 总数用「已完成」的四项相加，而不是拿入口处就 +1 的 requests 去当分母：
+    # 请求进来时 requests 先加一、结束时才有归宿，那一瞬间两个数必然不等。
+    # 界面按完成数报，等式恒成立；还有几个正在处理就单列「进行中」。
+    # 「已结案」是法律/保险的用词，用在一台代理的请求计数上并不专业，统一改「已完成」。
     total = proxy + direct + fail + internal
     pending = max(0, int(st.get("requests", 0)) - total)
-    parts = [f"已结案 {total}", f"经代理 {proxy}", f"直连 {direct}", f"失败 {fail}"]
-    # 控制台与订阅接口的请求没出网，单列一项；四个数分区相加等于结案数。
+    parts = [f"已完成 {total}", f"经代理 {proxy}", f"直连 {direct}", f"失败 {fail}"]
+    # 控制台与订阅接口的请求没出网，单列一项；四个数分区相加等于完成数。
     # 早先把这道加法写进括号念给用户听（0+0+0+15+52=67），是自我解释式文案，
     # 用户读到的不是信息而是「它在替自己做算术」。等式留给诊断面板，界面只报数。
     if internal:
@@ -983,10 +984,8 @@ class MainWindow:
         self.tree.bind("<Leave>", lambda e: self._clear_hover())
 
         # 右键菜单
-        self.menu = tk.Menu(self.root, tearoff=0, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
-                            activebackground=theme.COLOR_PRIMARY, activeforeground=theme.COLOR_ON_PRIMARY,
-                            bd=0, relief="flat", font=(FONT_FAMILY, FONT_SIZE),
-                            borderwidth=0, selectcolor=theme.COLOR_PRIMARY)
+        # 配色一律交给 _style_menu：这里写死一套、换肤时再改另一套，是"同一个菜单两个色"的来源。
+        self.menu = tk.Menu(self.root, tearoff=0)
         # 「锁定此节点」= 让浏览器走这个 IP：真测隧道 + 立刻切内核，
         # 与旧菜单里那个只改指针的「设为当前出口」是同一条语义，所以合并成一个。
         self.menu.add_command(label="锁定", command=self._lock_selected)
@@ -2573,7 +2572,7 @@ class MainWindow:
 
         def post(line, tag=None): q.put((line, tag))
         def write(line, tag=None): post(line, tag)
-        def ok(t): post(f"  ✓ {t}", "pass")
+        def ok(t): post(f"  通过 · {t}", "pass")
         def bad(t): post(f"  ○ {t}", "fail")
         def w(t): post(f"  {t}", "warn")
 
@@ -2939,14 +2938,30 @@ class MainWindow:
         self._start_watchdog()
 
     def _open_console(self):
-        """在浏览器打开本地控制台（与代理共用端口，无需另开服务）。"""
+        """在浏览器打开本地控制台（与代理共用端口，无需另开服务）。
+
+        控制台不只是「代理的看板」：节点库、公开源、订阅、设置、诊断都在里面，
+        一个节点都没验证通过的时候它照样有价值。所以这里不再要求先有可用出口：
+        没有监听就把监听拉起来（只起本地端口，不接管系统代理、不改任何网络设置），
+        打开页面照常，页内自己显示「可用 0」。
+        """
         import webbrowser
-        if not self.server:
-            ui_notify.info("控制台", "先启动本地代理，控制台挂在同一端口上。")
+        running = bool(self.server and getattr(self.server, "_running", False))
+        if not running:
+            self._start_server()
+            running = bool(self.server and getattr(self.server, "_running", False))
+        if not running:
+            ui_notify.error("控制台", f"本地端口 {self.settings.get('local_port')} 没能监听，"
+                                     "可能是端口被占用，换一个端口再试。")
             return
         host = netinfo.connect_host(self.settings.get("local_host"), self.server.client_host())
         url = f"http://{host}:{self.server.port}/"
-        self.status.set("local", f"控制台 {url}")
+        alive = sum(1 for p in self.proxies if store.usable(p))
+        if alive:
+            self.status.set("local", f"控制台 {url}")
+        else:
+            self.status.set_dot(theme.COLOR_WARN)
+            self.status.set("local", f"控制台 {url} · 本地代理已监听，暂无可用出口")
         webbrowser.open(url)
 
     def _start_watchdog(self):
@@ -3314,18 +3329,24 @@ class MainWindow:
         threading.Thread(target=work, daemon=True, name="lock-node").start()
 
     def _style_menu(self, menu):
-        """把一个 tk.Menu 按当前主题上色。
+        """把一个 tk.Menu 按当前主题上色，全应用唯一口径。
 
         Windows 上 Tk 的弹出菜单如果不显式给色，会按系统外观画成白底深字，
         在暗色界面里突兀得像另一个程序。所有弹出菜单都从这里取色，
         换肤时也调它，不允许各处手写颜色。
+
+        悬停用「主色浅底 + 主色字」，不用整块高饱和主色铺满：后者在 1x 缩放下
+        是一大片亮块夹着深色字，中文笔画细，看上去像糊了一层（用户描述的"花屏"）。
+        浅底高亮与按钮、下拉框的悬停态是同一套，视觉上才是一家人。
         """
         try:
             menu.configure(bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
-                           activebackground=theme.COLOR_PRIMARY,
-                           activeforeground=theme.COLOR_ON_PRIMARY,
+                           activebackground=theme.COLOR_PRIMARY_SOFT,
+                           activeforeground=theme.COLOR_PRIMARY,
                            disabledforeground=theme.COLOR_TEXT_FAINT,
                            bd=0, relief="flat", borderwidth=0,
+                           activeborderwidth=0,
+                           selectcolor=theme.COLOR_CARD,
                            font=(FONT_FAMILY, FONT_SIZE))
         except Exception:
             pass

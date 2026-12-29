@@ -94,11 +94,9 @@ def action_states(*, busy: bool = False, fetching: bool = False,
     else:
         out["sys_proxy"] = (False, "先启动本地代理，系统代理才有指向的端口")
 
-    # 控制台：挂在本地代理同一端口上，端口没人听就没有可打开的东西
-    if server_running:
-        out["console"] = (True, "")
-    else:
-        out["console"] = (False, "先启动本地代理，控制台挂在同一个端口上")
+    # 控制台：常开。节点、设置、公开源、诊断都在里面，没出口时它同样有用；
+    # 点开时若监听还没起，_open_console 会把监听拉起来（不接管系统代理，不改网络）。
+    out["console"] = (True, "")
 
     # 恢复：只有真的被改过（接管了系统代理 / 本地代理在跑）才需要还原
     if system_proxy_on:

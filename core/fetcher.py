@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """代理抓取模块：并发抓取多源 + 失败重试 + 镜像回退 + 状态回显。"""
+import hashlib
 import re
 import time
 from typing import List, Dict, Callable, Optional
@@ -12,7 +13,7 @@ try:
 except Exception:
     pass
 
-from core import store
+from core import sourceguard, store
 from config import FETCH_TIMEOUT, FETCH_WORKERS, FETCH_RETRIES
 
 # 抓取限量：个别镜像池单源可产出上万条，若不设上限会挤占池子并拖慢后续验证。
@@ -210,8 +211,18 @@ def fetch_source(source: Dict) -> List[Dict]:
         # 否则界面上这个源永远显示「正常 · 0 条」，用户抓不到节点也不知道怪谁。
         _write_status(source, "ERR", 0, "解析 0 条")
         return []
-    _write_status(source, "OK", len(items))
-    return items
+    kept, reasons, counts = sourceguard.screen(items)
+    digest = hashlib.sha1(text.encode("utf-8", "ignore")).hexdigest()
+    if counts["fanout"]:
+        # 单主机上千个端口：这不是节点集合，是端口扫描的产物。整源不收，
+        # 并标成结构性异常，避免下次仍然把它几百条一起灌进池子。
+        _write_status(source, "SUSPECT", 0, "；".join(reasons), digest=digest)
+        return []
+    if not kept:
+        _write_status(source, "ERR", 0, "；".join(reasons) or "解析 0 条", digest=digest)
+        return []
+    _write_status(source, "OK", len(kept), skipped="；".join(reasons), digest=digest)
+    return kept
 
 
 def _err_text(exc) -> str:
@@ -233,12 +244,32 @@ def _err_text(exc) -> str:
     return "连不上"
 
 
-def _write_status(source: Dict, status: str, count: int, error: str = ""):
-    """回写单源抓取状态（供 UI 回显）。count 是源内解析条数（全局限量前）。"""
+def _write_status(source: Dict, status: str, count: int, error: str = "",
+                  skipped: str = "", digest: str = ""):
+    """回写单源抓取状态（供 UI 回显）。count 是源内解析条数（全局限量前）。
+
+    同时维护两件事，供 sourceguard 判定这个源还值不值得抓：
+    - 连续失败次数（成功清零）：超上限自动停用，不再每次白等一个超时；
+    - 内容指纹与「指纹上次变化的时间」：两周不变说明源已停更。
+    """
+    now = int(time.time())
+    ok = status in ("OK", "SUSPECT")
     source["last_status"] = status
     source["last_count"] = count
-    source["last_error"] = "" if status == "OK" else (error or "原因未知")
-    source["last_fetched_at"] = int(time.time())
+    source["last_error"] = "" if ok else (error or "原因未知")
+    source["last_skipped"] = skipped
+    source["last_fetched_at"] = now
+    if ok:
+        source["last_ok_at"] = now
+        source["err_streak"] = 0
+    else:
+        source["err_streak"] = int(source.get("err_streak") or 0) + 1
+    if digest:
+        if source.get("content_sha1") != digest:
+            source["content_sha1"] = digest
+            source["content_changed_at"] = now
+        elif not source.get("content_changed_at"):
+            source["content_changed_at"] = now
 
 
 def _dedup(items: List[Dict]) -> List[Dict]:
@@ -276,8 +307,21 @@ def fetch_all(sources: List[Dict],
     界面用它把「抓回 5 万条、池里 3000 条」讲清楚，而不是让两个数互相打架。
     """
     fetched: List[tuple] = []
-    # 过滤掉被禁用的源
-    active = [s for s in sources if s.get("enabled", True)]
+    # 过滤掉被禁用的源；连续失败到上限、或上次是结构异常的源也不参加批量抓取，
+    # 免得每次点「抓取」都白等一个超时。单个源手动重试仍然照跑（走 fetch_source），
+    # 成功一次就把失败计数清零，源自己回到正常。
+    active: List[Dict] = []
+    skipped_quarantined = 0
+    for s in sources:
+        if not s.get("enabled", True):
+            continue
+        try:
+            if sourceguard.source_state(s) == "quarantined":
+                skipped_quarantined += 1
+                continue
+        except Exception:
+            pass
+        active.append(s)
     # 进度分母叫 sources_total，别复用参数名 total：
     # 以前这里把形参 total（本次总量上限）覆盖成「源个数」，紧接着算 all_cap 时
     # 拿到的就是 36，于是「本次总量 3000」实际只留 36 条——真实抓到 5 万条、
@@ -334,5 +378,6 @@ def fetch_all(sources: List[Dict],
             "per_source": len(picked),
             "deduped": len(deduped),
             "kept": len(kept),
+            "skipped_quarantined": skipped_quarantined,
         })
     return kept

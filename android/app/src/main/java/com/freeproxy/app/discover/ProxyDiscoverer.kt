@@ -191,11 +191,12 @@ class ProxyDiscoverer(
         val results = outcomes.map { it.parsed }
         val okSources = outcomes.count { it.rawCount > 0 }
         val badSources = outcomes.size - okSources
-        val (all, truncated) = mergeResults(results, totalCap.coerceIn(1, MAX_TOTAL_HARD))
+        val (all, truncated, fanoutHosts) = mergeResults(results, totalCap.coerceIn(1, MAX_TOTAL_HARD))
         onProgress(Progress(total, total, buildString {
             append("解析完成：$okSources 家成功")
             if (badSources > 0) append("、$badSources 家失败（原因见公开源页）")
             append(" · 共 ${all.size} 个")
+            if (fanoutHosts > 0) append("、剔除单主机端口异常 $fanoutHosts 台")
             if (truncated > 0) append("（超出本次总量，已截断 $truncated 个）")
             append("，入库中…")
         }))
@@ -785,6 +786,9 @@ class ProxyDiscoverer(
         /** 单源限量：个别镜像池可返回上万条，避免单源独占名额、拖慢验证 */
         const val MAX_PER_SOURCE = 500
 
+        /** 单台主机在一次抓取里最多允许多少个端口，与桌面 core/sourceguard.py 同口径 */
+        const val MAX_PORTS_PER_HOST = 64
+
         val IP_PORT_REGEX = Pattern.compile("""^[^\s:]+:\d{1,5}$""").toRegex()
         val IPV4_LIKE: Pattern = Pattern.compile("""^\d{1,3}(?:\.\d{1,3}){3}$""")
 
@@ -795,18 +799,24 @@ class ProxyDiscoverer(
         internal fun mergeResults(
             results: List<List<ProxyInfo>>,
             limit: Int = MAX_DISCOVER_RESULTS,
-        ): Pair<List<ProxyInfo>, Int> {
-            val merged = results.asSequence().flatten()
+        ): Triple<List<ProxyInfo>, Int, Int> {
+            val deduped = results.asSequence().flatten()
                 .filter { it.host.isNotBlank() && it.port in 1..65535 }
+                .filter { !IpFilter.isBogon(it.host) }
                 .distinctBy { "${it.host.lowercase()}:${it.port}" }
                 .toList()
-            if (merged.size <= limit) return merged to 0
+            // 单主机端口爆炸：一台机器几十上百个「节点」只可能是扫描产物，
+            // 照单全收等于让客户端替人扫端口。整台剔除，不做「留前 N 个」。
+            val perHost = deduped.groupingBy { it.host.lowercase() }.eachCount()
+            val noisy = perHost.filterValues { it > MAX_PORTS_PER_HOST }.keys
+            val merged = if (noisy.isEmpty()) deduped else deduped.filterNot { it.host.lowercase() in noisy }
+            if (merged.size <= limit) return Triple(merged, 0, noisy.size)
             val ranked = merged.sortedWith(
                 compareByDescending<ProxyInfo> { it.type.isEncryptedNode }
                     .thenByDescending { it.workCount > 0 || it.latencyMs != null }
                     .thenByDescending { it.source?.contains("sub", true) == true }
             )
-            return ranked.take(limit) to (merged.size - limit)
+            return Triple(ranked.take(limit), merged.size - limit, noisy.size)
         }
     }
 }

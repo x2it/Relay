@@ -193,25 +193,30 @@ def _merge_default_sources(items: List[Dict]) -> List[Dict]:
 
 
 def source_stats(items: List[Dict]) -> Dict[str, int]:
-    """公开源四态统计：正常 / 失败 / 未测 三档相加恒等于总数。
+    """公开源四态统计：正常 / 失败 / 结构异常 / 未测 四档相加恒等于总数。
 
     桌面「公开源管理」、Web 控制台、Agent 能力卡都从这里取数，避免三处各算一遍
     之后互相打脸（历史问题是只报正常与失败，两个数加起来比总数少）。
     """
-    ok = err = 0
+    ok = err = suspect = 0
     for s in items:
         st = s.get("last_status") or "N"
         if st == "OK":
             ok += 1
         elif st == "ERR":
             err += 1
+        elif st == "SUSPECT":
+            suspect += 1
     total = len(items)
     return {
         "total": total,
         "enabled": sum(1 for s in items if s.get("enabled", True)),
         "ok": ok,
         "err": err,
-        "untested": total - ok - err,
+        # 结构异常（如单主机上千个端口）：源通了，但内容不该进池子。
+        # 与「失败」分开报，否则用户会去重试一个永远不该要的源。
+        "suspect": suspect,
+        "untested": total - ok - err - suspect,
     }
 
 

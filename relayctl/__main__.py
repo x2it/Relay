@@ -300,7 +300,8 @@ def _doctor_out(checks, args):
                          ensure_ascii=False, indent=2))
     else:
         for ok, name, detail in checks:
-            print(f"{c('✓', _OK) if ok else c('×', _BAD)} {name:<12} {c(detail, _DIM)}")
+            # 终端里也只用文字：通过 / 失败，两字对齐比符号更稳（等宽字体下符号会偏）
+            print(f"{c('通过', _OK) if ok else c('失败', _BAD)} {name:<12} {c(detail, _DIM)}")
     return 0 if all(o for o, _, _ in checks) else 1
 
 

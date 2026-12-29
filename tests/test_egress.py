@@ -281,16 +281,16 @@ def test_no_hardcoded_listen_addr_in_diagnostic():
 
 
 def test_result_marks_share_one_vocabulary_across_surfaces():
-    """成/败标记四端必须同一套语义：通过 check/✓、未通过 dot-bad/○，不许一端一个样。
+    """成/败标记四端必须同一套语义：通过 check／文字，未通过 dot-bad/○。
 
-    桌面端输出到文本流，用字符 ✓/○；Web/Android 是图形界面，用同一语义的
-    矢量图标（assets/icons/check.svg 与 dot-bad.svg）。两者的对应关系由
-    本测试守住：Web 里通过必须映射到 check，未通过必须映射到 dot-bad。
+    桌面自检是文本流：通过写「通过 · …」，未通过用状态点 ○（与状态列同一个字）。
+    不再用 ✓ —— 对勾在中文等宽行里比汉字小一号、还容易被读成「已勾选」；
+    Web/Android 是图形界面，用同一语义的矢量图标（check.svg / dot-bad.svg）。
     """
     from pathlib import Path
     ui = Path("ui/main_window.py").read_text(encoding="utf-8")
     web = Path("console/web/app.js").read_text(encoding="utf-8")
-    assert 'post(f"  ✓ {t}", "pass")' in ui
+    assert 'post(f"  通过 · {t}", "pass")' in ui
     assert 'post(f"  ○ {t}", "fail")' in ui
     # Web：出口自检的成败标记必须是 check / dot-bad 这一对
     assert "icon(i.ok ? 'check' : 'dot-bad'" in web, \

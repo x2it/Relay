@@ -94,16 +94,16 @@ def main() -> int:
 
     if args.do_import or total == 0:
         if not os.path.isfile(args.path):
-            print(f"  ✗ 找不到订阅文件：{args.path}")
+            print(f"  找不到订阅文件：{args.path}")
             print("    请把自己的订阅文件放到该路径，或用 --path 指定。")
             return 2
         print(f"\n  从 {args.path} 导入真实订阅……")
         added = import_from(args.path)
         print()
         show_pool()
-        print(f"\n  ✓ 已导入 {added} 个真实节点")
+        print(f"\n  已导入 {added} 个真实节点")
     else:
-        print(f"\n  ✓ 节点池已有 {total} 个真实节点，无需重新导入")
+        print(f"\n  节点池已有 {total} 个真实节点，无需重新导入")
 
     print("\n  下一步：python3 cloud_serve.py  （或 python3 main.py 启动桌面端）")
     return 0

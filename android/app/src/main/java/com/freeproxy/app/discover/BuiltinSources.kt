@@ -36,7 +36,7 @@ private fun ghMirrors(url: String): List<String> {
 }
 
 /**
- * 内置的公开免费代理源（36 个，与桌面端 config.DEFAULT_SOURCES 一一对应）。
+ * 内置的公开免费代理源（31 个，与桌面端 config.DEFAULT_SOURCES 一一对应）。
  * 2026-12 实测审计后已剔除超时/404/零产出/极低产源，避免无效等待与池子膨胀。
  * A: JSON/API 原生源
  * B: GitHub RAW（HTTP/HTTPS/SOCKS4/SOCKS5）
@@ -84,26 +84,21 @@ object BuiltinSources {
         add(ghPlain("github/TheSpeedX SOCKS4", "TheSpeedX/PROXY-List/master/socks4.txt", ProxyType.SOCKS4))
         add(ghPlain("github/TheSpeedX SOCKS5", "TheSpeedX/PROXY-List/master/socks5.txt", ProxyType.SOCKS5))
         add(ghPlain("github/ShiftyTR HTTP", "ShiftyTR/Proxy-List/master/http.txt", ProxyType.HTTP))
-        add(ghPlain("github/ShiftyTR HTTPS", "ShiftyTR/Proxy-List/master/https.txt", ProxyType.HTTPS))
         add(ghPlain("github/hookzof SOCKS5", "hookzof/socks5_list/master/proxy.txt", ProxyType.SOCKS5))
         add(ghPlain("github/clarketm", "clarketm/proxy-list/master/proxy-list-raw.txt", ProxyType.HTTP))
         add(ghPlain("github/monosans HTTP", "monosans/proxy-list/main/proxies/http.txt", ProxyType.HTTP))
         add(ghPlain("github/monosans SOCKS4", "monosans/proxy-list/main/proxies/socks4.txt", ProxyType.SOCKS4))
         add(ghPlain("github/monosans SOCKS5", "monosans/proxy-list/main/proxies/socks5.txt", ProxyType.SOCKS5))
         add(ghPlain("github/prxchk HTTP", "prxchk/proxy-list/main/http.txt", ProxyType.HTTP))
-        add(ghPlain("github/prxchk SOCKS4", "prxchk/proxy-list/main/socks4.txt", ProxyType.SOCKS4))
-        add(ghPlain("github/prxchk SOCKS5", "prxchk/proxy-list/main/socks5.txt", ProxyType.SOCKS5))
         add(ghPlain("github/jetkai HTTP", "jetkai/proxy-list/main/online-proxies/txt/proxies-http.txt", ProxyType.HTTP))
         add(ghPlain("github/jetkai SOCKS4", "jetkai/proxy-list/main/online-proxies/txt/proxies-socks4.txt", ProxyType.SOCKS4))
         add(ghPlain("github/jetkai SOCKS5", "jetkai/proxy-list/main/online-proxies/txt/proxies-socks5.txt", ProxyType.SOCKS5))
         add(ghPlain("github/ALIILAPRO HTTP", "ALIILAPRO/Proxy/main/http.txt", ProxyType.HTTP))
         add(ghPlain("github/zloi-user HTTP", "zloi-user/hideip.me/main/http.txt", ProxyType.HTTP))
-        add(ghPlain("github/zloi-user HTTPS", "zloi-user/hideip.me/main/https.txt", ProxyType.HTTPS))
         add(ghPlain("github/zloi-user SOCKS4", "zloi-user/hideip.me/main/socks4.txt", ProxyType.SOCKS4))
         add(ghPlain("github/zloi-user SOCKS5", "zloi-user/hideip.me/main/socks5.txt", ProxyType.SOCKS5))
         add(ghPlain("github/roosterkid HTTPS", "roosterkid/openproxylist/main/HTTPS_RAW.txt", ProxyType.HTTPS))
         add(ghPlain("github/vakhov HTTP", "vakhov/fresh-proxy-list/master/http.txt", ProxyType.HTTP))
-        add(ghPlain("github/vakhov SOCKS5", "vakhov/fresh-proxy-list/master/socks5.txt", ProxyType.SOCKS5))
 
         // ============== D 类：TXT/CSV 镜像池 (2) ==============
         add(

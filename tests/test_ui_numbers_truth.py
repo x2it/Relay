@@ -69,14 +69,14 @@ def test_tk_callback_message_has_no_class_name():
 def test_traffic_line_reports_numbers_without_arithmetic():
     st = {"requests": 67, "proxy": 0, "direct": 0, "fail": 15, "internal": 52}
     line = _traffic_line(st)
-    assert line == "已结案 67 · 经代理 0 · 直连 0 · 失败 15 · 本机控制台 52"
+    assert line == "已完成 67 · 经代理 0 · 直连 0 · 失败 15 · 本机控制台 52"
     assert "=" not in line and "（" not in line and "+" not in line
 
 
 def test_traffic_line_marks_pending_and_omits_empty_console():
     st = {"requests": 10, "proxy": 5, "direct": 1, "fail": 3, "internal": 0}
     line = _traffic_line(st)
-    assert line == "已结案 9 · 经代理 5 · 直连 1 · 失败 3 · 进行中 1"
+    assert line == "已完成 9 · 经代理 5 · 直连 1 · 失败 3 · 进行中 1"
     assert "本机控制台" not in line
 
 

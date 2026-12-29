@@ -37,7 +37,7 @@ class DiscoverMergeTest {
                 proxy("1.1.1.1", 8080), // 跨源重复
             ),
         )
-        val (merged, truncated) = ProxyDiscoverer.mergeResults(results)
+        val (merged, truncated, _) = ProxyDiscoverer.mergeResults(results)
         assertEquals(0, truncated)
         assertEquals(2, merged.size)
         assertEquals(setOf("1.1.1.1:8080", "1.1.1.1:8081"), merged.map { "${it.host}:${it.port}" }.toSet())
@@ -52,7 +52,7 @@ class DiscoverMergeTest {
                 proxy("verified.example", 8080, workCount = 3),
             ),
         )
-        val (merged, truncated) = ProxyDiscoverer.mergeResults(results, limit = 3)
+        val (merged, truncated, _) = ProxyDiscoverer.mergeResults(results, limit = 3)
         assertEquals(9, truncated)
         assertEquals(3, merged.size)
         assertTrue("加密节点必须优先保留", merged.any { it.host == "subscribed.example" })
@@ -61,14 +61,29 @@ class DiscoverMergeTest {
 
     @Test
     fun emptyAndExactLimit() {
-        val (empty, cut0) = ProxyDiscoverer.mergeResults(emptyList())
+        val (empty, cut0, _) = ProxyDiscoverer.mergeResults(emptyList())
         assertEquals(0, empty.size)
         assertEquals(0, cut0)
 
         val items = (1..5).map { proxy("h$it.example") }
-        val (exact, cut1) = ProxyDiscoverer.mergeResults(listOf(items), limit = 5)
+        val (exact, cut1, _) = ProxyDiscoverer.mergeResults(listOf(items), limit = 5)
         assertEquals(5, exact.size)
         assertEquals(0, cut1)
+    }
+
+    @Test
+    fun dropsReservedAndPortScanHosts() {
+        val results = listOf(
+            listOf(
+                proxy("192.168.1.9", 8080),              // 保留地址，抓回来等于扫内网
+                proxy("10.0.0.5", 3128),
+                proxy("1.1.1.1", 8080),
+            ),
+            (1..(ProxyDiscoverer.MAX_PORTS_PER_HOST + 1)).map { proxy("9.9.9.9", 8000 + it) },
+        )
+        val (merged, _, fanout) = ProxyDiscoverer.mergeResults(results)
+        assertEquals(setOf("1.1.1.1:8080"), merged.map { "${it.host}:${it.port}" }.toSet())
+        assertEquals(1, fanout)
     }
 
     @Test

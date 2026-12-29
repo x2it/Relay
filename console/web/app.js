@@ -783,11 +783,16 @@ async function loadSources() {
     const items = d.items || [];
     box.innerHTML = items.length ? items.map(s => srcRow({
       on: s.enabled !== false,
-      bad: !!(s.last_status && s.last_status !== 'N' && s.last_status !== 'OK'),
+      /* 结构异常与失败分开：一个是源通了但内容不该要，一个是拿不到 */
+      bad: s.state === 'quarantined' || s.last_status === 'ERR' || s.last_status === 'SUSPECT',
       name: s.name || s.url,
-      meta: [s.protocol, s.parser, s.last_count ? `${s.last_count} 条` : '未抓取']
+      meta: [s.state_label || '', s.protocol, s.parser,
+             s.last_count ? `${s.last_count} 条` : '未抓取',
+             s.skipped || '', s.last_error || '']
         .filter(Boolean).join(' · '),
       actions: `<button class="btn ghost sm" data-src-toggle="${s.index}">${s.enabled ? '停用' : '启用'}</button>
+                ${s.state === 'quarantined' || s.last_status === 'SUSPECT'
+                  ? `<button class="btn ghost sm" data-src-reset="${s.index}">重试</button>` : ''}
                 <button class="btn ghost sm" data-src-edit="${s.index}">编辑</button>
                 <button class="btn ghost sm" data-src-del="${s.index}">删除</button>`,
     })).join('') : '<div class="src-empty">没有公开源，点右上角「添加」</div>';
@@ -888,6 +893,11 @@ function bindSourceActions() {
     });
     if (t.dataset.srcToggle) return run(async () => {
       await api('/ui/api/sources/toggle', { method: 'POST', body: { index: Number(t.dataset.srcToggle) } });
+      await loadSources();
+    });
+    if (t.dataset.srcReset) return run(async () => {
+      await api('/ui/api/sources/reset', { method: 'POST', body: { index: Number(t.dataset.srcReset) } });
+      toast('已恢复参与抓取', 'ok');
       await loadSources();
     });
     if (t.dataset.srcEdit) return run(async () => {

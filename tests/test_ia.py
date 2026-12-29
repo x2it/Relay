@@ -68,8 +68,12 @@ def test_fields_do_not_cross_domains():
 
 
 def test_glyph_policy():
-    """界面源码里只允许 5 类角色字符，其余符号一律算缺陷。"""
-    allowed = set("●○✓›‹▾↑↓·©")
+    """界面源码里只允许 5 类角色字符，其余符号一律算缺陷。
+
+    ✓ 不在其中：桌面自检写「通过 · …」文字，图形端的对勾是图标（SVG），
+    两者都不需要在字符串里出现这个字符。
+    """
+    allowed = set("●○›‹▾↑↓·©")
     bad = []
     for name in os.listdir(UI):
         if not name.endswith(".py"):

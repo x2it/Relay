@@ -38,8 +38,8 @@
 
 | 目标 | 平台 | 源码位置 | 版本 |
 |------|------|----------|------|
-| Relay Desktop | Windows 桌面 | 根目录（`main.py`） | v3.17.4 |
-| Relay Android | Android | `android/` | v3.17.4（versionCode 97） |
+| Relay Desktop | Windows 桌面 | 根目录（`main.py`） | v3.17.5 |
+| Relay Android | Android | `android/` | v3.17.5（versionCode 98） |
 | Relay Console | Web 控制台 / HTTP API / CLI / MCP | `console/`、`relayctl/` | 与桌面端同一版本号 |
 
 安装包见上节「下载」；逐版改动见 [`CHANGELOG.md`](CHANGELOG.md)。
@@ -101,7 +101,7 @@ python main.py
 
 ### 功能
 
-- **代理抓取**：内置 36 个公开源（27 个明文列表 + 9 个订阅源），其中 32 个带 GitHub 镜像回退，抓取状态实时回显
+- **代理抓取**：内置 31 个公开源（22 个明文列表 + 9 个订阅源），其中 27 个带 GitHub 镜像回退；抓取后按地址与端口卫生规则过筛，抓取状态实时回显
 - **协议转发**：HTTP / HTTPS / SOCKS4 / SOCKS4a / SOCKS5，以及 SS / VMess / VLESS / Trojan（经外接内核）
 - **订阅解析**：Base64 整体解码、逐行分享链接（`ss://` `vmess://` `vless://` `trojan://`）、Clash / sing-box 配置
 - **节点验证**：TCP 连通、CONNECT 隧道、TLS 证书校验、测速；判定「可用」需在隧道内读到目标站 TLS 响应
@@ -158,7 +158,7 @@ python -m console --port 8765       # 独立起控制台，读本地数据目录
 
 ### 最近三版
 
-当前桌面版 **v3.17.4**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前桌面版 **v3.17.5**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 | 版本 | 主要变化 |
 |---|---|
@@ -217,7 +217,7 @@ Python 3.10+ / tkinter / requests / beautifulsoup4 / cryptography / PyInstaller
 
 Kotlin + Compose。抓取、验证、一键连接 VPN；加密节点经 libbox 内核转发。
 
-- **代理抓取**：内置 36 个公开源（与桌面同一份配置），自动去重
+- **代理抓取**：内置 31 个公开源（与桌面同一份配置），自动去重并按同一套卫生规则过筛
 - **分层验证**：TCP 连通、HTTP、HTTPS 站点标记，跳过有效期内已测节点，并发数可调
 - **一键连接**：明文节点走内建 VPN 隧道，加密节点经 sing-box（libbox）转发
 - **流量统计**：实时速度与累计流量

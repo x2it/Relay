@@ -21,6 +21,25 @@ def _entry(parent, **kw):
     return RelayEntry(parent, **kw)
 
 
+def fit_window(win, width: int, height: int, pad: int = 72):
+    """按内容算对话框实际需要多大，再夹到屏幕内。
+
+    固定 geometry("520x520") 是「按钮被裁掉」这类问题的唯一根因：
+    Windows 125% / 150% 缩放下，同样的字符串换行更多、行高更大，
+    写在代码里的像素高度就不够了，最底下的「导入 / 取消」正好落在可视区之外。
+
+    做法：先让 Tk 把内容排完（update_idletasks），取 reqwidth/reqheight 与设计值
+    的较大者，再夹到屏幕的 90%，最后用结果设置窗口。内容比设计值大就长高，
+    比设计值小就保持设计尺寸，不会变成一条窄缝。
+    """
+    win.update_idletasks()
+    need_w = max(int(width), int(win.winfo_reqwidth()))
+    need_h = max(int(height), int(win.winfo_reqheight()))
+    sw = win.winfo_screenwidth() or 1920
+    sh = win.winfo_screenheight() or 1080
+    win.geometry(f"{min(need_w, sw - pad)}x{min(need_h, sh - pad)}")
+
+
 class _PrefsDialog(tk.Toplevel):
     """配置域对话框基类：**一个对话框只承载一个功能域**。
 
@@ -69,8 +88,8 @@ class _PrefsDialog(tk.Toplevel):
         RoundedButton(btns, "保存", command=self._save).pack(side="right")
         RoundedButton(btns, "取消", command=self._cancel, kind="ghost").pack(side="right", padx=(0, 8))
 
-        self.geometry(self.SIZE)
-        self.update_idletasks()
+        w, _, h = self.SIZE.partition("x")
+        fit_window(self, int(w), int(h or 380))
         self.geometry(f"+{master.winfo_rootx() + 80}+{master.winfo_rooty() + 80}")
 
     # ---------- 子类实现 ----------
@@ -379,7 +398,7 @@ class SourcesDialog(tk.Toplevel):
         RoundedButton(btns, "取消", command=self._cancel, kind="ghost").pack(side="right", padx=(8, 0))
         RoundedButton(btns, "保存", command=self._save).pack(side="right")
 
-        self.geometry("1120x660")
+        fit_window(self, 1120, 660)
         self.update_idletasks()
         self.geometry(f"+{master.winfo_rootx()+40}+{master.winfo_rooty()+40}")
 
@@ -390,6 +409,8 @@ class SourcesDialog(tk.Toplevel):
             return "●", theme.COLOR_GOOD
         if st == "ERR":
             return "○", theme.COLOR_BAD
+        if st == "SUSPECT":
+            return "○", theme.COLOR_WARN
         return "-", theme.COLOR_TEXT_FAINT
 
     def _render(self):
@@ -403,8 +424,12 @@ class SourcesDialog(tk.Toplevel):
             status = s.get("last_status", "N")
             if status == "ERR":
                 status_txt = "○ 失败 · " + (s.get("last_error") or "原因未知")
+            elif status == "SUSPECT":
+                status_txt = "○ 结构异常 · " + (s.get("last_error") or "原因未知")
             elif status == "OK":
                 status_txt = "● 正常"
+                if s.get("last_skipped"):
+                    status_txt += " · 剔除 " + str(s["last_skipped"])
             else:
                 status_txt = "- 未测"
             n = int(s.get("last_count") or 0)
@@ -642,7 +667,7 @@ class EditSourceDialog(tk.Toplevel):
         RoundedButton(btns, "取消", command=self.destroy, kind="ghost").pack(side="right", padx=(8, 0))
         RoundedButton(btns, "保存", command=self._save).pack(side="right")
 
-        self.geometry("600x520")
+        fit_window(self, 600, 520)
         self.update_idletasks()
         self.geometry(f"+{master.winfo_rootx()+80}+{master.winfo_rooty()+40}")
 
@@ -705,7 +730,7 @@ class RulesDialog(tk.Toplevel):
         RoundedButton(btns, "取消", command=self._cancel, kind="ghost").pack(side="right", padx=(8, 0))
         RoundedButton(btns, "保存", command=self._save).pack(side="right")
 
-        self.geometry("720x460")
+        fit_window(self, 720, 460)
         self.update_idletasks()
         self.geometry(f"+{master.winfo_rootx()+60}+{master.winfo_rooty()+60}")
 
@@ -812,7 +837,7 @@ class FeedEditDialog(tk.Toplevel):
         btns.pack(fill="x", pady=(16, 0))
         RoundedButton(btns, "取消", command=self.destroy, kind="ghost").pack(side="right", padx=(8, 0))
         RoundedButton(btns, "保存", command=self._save).pack(side="right")
-        self.geometry("560x300")
+        fit_window(self, 560, 300)
         self.update_idletasks()
         self.geometry(f"+{master.winfo_rootx()+80}+{master.winfo_rooty()+70}")
 
@@ -1139,7 +1164,7 @@ class ShareDialog(tk.Toplevel):
         RoundedButton(btns, "换一把钥匙", command=self._rotate, kind="soft").pack(side="left")
         RoundedButton(btns, "关闭", command=self.destroy, kind="ghost").pack(side="right")
 
-        self.geometry("580x640")
+        fit_window(self, 580, 640)
         self.update_idletasks()
         self.geometry(f"+{master.winfo_rootx() + 90}+{master.winfo_rooty() + 80}")
         self._refresh()
@@ -1293,7 +1318,7 @@ class SubscriptionDialog(tk.Toplevel):
         RoundedButton(btns, "取消", command=self._cancel, kind="ghost").pack(side="right", padx=(8, 0))
         RoundedButton(btns, "导入", command=self._save).pack(side="right")
 
-        self.geometry("520x520")
+        fit_window(self, 520, 520)
         self.update_idletasks()
         self.geometry(f"+{master.winfo_rootx()+80}+{master.winfo_rooty()+60}")
 
@@ -1405,7 +1430,7 @@ class ShortcutDialog(tk.Toplevel):
         self._render()
         # 高度按内容算：标题 50 + 列表(7 行) 250 + 表单 40 + 操作 40 + 提示 30 + 底部 40。
         # 之前给 470，「保存 / 取消」整行落在可视区之外，等于存不了盘。
-        self.geometry("700x560")
+        fit_window(self, 700, 560)
         self.update_idletasks()
         self.geometry(f"+{master.winfo_rootx() + 120}+{master.winfo_rooty() + 90}")
 
@@ -1600,7 +1625,7 @@ class HelpDialog(tk.Toplevel):
         tk.Label(btns, text=tip, bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE - 1)).pack(side="left")
 
-        self.geometry("640x600")
+        fit_window(self, 640, 600)
         self.update_idletasks()
         self.geometry(f"+{master.winfo_rootx() + 60}+{master.winfo_rooty() + 40}")
 
