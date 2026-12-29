@@ -18,7 +18,8 @@ class TailFileTest {
     @Test
     fun tailKeepsTheEndNotTheStart() {
         val f = tmpFile()
-        val head = "旧 ".repeat(20_000)
+        // 头部必须是完整行：尾读从窗口起点下一行开始，半行属于「不完整」会被丢掉
+        val head = ("旧记录一行\n").repeat(8_000)
         val tail = "新的一行\n"
         f.writeText(head + tail, Charsets.UTF_8)
         val got = TailFile.readTail(f, 1024)
