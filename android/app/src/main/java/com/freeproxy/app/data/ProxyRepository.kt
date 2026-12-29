@@ -122,7 +122,9 @@ class ProxyRepository(ctx: Context) {
 
     suspend fun updateResult(id: Long, ok: Boolean, latencyMs: Long? = null, kbps: Long? = null) {
         val p = dao.getById(id) ?: return
-        val level = if (latencyMs != null) SpeedLevel.fromLatency(latencyMs) else p.speedLevel
+        // 速度级别只由实测下载速度决定；延迟不再兼任速度（见 SpeedLevel 注释）。
+        // 本次没测速就沿用库里已测到的速度重算，绝不让旧档位继续冒充现在的速度。
+        val level = SpeedLevel.fromKbps(kbps ?: p.downloadKbps)
         dao.update(
             p.copy(
                 // 失败就清掉旧延迟：留着上一次的「90ms · 快」会让用户以为节点还活着，

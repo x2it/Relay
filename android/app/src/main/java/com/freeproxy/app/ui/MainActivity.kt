@@ -348,6 +348,7 @@ class MainActivity : ComponentActivity() {
                                 onSelfTest = { showSelfTest = true },
                                 onTestPending = { listVm.testCurrentFiltered("pending") },
                                 onTestFiltered = { listVm.testCurrentFiltered("filtered") },
+                                onRefresh = { listVm.refreshFromPull() },
                                 onTestCurrent = { listVm.testCurrentFiltered("all") },
                                 onTestFailed = { listVm.testCurrentFiltered("failed") },
                                 onClearBad = { listVm.clearBad() },

@@ -191,7 +191,9 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                     val full = all.asSequence()
                         .filter { ft == null || it.type == ft }
                         .filter { fa == null || it.anonymity == fa }
-                        .filter { fs == null || it.speedLevel == fs }
+                        // 速度档位按实测下载速度现算：库里旧行可能存着由延迟推导的旧档位，
+                        // 直接比枚举会让「快」筛出一批并不快的节点
+                        .filter { fs == null || SpeedLevel.fromKbps(it.downloadKbps) == fs }
                         .filter { p ->
                             q.isBlank() ||
                                 p.host.contains(q, true) ||
@@ -730,8 +732,23 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
     //   failed   验过但不行的，取全库：它们本来就被筛选排除在外，按筛选取会一个都测不到
     // 都取「命中集合的全部」而不是 state.items：那只是当前页。
     // ========================================================================
-    fun testCurrentFiltered(scope: String = SCOPE_ALL) =
-        launchTask(
+    /**
+     * 下拉刷新：重测当前筛选命中的节点，等同于菜单里的「重测当前列表」。
+     *
+     * 已有任务在跑时直接返回 false —— 下拉不能把两个验证任务叠在一起，
+     * 叠加的结果是同一批节点被两条协程同时测，延迟与成功次数被写两遍。
+     */
+    fun refreshFromPull(): Boolean {
+        if (isBusy()) {
+            progressText.value = "已有任务在跑：${progressText.value ?: "进行中"}，不叠加"
+            return false
+        }
+        progressText.value = "下拉刷新：重测当前列表"
+        testCurrentFiltered(SCOPE_FILTERED)
+        return true
+    }
+
+    fun testCurrentFiltered(scope: String = SCOPE_ALL) =        launchTask(
             when (scope) {
                 SCOPE_PENDING -> "验证待测"
                 SCOPE_FILTERED -> "重测当前列表"

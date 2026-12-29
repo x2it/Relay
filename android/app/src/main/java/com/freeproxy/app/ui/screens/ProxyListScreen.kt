@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,6 +39,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -66,6 +70,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.freeproxy.app.R
 import com.freeproxy.app.data.model.AnonymityLevel
+import com.freeproxy.app.data.model.FailText
 import com.freeproxy.app.data.model.ProxyInfo
 import com.freeproxy.app.data.model.ProxyType
 import com.freeproxy.app.data.model.SpeedLevel
@@ -161,6 +167,7 @@ fun ProxyListScreen(
     onTestPending: () -> Unit,
     onTestFiltered: () -> Unit,
     onTestCurrent: () -> Unit,
+    onRefresh: () -> Unit,
     onTestFailed: () -> Unit,
     onClearBad: () -> Unit,
     onDeleteDupes: () -> Unit,
@@ -172,6 +179,7 @@ fun ProxyListScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val ptrState = rememberPullToRefreshState()
     var showCountryDialog by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showFilters by remember { mutableStateOf(false) }
@@ -364,7 +372,18 @@ fun ProxyListScreen(
                 EmptyHint(onDiscover)
             } else {
                 // 外框只负责挂常显滚动指示条：几千条代理时用户必须看得见进度
-                Box(Modifier.fillMaxSize()) {
+                // 下拉刷新：手一拉就重测当前筛选命中的节点，等价于菜单里的「重测当前列表」，
+                // 但不用先找到菜单。跑着任务时 state.busy 为真，圆环保持转、下拉不叠加任务。
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .pullToRefresh(
+                            isRefreshing = state.busy,
+                            state = ptrState,
+                            enabled = !state.busy,
+                            onRefresh = onRefresh,
+                        )
+                ) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -455,7 +474,7 @@ fun ProxyListScreen(
                                             append("筛选后 ${state.total} 条（库内 ${state.dbCount} 条）")
                                         }
                                         append(" · 其中可用 ${state.usable}")
-                                        if (state.httpOnly > 0) append(" · 仅HTTP ${state.httpOnly}")
+                                        if (state.httpOnly > 0) append(" · 仅 HTTP 明文 ${state.httpOnly}")
                                         // 达标依赖当前够用标准，属于屏幕内口径，放在筛选结果旁边才不会被误读成全库
                                         if (state.qualified > 0) append(" · 达标 ${state.qualified}")
                                         // 证书异常单列：这些节点隧道是通的，但浏览器会拦，既不算可用也不算仅 HTTP
@@ -476,6 +495,11 @@ fun ProxyListScreen(
                     }
                 }
                 RelayScrollHint(state = listState, modifier = Modifier.align(Alignment.CenterEnd))
+                // 下拉刷新的圆环：只有真的在跑任务时才转，松开手指任务没起来就不会留一个假进度
+                PullToRefreshContainer(
+                    state = ptrState,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
                 }
             }
         }
@@ -497,15 +521,27 @@ fun ProxyListScreen(
             Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 2.dp)) {
                     Text(
-                        target.display(),
+                        target.displayTitle(),
                         color = OnSurface,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    // 地址仍要给人看：标题被规范化之后，host:port 不能丢
+                    if (!target.nodeName.isNullOrBlank()) {
+                        Text(
+                            target.display(),
+                            color = OnSurfaceDim,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
                     val facts = buildList {
                         target.latencyMs?.let { add("延迟 ${it}ms") }
+                        target.speedText()?.let { add("速度 $it") }
                         if (target.workCount + target.failCount > 0) {
                             add("成功 ${target.workCount} · 失败 ${target.failCount}")
                         }
@@ -930,8 +966,13 @@ private fun SpeedChip(speed: SpeedLevel?, onSpeed: (SpeedLevel?) -> Unit) {
         )
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(text = { Text("全部") }, onClick = { expanded = false; onSpeed(null) })
-            SpeedLevel.values().forEach { s ->
-                DropdownMenuItem(text = { Text(s.label) }, onClick = { expanded = false; onSpeed(s) })
+            // 档位后面写清区间：速度只认实测下载，用户点「快」时应该知道门槛是 1.5 MB/s
+            listOf(
+                SpeedLevel.FAST to "快 · ≥1.5 MB/s",
+                SpeedLevel.MEDIUM to "中 · 300 KB/s 至 1.5 MB/s",
+                SpeedLevel.SLOW to "慢 · <300 KB/s",
+            ).forEach { (s, text) ->
+                DropdownMenuItem(text = { Text(text) }, onClick = { expanded = false; onSpeed(s) })
             }
         }
     }
@@ -1008,13 +1049,6 @@ private fun ProxyRow(
     val borderColor = if (selected) Seed else Outline.copy(alpha = 0.4f)
     val borderWidth = if (selected) 1.2.dp else 0.5.dp
 
-    val speedColor = when (p.speedLevel) {
-        SpeedLevel.FAST -> Good
-        SpeedLevel.MEDIUM -> Warn
-        SpeedLevel.SLOW -> Bad
-        SpeedLevel.UNKNOWN -> OnSurfaceMute
-    }
-
     val latColor = when {
         p.latencyMs == null -> OnSurfaceMute
         !p.isUsable(failLimit) -> OnSurfaceMute   // 历史延迟不代表现在能通，别用绿色骗人
@@ -1033,7 +1067,7 @@ private fun ProxyRow(
                 onClick = onSelect,
                 onLongClick = onLongPress,
             )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             // 左：矢量单选指示器（docs/03 字形政策）
@@ -1044,15 +1078,18 @@ private fun ProxyRow(
 
             // 中：主信息（三行：地址 / 地区·延迟·速度 / 按需的异常与证据）
             Column(Modifier.weight(1f)) {
-                // 行 1：host:port + 类型徽章
+                // 行 1：节点名 + 锁定标记 + 属性标签 + 协议徽章
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val plain = p.nodeName.isNullOrBlank()
                     Text(
-                        p.display(),
+                        p.displayTitle(),
                         style = MaterialTheme.typography.titleSmall,
                         color = OnSurface,
                         fontWeight = FontWeight.SemiBold,
-                        fontFamily = FontFamily.Monospace,
+                        // 地址（host:port）等宽利于比对；中文节点名用正文字体，等宽会把字距撑开
+                        fontFamily = if (plain) FontFamily.Monospace else FontFamily.Default,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     if (locked) {
@@ -1062,6 +1099,18 @@ private fun ProxyRow(
                             contentDescription = "已锁定",
                             tint = Seed,
                             modifier = Modifier.size(12.dp),
+                        )
+                    }
+                    p.displayTags().forEach { tag ->
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            tag,
+                            color = OnSurfaceDim,
+                            fontSize = 10.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Outline.copy(alpha = 0.18f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
                         )
                     }
                     Spacer(Modifier.width(6.dp))
@@ -1077,51 +1126,96 @@ private fun ProxyRow(
                     )
                 }
                 Spacer(Modifier.height(4.dp))
-                // 行 2：地区 · 延迟 · 速度。三件事用户扫一眼就要知道，不再和状态标注挤在一行。
+                // 行 2：延迟 · 实测速度。地区只在标题是地址时补一下 —— 节点名本身写着香港/日本，
+                // 再跟一个 HK 就是同一件事说两遍，白占一列宽度。
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // 与筛选同源：都走 regionCode()，否则列表显示「未知」而筛选里却有这个国家
-                    val region = p.regionCode()
-                    Text(
-                        region ?: "地区未知",
-                        color = OnSurfaceDim,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.width(10.dp))
+                    if (p.nodeName.isNullOrBlank()) {
+                        // 与筛选同源：都走 regionCode()，否则列表显示「未知」而筛选里却有这个国家
+                        Text(
+                            p.regionCode() ?: "地区未知",
+                            color = OnSurfaceDim,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                    }
                     Text(
                         p.latencyMs?.let { "${it}ms" } ?: "未测",
                         color = latColor,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
+                        style = TextStyle(
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            fontFeatureSettings = "tnum",
+                        ),
                     )
-                    if (p.speedLevel != SpeedLevel.UNKNOWN) {
+                    // 速度只写实测值；没测过就不写，绝不由延迟推导「快 / 中 / 慢」。
+                    // 数字后面给一条 3dp 比例条：同为 100ms 的两个节点，靠这条一眼看出
+                    // 一个 300 KB/s、一个 2 MB/s，不用去比字。
+                    p.speedText()?.let { s ->
+                        val kbps = p.downloadKbps ?: 0L
                         Spacer(Modifier.width(10.dp))
                         Box(
-                            Modifier.size(4.dp).clip(CircleShape).background(speedColor)
-                        )
-                        Spacer(Modifier.width(4.dp))
+                            Modifier
+                                .size(width = 30.dp, height = 3.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(Outline.copy(alpha = 0.28f)),
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(speedRatio(kbps))
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(
+                                        when (SpeedLevel.fromKbps(kbps)) {
+                                            SpeedLevel.FAST -> Good
+                                            SpeedLevel.MEDIUM -> Warn
+                                            else -> Bad
+                                        }
+                                    ),
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
                         Text(
-                            p.speedLevel.label,
-                            color = speedColor,
+                            s,
+                            color = OnSurfaceDim,
+                            style = TextStyle(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                            ),
+                        )
+                    }
+                    if (p.failCount > 0) {
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "失败 ${p.failCount}",
+                            color = OnSurfaceMute,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
                         )
                     }
                 }
 
                 // 行 3：只有存在异常或证据时才出现，自动换行，不再把一行挤到超出卡片。
-                // 以前仅 HTTP、证书异常、G/Y/F、失败原因全塞在行 2，窄屏上后半截直接被裁掉，
-                // 用户看不到「证书异常」这种最该看见的一句话。
+                // 站点可达写全名而不是 G/Y/F 缩写：缩写只有开发者看得懂，且三枚字母挤在一起
+                // 和「证书异常」这类真正要处理的信息抢注意力。
                 val marks = buildList {
-                    if (p.httpOnly()) add("仅HTTP" to Warn)
+                    if (p.httpOnly()) add("仅 HTTP 明文" to Warn)
                     if (p.failReason == "cert") add("证书异常" to Bad)
-                    if (p.validGoogle || p.validGithub || p.validFacebook) add("G/Y/F 通过" to Good)
-                    p.failReason?.takeIf { it.isNotBlank() && it != "cert" }?.let {
-                        add(it.take(24) to Warn)
+                    // 站点可达的前提是 HTTPS 隧道成立：仅 HTTP 节点上残留的旧站点标记不可当证据
+                    if (p.httpsTunnel) {
+                        val sites = buildList {
+                            if (p.validGoogle) add("Google")
+                            if (p.validGithub) add("YouTube")
+                            if (p.validFacebook) add("Facebook")
+                        }
+                        if (sites.isNotEmpty()) add("可达 ${sites.joinToString(" · ")}" to Good)
+                    }
+                    FailText.of(p.failReason)?.takeIf { it != "证书异常" }?.let {
+                        add(it.take(20) to Warn)
                     }
                 }
                 if (marks.isNotEmpty()) {
-                    Spacer(Modifier.height(5.dp))
+                    Spacer(Modifier.height(4.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -1356,4 +1450,17 @@ private fun SheetAction(
             )
         }
     }
+}
+
+/**
+ * 速度比例条长度：以 2 MB/s 为满格，取对数。
+ *
+ * 线性刻度下 200 KB/s 只有满格的十分之一，看不见；对数刻度让 100 KB/s 与 2 MB/s
+ * 落在一眼能分辨的两段，且任何实测值都给至少一小段，避免「测到了却像没测」。
+ */
+private fun speedRatio(kbps: Long): Float {
+    if (kbps <= 0) return 0f
+    val full = kotlin.math.ln(2048.0)
+    val r = (kotlin.math.ln(kbps.coerceAtMost(8192).toDouble()) / full).toFloat()
+    return r.coerceIn(0.14f, 1f)
 }

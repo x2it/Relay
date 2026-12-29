@@ -67,7 +67,12 @@ enum class AnonymityLevel(val value: String) {
 }
 
 /**
- * 代理速度级别
+ * 代理下载速度级别（单位 KB/s，来自实测下载）
+ *
+ * 延迟和速度是两件事：延迟是往返一次要多久，速度是一秒能搬多少数据。
+ * 以前这里用 `fromLatency` 由延迟反推「快 / 中 / 慢」，于是 115ms 的节点被写成「快」，
+ * 而它可能只有 80 KB/s；边上一列写着 400 KB/s 的节点反而标「中」。
+ * 现在只认实测速度：没测到速度就是 UNKNOWN，界面不显示速度，也不冒充「快」。
  */
 enum class SpeedLevel(val label: String) {
     FAST("快"),
@@ -76,10 +81,11 @@ enum class SpeedLevel(val label: String) {
     UNKNOWN("—");
 
     companion object {
-        fun fromLatency(ms: Long?): SpeedLevel = when {
-            ms == null || ms <= 0 -> UNKNOWN
-            ms < 200 -> FAST
-            ms < 800 -> MEDIUM
+        /** 实测下载速度分级：>1.5 MB/s 快，>300 KB/s 中，其余慢 */
+        fun fromKbps(kbps: Long?): SpeedLevel = when {
+            kbps == null || kbps <= 0 -> UNKNOWN
+            kbps >= 1536 -> FAST
+            kbps >= 300 -> MEDIUM
             else -> SLOW
         }
     }
@@ -130,6 +136,42 @@ data class ProxyInfo(
     fun display(): String = nodeName?.takeIf { it.isNotBlank() } ?: "$host:$port"
 
     /**
+     * 列表标题：把订阅名里的方括号标签摘出去、中西文之间补一个空格。
+     *
+     * 订阅里常见的名字是「香港D[BGP]」这种写法：方括号里是线路属性，D 是线路代号，
+     * 中文和拉丁字母又黏在一起。直接整串显示，标题栏像一段配置字符串；
+     * 摘掉标签并在中西文之间留白，得到「香港 D」，属性另起一枚 chip。
+     */
+    fun displayTitle(): String {
+        val raw = nodeName?.takeIf { it.isNotBlank() } ?: return "$host:$port"
+        var s = raw
+        // 去掉最多两段结尾方括号标签（[BGP]、【中转】、（IEPL）都算）
+        repeat(2) {
+            val m = TRAILING_TAG.find(s) ?: return@repeat
+            s = s.removeRange(m.range).trim()
+        }
+        // 中西文之间补空格：香港D -> 香港 D，US01 -> US 01 保持不变的部分不动
+        s = CJK_LATIN.replace(s, "$1 $2").replace(Regex("\\s{2,}"), " ").trim()
+        return s.ifBlank { raw }
+    }
+
+    /** 标题里摘出来的属性标签（如 BGP、中转），最多两条，供列表以 chip 呈现 */
+    fun displayTags(): List<String> {
+        val raw = nodeName?.takeIf { it.isNotBlank() } ?: return emptyList()
+        return TRAILING_TAG.findAll(raw).map { it.groupValues[1].trim() }
+            .filter { it.isNotEmpty() && it.length <= 8 }
+            .take(2).toList()
+    }
+
+    /** 实测下载速度，未测到返回 null（界面据此不显示速度，而不是显示「快」） */
+    fun speedText(): String? {
+        val k = downloadKbps ?: return null
+        if (k <= 0) return null
+        return if (k < 1024) "$k KB/s"
+        else String.format(java.util.Locale.US, "%.1f MB/s", k / 1024.0)
+    }
+
+    /**
      * 真正用来显示的两位地区码，三处（列表、国家筛选、国家选择器）共用这一个。
      *
      * 库里很多老节点是「地区字段为空、名字里写着 香港 / US」的状态：导入路径后来才加了
@@ -160,6 +202,12 @@ data class ProxyInfo(
     companion object {
         /** 「最大失败次数」的出厂值，与 ReadyBar.DEFAULT_MAX_FAIL 保持一致 */
         const val DEFAULT_FAIL_LIMIT = 5
+
+        /** 结尾的方括号标签：[BGP]、【中转】、（IEPL），group(1) 为标签正文 */
+        private val TRAILING_TAG = Regex("""\s*[\[【（(]\s*([^\[\]【】（）()]{1,12}?)\s*[\]】）)]\s*$""")
+
+        /** 中文紧跟拉丁字母或数字：香港D -> 香港 D */
+        private val CJK_LATIN = Regex("""([\u4e00-\u9fa5])([A-Za-z0-9])""")
     }
 
     /**

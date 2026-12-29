@@ -194,7 +194,8 @@ def test_region_code_has_one_definition_for_list_and_filter():
     assert "CountryInfer.infer(it)" in info
 
     screen = _read("ui/screens/ProxyListScreen.kt")
-    assert "val region = p.regionCode()" in screen
+    # 地区码只在标题是 host:port 时补：节点名本身写着「香港」，再跟一个 HK 是同一件事说两遍
+    assert 'p.regionCode() ?: "地区未知"' in screen
     assert "selected = state.countries" in screen
     assert "available = state.availableCountries" in screen
     assert "if (available.isEmpty()) COMMON_COUNTRIES else available" in screen

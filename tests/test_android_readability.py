@@ -67,7 +67,7 @@ def test_row_marks_live_on_their_own_wrapping_line():
     row = row[:row.index("private fun MenuDivider(")]
     assert "FlowRow(" in row, "行内标注必须放在可换行的 FlowRow 里，避免窄屏被裁"
     # 异常标注不许再写进「地区 · 延迟 · 速度」那一行
-    line2 = row[row.index("// 行 2：地区"):row.index("// 行 3：")]
-    for mark in ("仅HTTP", "证书异常", "G/Y/F"):
+    line2 = row[row.index("// 行 2：延迟"):row.index("// 行 3：")]
+    for mark in ("仅 HTTP 明文", "证书异常", "可达"):
         assert mark not in line2, f"「{mark}」应当移到第三行，不要挤在地区延迟那一行"
     assert "maxLines = 1" in row, "行 1 与标注不许折行，折行会把卡片撑成三四种高度"

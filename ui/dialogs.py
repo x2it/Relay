@@ -1621,7 +1621,7 @@ class HelpDialog(tk.Toplevel):
         RoundedButton(btns, "关闭", command=self.destroy).pack(side="right")
         tip = ("关窗 = 收进通知区继续加速；托盘没建出来就退到任务栏；顶栏「退出」才是真退出"
                + (f"；{self._hotkey_label} 随时唤回窗口" if self._hotkey_label else "")
-               + "。逐项排查点首页「诊断」")
+               + "；F1 看快捷键。逐项排查点首页「诊断」")
         tk.Label(btns, text=tip, bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE - 1)).pack(side="left")
 
@@ -1631,6 +1631,12 @@ class HelpDialog(tk.Toplevel):
 
     def _write(self, txt):
         """终端风格渲染：标题主色粗体，段落中性灰，[xx] 关键词主色。"""
+        from ui import keymap as _KM
+        sections = list(self.SECTIONS) + [(
+            "六、键盘快捷键",
+            "按下即生效，全部可在 F1 里改键：\n" + "\n".join(_KM.section_lines())
+            + "\n改键规则：单个字母或数字必须配 Ctrl / Alt / Shift；F1-F12 可单独用。",
+        )]
         txt.configure(state="normal")
         txt.tag_config("h", foreground=theme.COLOR_PRIMARY,
                        font=(FONT_FAMILY, FONT_SIZE + 1, "bold"))
@@ -1639,7 +1645,7 @@ class HelpDialog(tk.Toplevel):
         txt.tag_config("k", foreground=theme.COLOR_PRIMARY)
         txt.tag_config("d", foreground=theme.COLOR_TEXT_FAINT)
 
-        for i, (title, paragraph) in enumerate(self.SECTIONS):
+        for i, (title, paragraph) in enumerate(sections):
             if i > 0:
                 txt.insert("end", "\n")
             txt.insert("end", f"  {i + 1:02d}  ", "d")
@@ -1662,3 +1668,116 @@ class HelpDialog(tk.Toplevel):
             pos = m.end()
         if pos < len(text):
             txt.insert("end", text[pos:], "p")
+
+
+class KeymapDialog(tk.Toplevel):
+    """快捷键一览与改键。
+
+    表格来自 `ui.keymap.DEFAULTS`：动作名、当前键、说明都在同一行，
+    点「改键」后按下新的组合即记录；冲突由 `keymap.with_override` 判，
+    这里只负责把结果画出来，不自己另写一套校验。
+    """
+
+    def __init__(self, master, mapping: dict):
+        from ui import keymap as KM
+        super().__init__(master)
+        self._KM = KM
+        self.title("快捷键")
+        self.configure(bg=theme.COLOR_BG)
+        self.resizable(False, False)
+        self.transient(master)
+        self.grab_set()
+        self.result = None
+        self.mapping = dict(mapping or KM.resolve())
+        self._capturing = ""
+        self._vars = {}
+
+        body = tk.Frame(self, bg=theme.COLOR_BG, padx=24, pady=18)
+        body.pack(fill="both", expand=True)
+        DialogTitle(body, "快捷键",
+                    "点「改键」再按一次组合键；单个字母或数字必须带 Ctrl / Alt / Shift").pack(
+            anchor="w", pady=(0, 12))
+
+        grid = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER,
+                        highlightthickness=1)
+        grid.pack(fill="both", expand=True)
+        for i, sc in enumerate(KM.DEFAULTS):
+            row = tk.Frame(grid, bg=theme.COLOR_CARD)
+            row.pack(fill="x", padx=14, pady=6)
+            tk.Label(row, text=sc.label, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
+                     font=(FONT_FAMILY, FONT_SIZE), width=18, anchor="w").pack(side="left")
+            var = tk.StringVar(value=KM.display(self.mapping.get(sc.aid, sc.keys)))
+            self._vars[sc.aid] = var
+            tk.Label(row, textvariable=var, bg=theme.COLOR_CARD, fg=theme.COLOR_PRIMARY,
+                     font=(FONT_FAMILY, FONT_SIZE), width=14, anchor="w").pack(side="left")
+            RoundedButton(row, "改键", kind="ghost",
+                          command=lambda a=sc.aid: self._capture(a)).pack(side="right")
+            if sc.hint:
+                tk.Label(row, text=sc.hint, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
+                         font=(FONT_FAMILY, FONT_SIZE - 1), anchor="w").pack(
+                    side="left", padx=(10, 0))
+
+        self.hint = tk.Label(body, text="", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
+                             font=(FONT_FAMILY, FONT_SIZE - 1), anchor="w")
+        self.hint.pack(fill="x", pady=(10, 0))
+
+        btns = tk.Frame(body, bg=theme.COLOR_BG)
+        btns.pack(fill="x", pady=(14, 0))
+        RoundedButton(btns, "保存", command=self._save).pack(side="right")
+        RoundedButton(btns, "取消", command=self.destroy, kind="ghost").pack(
+            side="right", padx=(0, 8))
+        RoundedButton(btns, "恢复默认", command=self._reset, kind="ghost").pack(side="left")
+
+        self.bind("<KeyPress>", self._on_key)
+        self.bind("<Escape>", lambda _e: self._stop_capture())
+        fit_window(self, 640, 460)
+        self.geometry(f"+{master.winfo_rootx() + 90}+{master.winfo_rooty() + 70}")
+
+    def _capture(self, aid: str):
+        self._capturing = aid
+        label = next((s.label for s in self._KM.DEFAULTS if s.aid == aid), aid)
+        self.hint.configure(text=f"正在为「{label}」录键：按下组合键，Esc 取消",
+                            fg=theme.COLOR_PRIMARY)
+        self.focus_force()
+
+    def _stop_capture(self):
+        if not self._capturing:
+            return
+        self._capturing = ""
+        self.hint.configure(text="已取消", fg=theme.COLOR_TEXT_MUTED)
+
+    def _on_key(self, event):
+        if not self._capturing:
+            return
+        if event.keysym == "Escape":
+            self._stop_capture()
+            return "break"
+        seq = self._KM.tk_sequence_from_event(event)
+        if not seq:
+            self.hint.configure(text="这个键不能单独使用：请配 Ctrl / Alt / Shift，或用 F1-F12",
+                                fg=theme.COLOR_WARN)
+            return "break"
+        new_map, err = self._KM.with_override(self.mapping, self._capturing, seq)
+        if err:
+            self.hint.configure(text=err, fg=theme.COLOR_WARN)
+            return "break"
+        self.mapping = new_map
+        self._vars[self._capturing].set(self._KM.display(seq))
+        self.hint.configure(text=f"已记为 {self._KM.display(seq)}，点「保存」生效",
+                            fg=theme.COLOR_GOOD)
+        self._capturing = ""
+        return "break"
+
+    def _reset(self):
+        self.mapping = self._KM.resolve(None)
+        for aid, var in self._vars.items():
+            var.set(self._KM.display(self.mapping[aid]))
+        self.hint.configure(text="已恢复出厂组合", fg=theme.COLOR_TEXT_MUTED)
+
+    def _save(self):
+        bad = self._KM.conflicts(self.mapping)
+        if bad:
+            self.hint.configure(text="有组合重复，先改掉重复的那一项", fg=theme.COLOR_WARN)
+            return
+        self.result = dict(self.mapping)
+        self.destroy()

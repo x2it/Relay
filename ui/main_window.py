@@ -19,8 +19,10 @@ from ui.style import (LinkLabel, apply_style, apply_tree_tags, apply_text_tags, 
                      set_progress_state,
                       TermLine, RelayEntry, BrandMark, SectionTitle, Select)
 from ui import theme_service
+from ui import keymap
 from ui import notify as ui_notify
 from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog, ShortcutDialog,
+                        KeymapDialog,
                         SourcesDialog, SubscriptionsDialog, SubscriptionDialog,
                         ShareDialog, HelpDialog)
 from core import shortcuts as core_shortcuts
@@ -311,6 +313,7 @@ class MainWindow:
             proxy_domains=self.settings.get("proxy_domains"),
         )
         self._build_ui()
+        self._bind_shortcuts()
         self._restore_session()
         self._refresh_table()
         self._update_status_bar()
@@ -834,6 +837,8 @@ class MainWindow:
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="left")
         se = RelayEntry(row1, textvariable=self.search_var, width=18)
         se.pack(side="left", padx=(8, 16))
+        # Ctrl+F 要能把光标放进这个框，所以留住引用；名字写死一个，别让快捷键去猜控件树
+        self.search_entry = se
         se.bind("<Return>", lambda e: self._refresh_table())
 
         tk.Label(row1, text="协议", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
@@ -3215,6 +3220,89 @@ class MainWindow:
             self.sources = dlg.result
             store.save_sources(self.sources)
             ui_notify.info("已保存", f"共 {len(self.sources)} 个公开源")
+
+    # ---------- 键盘快捷键 ----------
+    def _bind_shortcuts(self):
+        """按 `ui.keymap` 的表把键绑到动作。
+
+        表是唯一真源：换键只改设置里的 `shortcuts`，这里不写任何键名，
+        帮助页与设置对话框也从同一张表读，三处不会各说各的。
+        """
+        self._keys = keymap.resolve(self.settings.get("shortcuts"))
+        handlers = self._shortcut_handlers()
+        # 换键时先解旧绑，否则同一次按键会同时触发新旧两个动作
+        for seq in getattr(self, "_bound_sequences", ()):
+            try:
+                self.root.unbind(seq)
+            except tk.TclError:
+                pass
+        bound = []
+        for aid, seq in self._keys.items():
+            fn = handlers.get(aid)
+            if fn is None:
+                continue
+            try:
+                self.root.bind(seq, lambda _e, f=fn: (f(), "break")[1])
+                bound.append(seq)
+            except tk.TclError:
+                continue
+        self._bound_sequences = tuple(bound)
+
+    def _shortcut_handlers(self):
+        return {
+            "recheck_filtered": self._on_recheck_filtered,
+            "refetch": lambda: self._on_oneshot(force=True),
+            "find_search": self._focus_search,
+            "oneshot": lambda: self._on_oneshot(),
+            "toggle_lock": self._toggle_lock_shortcut,
+            "view_home": lambda: self._switch_view("home"),
+            "view_list": lambda: self._switch_view("list"),
+            "view_conf": lambda: self._switch_view("conf"),
+            "help_shortcuts": self._open_keymap,
+        }
+
+    def _focus_search(self):
+        """Ctrl+F：切到节点页并把光标放进搜索框，已输入的内容全选，方便直接改。"""
+        self._switch_view("list")
+        entry = getattr(self, "search_entry", None)
+        if entry is None:
+            return
+        try:
+            entry.focus_set()
+            entry.select_range(0, "end")
+            entry.icursor("end")
+        except tk.TclError:
+            pass
+
+    def _toggle_lock_shortcut(self):
+        """Ctrl+L：有锁定就解锁，没有锁定就锁当前选中的那一条。"""
+        try:
+            locked = self.server is not None and self.rotator.is_locked()
+        except Exception:
+            locked = False
+        if locked:
+            self._unlock()
+        else:
+            if not self._selected_indices():
+                self.prog_lbl.configure(text="先选中一行，再按 Ctrl+L 锁定")
+                return
+            self._lock_selected()
+
+    def _open_keymap(self):
+        """F1：快捷键一览，可在里面按新键替换。"""
+        for t in self.root.winfo_children():
+            if isinstance(t, tk.Toplevel) and t.title() == "快捷键":
+                t.deiconify()
+                t.focus_force()
+                t.lift()
+                return
+        dlg = KeymapDialog(self.root, self._keys)
+        self.root.wait_window(dlg)
+        if dlg.result:
+            self.settings["shortcuts"] = dlg.result
+            store.save_settings(self.settings)
+            self._bind_shortcuts()
+            self.prog_lbl.configure(text="快捷键已保存并立即生效")
 
     def _open_help(self):
         """打开帮助 & 用法对话框（常驻入口）。"""

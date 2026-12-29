@@ -141,7 +141,13 @@ interface ProxyDao {
           AND (:anon IS NULL OR anonymity = :anon)
           AND (:country IS NULL OR country LIKE '%' || :country || '%')
           AND (:host IS NULL OR host LIKE '%' || :host || '%')
-          AND (:speed IS NULL OR speedLevel = :speed)
+          -- 速度档位按实测下载速度判定（单位 KB/s），与界面 SpeedLevel.fromKbps 同口径；
+          -- 不再读库里存的档位字段，否则旧行由延迟推导出的「快」会筛出一批并不快的节点
+          AND (:speed IS NULL OR CASE :speed
+                WHEN 'FAST'   THEN downloadKbps >= 1536
+                WHEN 'MEDIUM' THEN downloadKbps >= 300 AND downloadKbps < 1536
+                WHEN 'SLOW'   THEN downloadKbps > 0 AND downloadKbps < 300
+                ELSE 0 END)
         ORDER BY selected DESC,
                  CASE WHEN latencyMs IS NULL THEN 1 ELSE 0 END,
                  latencyMs ASC,
