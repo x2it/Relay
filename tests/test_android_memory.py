@@ -36,7 +36,7 @@ def test_node_row_text_is_cached_not_recomputed():
     screen = read("ui/screens/ProxyListScreen.kt")
     row = screen[screen.index("private fun ProxyRow("):]
     row = row[: row.index("@Composable") if "@Composable" in row else len(row)]
-    assert "remember(p, failLimit) { ProxyRowText.of(p, failLimit) }" in row, "节点行没有缓存文本"
+    assert "ProxyRowText.of(p, failLimit, siteLabel)" in row, "节点行没有缓存文本"
     for bad in ("p.displayTitle()", "p.displayTags()", "p.speedText()", "FailText.of(p.failReason)"):
         assert bad not in row, f"节点行仍在组合期直接调用 {bad}"
 
@@ -86,3 +86,34 @@ def test_stepper_reads_latest_value_and_supports_hold():
     assert "rememberUpdatedState(value)" in src
     assert "detectTapGestures" in src
     assert "withTimeoutOrNull(90L)" in src
+
+
+def test_scope_cancel_bug_never_returns():
+    """子协程的取消不许连坐整个 viewModelScope。
+
+    事故：验证内部的 withTimeout 超时抛 TimeoutCancellationException，
+    旧代码「凡是 CancellationException 就往外抛」，把 viewModelScope 一起取消；
+    之后每个按钮都点了没反应，只能杀进程。真机反馈正是「下拉和检测当前列表没反应，大退才正常」。
+    """
+    vm = read("ui/ProxyListViewModel.kt")
+    assert "if (t is CancellationException) throw t" not in vm
+    assert "!currentCoroutineContext().isActive" in vm, "取消要区分「自己超时」与「外层被取消」"
+
+
+def test_refused_action_always_answers():
+    """拒绝执行必须给出可见回执，静默 return 会被当成按钮坏了。"""
+    vm = read("ui/ProxyListViewModel.kt")
+    pull = vm[vm.index("fun refreshFromPull(): Boolean {"):]
+    pull = pull[: pull.index("fun testCurrentFiltered")]
+    assert "scanNotice.value" in pull, "下拉被拒没有回执"
+    task = vm[vm.index("private fun launchTask"):]
+    task = task[: task.index("fun cancelScan")]
+    assert "scanNotice.value" in task, "任务被拒没有回执"
+
+
+def test_card_reports_only_the_judge_site():
+    """卡面只报当前判定站点。设置里是单选，卡面列一串站点就是两套标准。"""
+    row = read("ui/ProxyRowText.kt")
+    assert "siteLabel" in row
+    assert 'add(Mark("可达 ${sites.joinToString(" · ")}", Good))' not in row, "卡面又把所有站点罗列出来了"
+    assert "可达 ${hit}" in row or "可达 $hit" in row

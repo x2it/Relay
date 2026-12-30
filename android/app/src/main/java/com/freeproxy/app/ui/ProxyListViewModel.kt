@@ -36,6 +36,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -86,6 +88,13 @@ data class ProxyListState(
     val qualified: Int = 0,
     /** 当前生效的「最大失败次数」：行样式与可选中状态都要跟它一致 */
     val failLimit: Int = com.freeproxy.app.data.model.ProxyInfo.DEFAULT_FAIL_LIMIT,
+    /**
+     * 当前判定站点名（Google / GitHub / X / 站点域名）。
+     *
+     * 卡面只允许出现这一个站点名：设置里的目标站点是单选，它是判定口径。
+     * 罗列「历史上通过过的所有站点」会让人以为两边不是同一套标准。
+     */
+    val siteLabel: String = "Google",
     /** 当前已渲染条数（分页），避免数万条一次性进 LazyColumn */
     val shown: Int = 0,
     /** 列表是否还有更多可加载 */
@@ -233,6 +242,9 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 else -> null
             }
             val visible = filtered.take(page)
+            val judgeSite = if (barNow.site == TargetSite.CUSTOM) {
+                ReadyBar.hostOf(barNow.targetUrl).ifBlank { "自定义" }
+            } else barNow.site.label
             ProxyListState(
                 items = visible, busy = bs, progressText = pt, progressPct = pp,
                 query = q, type = ft, anon = fa, speed = fs, testing = te,
@@ -246,6 +258,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 certBadAll = certBadAllNow,
                 qualified = qualified,
                 failLimit = barNow.maxFail,
+                siteLabel = judgeSite,
                 sortHint = hint,
                 shown = visible.size, hasMoreItems = filtered.size > visible.size,
                 dbCount = dbc,
@@ -491,7 +504,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun launchTask(name: String, block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
         if (activeJob?.isActive == true) {
-            scanNotice.value = "「$activeName」正在进行，请先停止"
+            scanNotice.value = "「$activeName」正在进行，先点「停止」再开始"
             return
         }
         activeName = name
@@ -676,7 +689,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }.onFailure { t ->
                         // runCatching 会吞 CancellationException，导致「停止」后仍继续跑
-                        if (t is CancellationException) throw t
+                        if (t is CancellationException && !currentCoroutineContext().isActive) throw t
                     }.getOrDefault(Pair(false, false))
                 }
             }
@@ -743,6 +756,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun refreshFromPull(): Boolean {
         if (isBusy()) {
+            scanNotice.value = "「$activeName」正在进行，先点「停止」再下拉刷新"
             // 不改写进度文案：上面那条进度行已经在说「正在验证什么、几比几」，
             // 再拼一句「已有任务在跑：…，不叠加」会把一行撑成两行，把搜索框往下顶。
             // 下拉被拒这件事本身就是「同一件事正在跑」，进度行已经回答了。
@@ -811,13 +825,27 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         }
         progressText.value = "正在验证$scopeLabel 0/${list.size} · ${bar.site.label}"
 
-        var completed = 0
-        var passed = 0
+        // 进度按「谁先完成谁先报」，不按 await 顺序。旧写法是顺序 await，
+        // 一条节点卡住，前面已测完的进度也不动，真机上就停在 0/39 像整轮没跑。
+        val done = java.util.concurrent.atomic.AtomicInteger(0)
+        val passedCounter = java.util.concurrent.atomic.AtomicInteger(0)
         val progressStep = (list.size * 0.05).toInt().coerceAtLeast(4)
+        val total = list.size
+
+        fun publishProgress() {
+            val c = done.get()
+            if (c % progressStep == 0 || c == total) {
+                progressPct.value = (c * 100 / total.coerceAtLeast(1)).coerceAtMost(100)
+                progressText.value = "正在验证$scopeLabel $c/$total · ${bar.site.label}"
+            }
+        }
         for (chunk in list.chunked(concurrency)) {
             ensureActive()
             val defs = chunk.map { p ->
                 async(Dispatchers.IO) {
+                    // 一条节点的总时限：解析、拨号、握手、取站点全算在内。
+                    // 真机事故正是卡在这一步（日志停在「解析 香港A」，一轮永不结束）。
+                    val ok = withTimeoutOrNull(HARD_TIMEOUT_MS * 2) {
                     runCatching {
                         testing.update { it + p.id }
                         try {
@@ -841,19 +869,18 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                             testing.update { it - p.id }
                         }
                     }.onFailure { t ->
-                        if (t is CancellationException) throw t
+                        if (t is CancellationException && !currentCoroutineContext().isActive) throw t
                     }.getOrDefault(false)
+                    } ?: false
+                    if (ok) passedCounter.incrementAndGet()
+                    done.incrementAndGet()
+                    publishProgress()
+                    ok
                 }
             }
-            for (d in defs) {
-                if (d.await()) passed++
-                completed++
-                if (completed % progressStep == 0 || completed == list.size) {
-                    progressPct.value = (completed * 100 / list.size.coerceAtLeast(1)).coerceAtMost(100)
-                    progressText.value = "正在验证$scopeLabel $completed/${list.size} · ${bar.site.label}"
-                }
-            }
+            defs.forEach { it.await() }
         }
+        val passed = passedCounter.get()
         progressPct.value = 100
         // 结论必须带真实条数：以前这里写的是一句固定的「已完成验证」，
         // 测了 3 条和测了 300 条看到的话一样，数字就白测了。
@@ -928,7 +955,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                             if ((r.downloadKbps ?: 0) > 0) measured++
                         }
                     } catch (t: Throwable) {
-                        if (t is CancellationException) throw t
+                        if (t is CancellationException && !currentCoroutineContext().isActive) throw t
                         // 普通网络失败属常态不刷日志；Error 级异常必须留痕
                         if (t !is Exception) com.freeproxy.app.CrashLog.write(appCtx, "单条测速", t)
                     } finally {
@@ -964,7 +991,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                     repo.updateResult(p.id, r.ok, r.latencyMs, r.downloadKbps)
                 }
             } catch (t: Throwable) {
-                if (t is CancellationException) throw t
+                if (t is CancellationException && !currentCoroutineContext().isActive) throw t
                 if (t !is Exception) com.freeproxy.app.CrashLog.write(appCtx, "单条测速", t)
             } finally {
                 testing.update { it - p.id }
@@ -987,7 +1014,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                     repo.updateResult(p.id, r.ok, r.latencyMs, null)
                 }
             } catch (t: Throwable) {
-                if (t is CancellationException) throw t
+                if (t is CancellationException && !currentCoroutineContext().isActive) throw t
                 if (t !is Exception) com.freeproxy.app.CrashLog.write(appCtx, "单条 L1", t)
             } finally {
                 testing.update { it - p.id }

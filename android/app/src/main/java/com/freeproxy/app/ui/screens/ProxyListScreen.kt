@@ -496,6 +496,7 @@ fun ProxyListScreen(
                             testing = state.testing.contains(p.id),
                             locked = state.lockedId != 0L && state.lockedId == p.id,
                             failLimit = state.failLimit,
+                            siteLabel = state.siteLabel,
                             onTest = { onTestOne(p) },
                             onSelect = { onSelect(p) },
                             onLongPress = { actionTarget = p },
@@ -603,6 +604,9 @@ fun ProxyListScreen(
                             )
                         }
                         if (state.lockedId == target.id) add("出口已锁定")
+                        // 卡面只报判定站点；其余站点的实测证据放在这里，一条也不丢
+                        val sites = target.reachedSites()
+                        if (sites.isNotEmpty()) add("实测通过 ${sites.joinToString(" · ")}")
                     }
                     if (facts.isNotEmpty()) {
                         Text(
@@ -1097,12 +1101,13 @@ private fun ProxyRow(
     testing: Boolean,
     locked: Boolean = false,
     failLimit: Int = ProxyInfo.DEFAULT_FAIL_LIMIT,
+    siteLabel: String = "Google",
     onTest: () -> Unit,
     onSelect: () -> Unit,
     onLongPress: () -> Unit,
 ) {
     // 卡片上所有文字按节点缓存：正则、格式化、字符串拼接不再每帧重跑
-    val ui = remember(p, failLimit) { ProxyRowText.of(p, failLimit) }
+    val ui = remember(p, failLimit, siteLabel) { ProxyRowText.of(p, failLimit, siteLabel) }
     val selected = p.selected
     val bg = if (selected) Seed.copy(alpha = 0.05f) else Surface2
     val borderColor = if (selected) Seed else Outline.copy(alpha = 0.4f)

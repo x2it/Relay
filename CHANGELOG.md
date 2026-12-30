@@ -4,6 +4,30 @@
 
 每条写四件事：现象、根因、修法、由哪条断言钉住。不写需求来源与处理过程。
 
+## v3.17.11
+
+上一版把进度与并发放到真机上用，暴露出三处「点了没反应」：一条节点卡住整轮不结束、一次超时把所有按钮一起拖死、进度等最后一条才肯动。同一版把卡片上的站点名收回单一判定口径。
+
+### 卡片一说「可达 Google · GitHub」，设置里却只能选一个
+
+**现象**：设置页的目标站点是单选（Google / Facebook / X / GitHub / 自定义），节点卡第三行却并排写「可达 Google · GitHub」。用户自然怀疑两处不是同一套标准。
+
+**根因**：卡面取的是 `reachedSites()`，即这个节点历史上探测成功过的全部站点，与当前判定站点无关。
+
+**修法**：新增 `ProxyListState.siteLabel`，由当前「够用标准」算出站点名（自定义站点取域名，空则「自定义」），一路传给 `ProxyRowText.of`。卡面只出现这一个站点：通过写「可达 X」，未通过写「X 未通过」。其余站点的实测证据移入长按操作单的「实测通过 …」。
+
+**断言**：`test_android_memory.test_card_reports_only_the_judge_site`。
+
+### 下拉刷新与「检测当前列表」点了没反应，只能大退
+
+**现象**：节点页下拉不出进度，点「检测当前列表」也没有任何变化，杀进程重开才恢复。
+
+**根因**：三件事叠在一起。其一，四处 `if (t is CancellationException) throw t` 把内部 `withTimeout` 抛出的 `TimeoutCancellationException` 一路抛到 `viewModelScope`，一个节点超时就连锁取消整个作用域，之后所有按钮都成了空调用。其二，主机名解析没有时限，日志停在「解析」某域名，`busy` 永远为真。其三，进度按 `await` 顺序上报，第一条卡住时前面测完的条数也不显示。
+
+**修法**：取消判断加上 `!currentCoroutineContext().isActive` 前置条件，只把真正的停止往外抛；`DialAddress` 加 3 秒解析超时与两线程解析池，超时退回原域名交给内核；验证循环改为每条节点套整体硬超时、完成即用 `AtomicInteger` 上报进度；任务占用时下拉与按钮都写回执，不再静默丢弃。
+
+**断言**：`test_android_memory.test_scope_cancel_bug_never_returns`、`test_refused_action_always_answers`。
+
 ## v3.17.10
 
 上一版把「同时探测的节点」的上限从 24 放开到 64，这一版把它真正调到 39 这种具体数目时该有的手感补齐，并把桌面端的同一件事接进设置。
@@ -32,31 +56,11 @@
 
 **断言**：`test_pref_ranges.test_android_fallbacks_match_the_same_defaults`。
 
-## v3.17.9
+## v3.17.9（索引）
 
-这一轮只处理数值设置：上限不能小于列表实际长度，界面能设的值必须是真的能用的值。
-
-### 「同时探测的节点」卡在 24
-
-**现象**：列表 39 条，该项最大只能调到 24，一次测不完，只能分两批。
-
-**根因**：上下限写了三份。界面 2..24，存储按 2..24 钳位，视图模型又另按 1..32 收；更硬的一处是「找可用」整批 64 条一次全发出去，根本没有读这个设置。
-
-**修法**：范围收到 `PrefRange` 一处定义，上限改成 64（等于内核能同时挂载的节点数），界面、存储、归一化三处都引用它；「找可用」加并发闸门，整批仍常驻同一内核，但在跑的探测数不超过用户设定。
-
-**断言**：`test_pref_ranges.test_steppers_take_ranges_from_one_table`、`test_concurrency_ceiling_matches_kernel_fleet`、`test_no_narrow_clamp_left_behind`、`test_probe_concurrency_is_actually_used`。
-
-### 能设但设了不生效的几个数
-
-**现象**：延迟上限界面 200..10000，存储收到 30000；速度下限能设 0，判定却把 0 抬成 1；复测间隔界面 30..1800，存储 20..3600；需要几个界面 1..10，存储与判定 1..20。界面初值「延迟上限」写 1500，实际默认 3000。
-
-**修法**：每项的区间与默认值都只在 `PrefRange` 写一次，界面上下限、写入钳位、`ReadyBar.normalized` 三处引用同一常量；界面初值也引用默认值常量。步进按钮到端点即落到底，步长不整除区间时不再停在 501 这种到不了上限的位置。
-
-**断言**：`test_ready_bar_shares_the_same_ranges`、`test_ui_initials_come_from_the_same_defaults`。
-
-### 文案跟着能力走
-
-「同时探测的节点」写清可以设到列表条数、上限 64 来自内核；不再出现「越高越快」这种只有结论没有尺度的话。
+| 版本 | 内容 | 断言 |
+| --- | --- | --- |
+| v3.17.9 | 数值设置的范围与默认值收到 `PrefRange` 一处，「同时探测的节点」上限提到内核并发的 64 并在「找可用」里加并发闸门真正生效；修掉延迟上限、速度下限、复测间隔、需要几个四处界面与判定不一致，界面初值改引默认值常量 | `test_pref_ranges.py`、`test_ready_bar_shares_the_same_ranges` |
 
 ## v3.17.8（索引）
 

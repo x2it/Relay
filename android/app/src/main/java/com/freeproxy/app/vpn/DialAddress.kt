@@ -35,6 +35,19 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal object DialAddress {
 
+    /**
+     * 解析硬超时。
+     *
+     * 真机事故：一条节点的主机名解析卡在系统解析器里，验证任务停在「解析」这一步，
+     * 进度停在 0/39 不动，任务因此永不结束，busy 一直为真，点什么都像没反应，
+     * 只能大退。解析必须有自己的时限，超时就退回原域名交给内核处理。
+     */
+    private const val RESOLVE_TIMEOUT_MS = 3_000L
+
+    private val resolverPool = java.util.concurrent.Executors.newFixedThreadPool(2) { r ->
+        Thread(r, "relay-dns").apply { isDaemon = true }
+    }
+
     /** 域名 → 拨号地址。同一进程内域名解析结果基本不变，缓存避免每个 outbound 都解析一次。 */
     private val cache = ConcurrentHashMap<String, String>()
 
@@ -55,8 +68,17 @@ internal object DialAddress {
         val h = host.trim().removePrefix("[").removeSuffix("]")
         if (h.isEmpty()) return host
         if (isIpLiteral(h)) return h
-        return cache.getOrPut(h) { resolvePreferred(h) }
+        cache[h]?.let { return it }
+        val resolved = resolveWithTimeout(h)
+        // 解析失败（超时）不写缓存：下轮还能再试，不至于把一次网络抖动固化成本进程的死地址
+        if (resolved != h) cache[h] = resolved
+        return resolved
     }
+
+    private fun resolveWithTimeout(host: String): String = runCatching {
+        resolverPool.submit<String> { resolvePreferred(host) }
+            .get(RESOLVE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }.getOrDefault(host)
 
     private fun resolvePreferred(host: String): String = runCatching {
         val all = resolver(host)

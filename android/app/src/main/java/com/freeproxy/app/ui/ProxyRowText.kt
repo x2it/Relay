@@ -6,6 +6,7 @@ import com.freeproxy.app.data.model.ProxyInfo
 import com.freeproxy.app.data.model.SpeedLevel
 import com.freeproxy.app.ui.theme.Bad
 import com.freeproxy.app.ui.theme.Good
+import com.freeproxy.app.ui.theme.OnSurfaceDim
 import com.freeproxy.app.ui.theme.Warn
 
 /**
@@ -37,7 +38,7 @@ class ProxyRowText private constructor(
     class Mark(val text: String, val tint: Color)
 
     companion object {
-        fun of(p: ProxyInfo, failLimit: Int): ProxyRowText {
+        fun of(p: ProxyInfo, failLimit: Int, siteLabel: String = "Google"): ProxyRowText {
             val plain = p.nodeName.isNullOrBlank()
             val meta = buildList {
                 add(p.type.value)
@@ -49,10 +50,17 @@ class ProxyRowText private constructor(
                 if (p.failReason == "cert") add(Mark("证书异常", Bad))
                 // 站点可达的前提是 HTTPS 隧道成立：仅 HTTP 节点上残留的旧标记不可当证据
                 if (p.httpsTunnel) {
-                    // 站点名只认实测结论（reachedSites 的唯一来源），不再把
-                    // 「validYoutube 列」当成 YouTube 展示 —— Android 从没测过 youtube.com
+                    // 只报「判定站点」这一项：设置里目标是单选，卡面列一串站点
+                    // 会让人以为卡片没跟着设置走。其它站点证据在长按详情里。
                     val sites = p.reachedSites()
-                    if (sites.isNotEmpty()) add(Mark("可达 ${sites.joinToString(" · ")}", Good))
+                    if (sites.isNotEmpty()) {
+                        val hit = sites.firstOrNull { it.equals(siteLabel, ignoreCase = true) }
+                        if (hit != null) {
+                            add(Mark("可达 $hit", Good))
+                        } else {
+                            add(Mark("$siteLabel 未通过", OnSurfaceDim))
+                        }
+                    }
                 }
                 FailText.of(p.failReason)?.takeIf { it != "证书异常" }?.let {
                     add(Mark(it.take(20), Warn))
