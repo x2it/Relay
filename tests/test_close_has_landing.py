@@ -57,7 +57,8 @@ def test_close_copy_matches_the_branch_it_took():
 
 def test_quit_has_a_visible_entry():
     src = _read("ui", "main_window.py")
-    assert re.search(r'RoundedButton\(top,\s*"退出"', src), "顶栏必须有可见的「退出」入口"
+    # 顶栏控件装在 top 里那条 bar 上（topbar），名字随布局变，入口本身必须有
+    assert re.search(r'RoundedButton\(top\w*,\s*"退出"', src), "顶栏必须有可见的「退出」入口"
 
 
 def test_global_hotkey_is_honest():

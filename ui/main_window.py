@@ -362,10 +362,15 @@ class MainWindow:
         top = tk.Frame(self.root, bg=theme.COLOR_BAR, height=48)
         top.pack(fill="x", side="top")
         top.pack_propagate(False)
+        # 分隔线先占位：它压在 48 像素顶栏的最底部，剩下的 47 才是控件的地盘。
+        # 以前按钮按 10 + 30 + 10 的写死留白塞进 48 里，正好比可用高度多 1 像素，
+        # 底边描边被切掉，看起来像边框画歪了。现在控件装在这条 bar 里，垂直居中。
         TermLine(top).pack(fill="x", side="bottom")
+        topbar = tk.Frame(top, bg=theme.COLOR_BAR)
+        topbar.pack(fill="both", expand=True)
 
         # 品牌锚点：wordmark + 出品方（可点开官网），全应用只出现这一处署名
-        brand_row = tk.Frame(top, bg=theme.COLOR_BAR)
+        brand_row = tk.Frame(topbar, bg=theme.COLOR_BAR)
         brand_row.pack(side="left", padx=(18, 0))
         self.brand = BrandMark(brand_row)
         self.brand.pack(side="left")
@@ -379,7 +384,7 @@ class MainWindow:
                  ).pack(side="left")
 
         # 导航：中文标签，与视图名共用同一行标题语义
-        nav = tk.Frame(top, bg=theme.COLOR_BAR)
+        nav = tk.Frame(topbar, bg=theme.COLOR_BAR)
         nav.pack(side="left", padx=(26, 0))
         self.nav_home = NavItem(nav, "首页", selected=True, command=lambda: self._switch_view("home"))
         self.nav_list = NavItem(nav, "节点", command=lambda: self._switch_view("list"))
@@ -390,26 +395,26 @@ class MainWindow:
         # 帮助 / 退出：帮助收成一个「?」，页面少一个长词，动作本身是通用认知。
         # 「?」= 全部口径解释（可用怎么算、锁定是什么、打不开怎么查），
         # 顶栏与各页不再摆解释性句子。
-        RoundedButton(top, "?", command=self._open_help, kind="ghost").pack(
-            side="right", padx=(6, 0), pady=9)
-        RoundedButton(top, "退出", command=self.quit_app, kind="ghost").pack(
-            side="right", padx=(2, 0), pady=9)
+        RoundedButton(topbar, "?", command=self._open_help, kind="ghost").pack(
+            side="right", padx=(6, 0))
+        RoundedButton(topbar, "退出", command=self.quit_app, kind="ghost").pack(
+            side="right", padx=(2, 0))
 
         # 紧急恢复（始终可见，小而醒目）
-        self.btn_recover = RoundedButton(top, "恢复",
+        self.btn_recover = RoundedButton(topbar, "恢复",
                                          command=self._on_emergency_restore,
                                          kind="recover")
-        self.btn_recover.pack(side="right", padx=(6, 14), pady=9)
+        self.btn_recover.pack(side="right", padx=(6, 14))
 
         # 分流模式：先排控件再排标签，右对齐后读起来是「分流 [智能]」
         self.mode_var = tk.StringVar(
             value=MODE_LABELS.get(self.settings.get("mode", "smart"), "智能"))
-        cb_mode = Select(top, textvariable=self.mode_var, width=5,
+        cb_mode = Select(topbar, textvariable=self.mode_var, width=5,
                          values=list(MODE_LABELS.values()), bg=theme.COLOR_BAR)
-        cb_mode.pack(side="right", padx=(0, 12), pady=9, ipady=2)
+        cb_mode.pack(side="right", padx=(0, 12), ipady=2)
         cb_mode.bind("<<ComboboxSelected>>", lambda e: self._on_mode_change())
         # 标签只写「分流」：设置里还有「隐私」「选路方式」，三个都叫「模式」谁也分不清
-        tk.Label(top, text="分流", bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT_FAINT,
+        tk.Label(topbar, text="分流", bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="right", padx=(0, 6))
 
         # ---- 内容区：三视图容器 ----
@@ -1188,7 +1193,17 @@ class MainWindow:
                 w.configure(bg=bg)
 
     def _vsep(self, parent):
-        tk.Frame(parent, width=1, bg=theme.COLOR_BORDER).pack(side="left", fill="y", padx=10, pady=4)
+        """组与组之间留一道宽一点的空隙。
+
+        以前这里画的是 1 像素竖线，颜色与按钮描边相同，宽度又只有几像素，
+        截图里看就像某个按钮的边框被切断了。分组靠留白即可，不必再画线。
+        """
+        bg = theme.COLOR_CARD
+        try:
+            bg = parent["bg"]
+        except Exception:
+            pass
+        tk.Frame(parent, width=8, bg=bg).pack(side="left")
 
     # ---------------- 表格 ----------------
     def _on_sort(self, col):

@@ -4,29 +4,21 @@
 
 每条写四件事：现象、根因、修法、由哪条断言钉住。不写需求来源与处理过程。
 
-## v3.17.11
+## v3.17.12
 
-上一版把进度与并发放到真机上用，暴露出三处「点了没反应」：一条节点卡住整轮不结束、一次超时把所有按钮一起拖死、进度等最后一条才肯动。同一版把卡片上的站点名收回单一判定口径。
+上一版修的是「点了没反应」，这一版修「看着像被切了一刀」：按钮描边不成形、顶栏底边缺一条、工具条分隔线读起来像断掉的边框。
 
-### 卡片一说「可达 Google · GitHub」，设置里却只能选一个
+| 现象 | 根因与修法 | 断言 |
+| --- | --- | --- |
+| 置灰的「删除选中」「清理失效」只剩顶上一条横线加两段短竖线 | `_round_rect` 用四个角点加 `smooth` 抹圆，平滑样条把直边重插值带出画布；只有描边没有填充时（禁用态）就只剩半截线。改为按四分之一圆逐点算轮廓、关掉平滑，圆角半径同时夹到宽高一半以内 | `test_desktop_layout_guards.test_round_rect_draws_a_real_outline` |
+| 顶栏「恢复」只在三边有描边，底边没有 | 顶栏固定 48 像素、底部先压 1 像素分隔线，按钮按 9 + 30 + 9 占 48，正好多 1 像素被裁。改为分隔线先占位、控件装进其上方 bar 由 pack 垂直居中，不再写死上下留白 | `test_desktop_layout_guards.test_topbar_controls_have_a_full_height_band` |
+| 工具条里的 1 像素竖线像某按钮掉了半截边框 | 竖线与按钮描边同色。分组改用留白，不再画线 | `test_desktop_layout_guards.test_toolbar_grouping_uses_space_not_a_hairline` |
 
-**现象**：设置页的目标站点是单选（Google / Facebook / X / GitHub / 自定义），节点卡第三行却并排写「可达 Google · GitHub」。用户自然怀疑两处不是同一套标准。
+## v3.17.11（索引）
 
-**根因**：卡面取的是 `reachedSites()`，即这个节点历史上探测成功过的全部站点，与当前判定站点无关。
-
-**修法**：新增 `ProxyListState.siteLabel`，由当前「够用标准」算出站点名（自定义站点取域名，空则「自定义」），一路传给 `ProxyRowText.of`。卡面只出现这一个站点：通过写「可达 X」，未通过写「X 未通过」。其余站点的实测证据移入长按操作单的「实测通过 …」。
-
-**断言**：`test_android_memory.test_card_reports_only_the_judge_site`。
-
-### 下拉刷新与「检测当前列表」点了没反应，只能大退
-
-**现象**：节点页下拉不出进度，点「检测当前列表」也没有任何变化，杀进程重开才恢复。
-
-**根因**：三件事叠在一起。其一，四处 `if (t is CancellationException) throw t` 把内部 `withTimeout` 抛出的 `TimeoutCancellationException` 一路抛到 `viewModelScope`，一个节点超时就连锁取消整个作用域，之后所有按钮都成了空调用。其二，主机名解析没有时限，日志停在「解析」某域名，`busy` 永远为真。其三，进度按 `await` 顺序上报，第一条卡住时前面测完的条数也不显示。
-
-**修法**：取消判断加上 `!currentCoroutineContext().isActive` 前置条件，只把真正的停止往外抛；`DialAddress` 加 3 秒解析超时与两线程解析池，超时退回原域名交给内核；验证循环改为每条节点套整体硬超时、完成即用 `AtomicInteger` 上报进度；任务占用时下拉与按钮都写回执，不再静默丢弃。
-
-**断言**：`test_android_memory.test_scope_cancel_bug_never_returns`、`test_refused_action_always_answers`。
+| 版本 | 内容 | 断言 |
+| --- | --- | --- |
+| v3.17.11 | 卡面只报判定站点，其余站点证据移入长按；修掉节点探测超时被当成停止而连锁取消整个作用域、主机名解析无时限导致一轮验证永不结束、进度按 await 顺序上报停在 0/N 三处「点了没反应」 | `test_android_memory.py` |
 
 ## v3.17.10
 

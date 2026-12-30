@@ -29,6 +29,7 @@ canvas 手绘）并存，正是"图标混乱"的来源。v1 起定死一条：
 也禁止 [x]/[ ] 这类 ASCII 伪图标，跨字体会错位，是"拼凑感"的根因。
 
 """
+import math
 import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
@@ -487,19 +488,27 @@ def set_progress_state(bar, state: str) -> None:
 
 
 def _round_rect(canvas, x, y, w, h, r, **kw):
-    """在 canvas 上画圆角矩形。"""
-    # 用 create_polygon + smooth 近似圆角
-    return canvas.create_polygon(
-        x + r, y,
-        x + w - r, y,
-        x + w, y, x + w, y + r,
-        x + w, y + h - r,
-        x + w, y + h, x + w - r, y + h,
-        x + r, y + h,
-        x, y + h, x, y + h - r,
-        x, y + r,
-        x, y, x + r, y,
-        smooth=True, **kw)
+    """在 canvas 上画圆角矩形。
+
+    早先是用四个角点加 ``smooth=True`` 让 Tk 自己抹圆，代价是描边完全不可信：
+    平滑样条会把整条边当成曲线重新插值，只有描边没有填充时（禁用态）只剩顶上
+    一条线和两段短短的竖线，看上去像被截断的边框。这里按四分之一圆逐点算出
+    轮廓，``smooth=False``，描边就是真实的边，宽度、圆角与像素一一对应。
+    """
+    r = max(0, min(r, (w - x) / 2, (h - y) / 2))
+    steps = 6
+    pts = []
+    corners = (
+        (x + w - r, y + r, -90),      # 右上
+        (x + w - r, y + h - r, 0),    # 右下
+        (x + r, y + h - r, 90),       # 左下
+        (x + r, y + r, 180),          # 左上
+    )
+    for cx, cy, start in corners:
+        for i in range(steps + 1):
+            a = math.radians(start + 90 * i / steps)
+            pts.extend((cx + r * math.cos(a), cy + r * math.sin(a)))
+    return canvas.create_polygon(pts, smooth=False, **kw)
 
 
 def _token(name: str) -> str:

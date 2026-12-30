@@ -38,8 +38,8 @@
 
 | 目标 | 平台 | 源码位置 | 版本 |
 |------|------|----------|------|
-| Relay Desktop | Windows 桌面 | 根目录（`main.py`） | v3.17.11 |
-| Relay Android | Android | `android/` | v3.17.11（versionCode 104） |
+| Relay Desktop | Windows 桌面 | 根目录（`main.py`） | v3.17.12 |
+| Relay Android | Android | `android/` | v3.17.12（versionCode 105） |
 | Relay Console | Web 控制台 / HTTP API / CLI / MCP | `console/`、`relayctl/` | 与桌面端同一版本号 |
 
 安装包见上节「下载」；逐版改动见 [`CHANGELOG.md`](CHANGELOG.md)。
@@ -158,10 +158,11 @@ python -m console --port 8765       # 独立起控制台，读本地数据目录
 
 ### 最近三版
 
-当前桌面版 **v3.17.11**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前桌面版 **v3.17.12**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 | 版本 | 主要变化 |
 |---|---|
+| v3.17.12 | 圆角按钮改用精确多边形成边（禁用态描边不再只剩顶上一线），顶栏先扣分隔线再装控件（底边描边不被切），工具条分组改用留白不再画与边框同色的竖线 |
 | v3.17.11 | 卡面只报判定站点，其余站点证据移入长按；修掉超时连锁取消导致所有按钮失灵、主机名解析无时限导致验证永不结束、进度按 await 顺序上报导致停在 0/N |
 | v3.17.10 | 加减按钮按住连加，并发上限 64 的由来写进说明；桌面「验证与选路」补同时探测的节点，`core/ready.py` 去掉写死的 16 与 32；ViewModel 回退值改引 PrefRange |
 | v3.17.9 | 数值设置的范围与默认值收成一处（`PrefRange`），「同时探测的节点」上限提到内核并发的 64 并在「找可用」里真正生效；修掉延迟上限、速度下限、复测间隔、需要几个四处界面与判定不一致，步进到端点即落底 |
