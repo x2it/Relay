@@ -45,7 +45,10 @@ def test_withdraw_only_after_tray_proved_visible():
 def test_close_always_leaves_a_landing():
     body = _close_body()
     assert "self.root.iconify()" in body, "托盘不可用时只能最小化到任务栏"
-    assert "Ctrl+Alt+R" in body, "两条分支都要给出键盘唤回方式"
+    # 键盘唤回：键名只能来自注册成功的那个对象，不许在文案里写死某个组合
+    # （写死的组合一旦被占用或用户改键，就成了一句做不到的话）
+    assert "self.hotkey_label()" in body, "两条分支都要给出键盘唤回方式"
+    assert "唤回" in body and "Ctrl+Alt+R" not in body
 
 
 def test_close_copy_matches_the_branch_it_took():
@@ -64,6 +67,8 @@ def test_quit_has_a_visible_entry():
 def test_global_hotkey_is_honest():
     hk = _read("ui", "hotkey.py")
     assert "RegisterHotKey" in hk
-    assert "return self._ok.is_set()" in hk
+    assert "self._ok.set()" in hk and "self._ok.wait(" in hk
+    assert "self.error" in hk, "失败必须留下真实原因，界面才有据可依"
     win = _read("ui", "main_window.py")
     assert "if hk.start():" in win
+    assert "self._hotkey_error = hk.error" in win

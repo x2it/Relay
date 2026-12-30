@@ -5,7 +5,7 @@
 窗口被别的程序挡住就得先切回窗口。现在常用动作有键可依，并且键值可改。
 
 规则（都写在这里，接线方不许另起一套）：
-  - 每个动作一个 `aid`，也是写进 `settings["shortcuts"]` 的键名；
+  - 每个动作一个 `aid`，也是写进 `settings["keymap"]` 的键名；
   - 默认值只出现在 `DEFAULTS`，界面文案与帮助页都从它派生，不手打第二遍；
   - 单个字母/数字必须带修饰键（否则抢走正常输入），功能键 F1-F12 可单独用；
   - 同一组合只允许绑一个动作，冲突在这里判，不在接线处判。
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 
 @dataclass(frozen=True)
@@ -59,6 +59,45 @@ _DISPLAY = {
 }
 
 _DEFAULTS_BY_AID = {s.aid: s for s in DEFAULTS}
+
+
+SETTINGS_KEY = "keymap"
+
+
+def load(settings: Optional[dict] = None) -> Dict[str, str]:
+    """读当前键位：设置里的覆盖 + 默认值。
+
+    `settings["shortcuts"]` 是「快速开始」的站点清单（列表），不是键位表；
+    键位只写 `settings["keymap"]`，两件事不共用同一个键，避免互相覆盖。
+    """
+    overrides = settings.get(SETTINGS_KEY) if isinstance(settings, dict) else None
+    return resolve(overrides if isinstance(overrides, dict) else None)
+
+
+def save(settings: dict, mapping: Dict[str, str]) -> Dict[str, str]:
+    """把键位写回设置：只存与默认不同的项，避免设置文件被默认值灌满。"""
+    clean_map = resolve(mapping)
+    diff = {aid: seq for aid, seq in clean_map.items()
+            if seq != _DEFAULTS_BY_AID[aid].keys}
+    settings[SETTINGS_KEY] = diff
+    return clean_map
+
+
+def migrate_legacy(settings: Any) -> bool:
+    """老版本把键位 dict 误写进 `settings["shortcuts"]`，把它挪到 `keymap`。
+
+    返回是否改动。列表形态的 `shortcuts`（站点清单）原样不动。
+    """
+    if not isinstance(settings, dict):
+        return False
+    legacy = settings.get("shortcuts")
+    if not isinstance(legacy, dict):
+        return False
+    if not isinstance(settings.get(SETTINGS_KEY), dict):
+        settings[SETTINGS_KEY] = {k: v for k, v in legacy.items()
+                                  if k in _DEFAULTS_BY_AID and validate(v)}
+    del settings["shortcuts"]
+    return True
 
 
 def validate(seq: str) -> bool:
@@ -150,6 +189,12 @@ def section_lines(mapping: Optional[Dict[str, str]] = None) -> List[str]:
     """帮助页用的一段纯文本：动作与当前键一一对应。"""
     m = mapping or resolve()
     return [f"· {display(m[s.aid])}  {s.label}" for s in DEFAULTS]
+
+
+def label_of(aid: str) -> str:
+    """动作名；未知 id 原样返回，界面不至于空着。"""
+    sc = _DEFAULTS_BY_AID.get(aid)
+    return sc.label if sc else aid
 
 
 def labels() -> List[str]:

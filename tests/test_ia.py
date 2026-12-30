@@ -34,7 +34,7 @@ def test_config_rows_are_domains_with_effect_note():
     # 功能名统一用「分发」，「对外供应」只作解释句（Web 导航、CLI、帮助里都写「分发」）。
     assert titles[:4] == ["本地代理", "验证与选路", "订阅源", "分发"], titles
     assert titles == ["本地代理", "验证与选路", "订阅源", "分发",
-                      "界面外观", "公开源", "分流规则"], titles
+                      "界面外观", "公开源", "分流规则", "启动与键盘"], titles
     assert "分流规则" in titles and "公开源" in titles
     for desc in re.findall(r'"[^"]*?·\s*[^"]*?"', block):
         assert ("生效" in desc) or ("重启" in desc), desc

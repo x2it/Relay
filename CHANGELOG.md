@@ -4,6 +4,17 @@
 
 每条写四件事：现象、根因、修法、由哪条断言钉住。不写需求来源与处理过程。
 
+## v3.17.14
+
+上一版把界面上的描边与裁切收了口，这一版收的是「系统级开关」这一类：全局唤回键、开机自启、任务栏可见性原来散落在代码与帮助文案里，现在收进「配置 · 启动与键盘」，每项都现场执行并读回。
+
+| 现象 | 根因与修法 | 断言 |
+| --- | --- | --- |
+| 改了快捷键，快捷站点整份消失；不改键时改键又不生效（重启回默认） | 键位表与「快速开始」站点清单都写 `settings["shortcuts"]`：一个写 dict 一个写 list，谁后写谁把对方冲掉。键位改存 `settings["keymap"]`，老数据在载入时把误写的 dict 挪过去；站点清单读到的仍是 list | `test_keymap_and_site_list_do_not_share_a_settings_key`、`test_store_splits_legacy_key_on_load` |
+| 全局唤回键写死在代码里，帮助页写死同一串，被占用时按了没反应也没处改 | 组合改由设置决定（默认 `Ctrl+Alt+R`），可改可停；`RegisterHotKey` 失败返回真实原因，界面只在注册成功时提这个键；改键后旧组合先撤、新组合现场注册，实测旧键不再触发 | `test_config_page_has_the_startup_row`、`test_hotkey_failure_keeps_a_reason` |
+| 开机自启没有入口，也没有实现 | 新增 `core/autostart.py`：只写当前用户启动项，写完读回一致才算成功；状态分四档（未开启 / 已开启指向当前程序 / 指向别的位置 / 系统不支持），指向旧位置时给「改指到当前程序」 | `test_enable_reads_back_before_claiming_success`、`test_status_parsing_covers_the_four_states` |
+| 用代理时不希望任务栏与 Alt+Tab 里出现这个程序 | 新增「启动时直接进通知区」与「在任务栏显示按钮」两项：后者置 `WS_EX_TOOLWINDOW` 并读回；两者都要求托盘图标自证可见，否则不生效并说明原因 | `test_taskbar_hiding_refuses_without_a_tray`、`test_taskbar_style_is_read_back` |
+
 ## v3.17.13
 
 上一版按报上来的几处逐个修，这一版改的是那一类问题的成因：描边、线条、裁切、尺寸都交给同一套规则算，并把「窗口关掉后回调还在改控件」的死角收掉。

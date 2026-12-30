@@ -25,7 +25,7 @@ from ui import notify as ui_notify
 from ui.dialogs import (ListenDialog, RoutingDialog, AppearanceDialog, ShortcutDialog,
                         KeymapDialog,
                         SourcesDialog, SubscriptionsDialog, SubscriptionDialog,
-                        ShareDialog, HelpDialog)
+                        ShareDialog, HelpDialog, StartupDialog)
 from core import shortcuts as core_shortcuts
 from core import sorting
 from core import store, fetcher, checker, session, geoip
@@ -301,6 +301,7 @@ class MainWindow:
         # 旧的硬绑定还在，一次按键会同时触发「旧键退出」与「新键做别的事」。
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         self._hotkey = None
+        self._hotkey_error = ""     # 注册失败的真实原因，界面只照抄，不自己猜
         self._busy = False
         self._check_cancel = threading.Event()  # 验证取消标志：点"取消验证"后 set
         self._check_scope_label = ""            # 本轮验证范围（待测 / 全部重测）
@@ -453,6 +454,9 @@ class MainWindow:
         # 上经常不够，结果只剩「最小化到任务栏」一条路；二是这类常驻工具的用户
         # 预期就是「装好就一直在通知区」，图标该在窗口露面时一并出现。
         self.root.after(600, self._ensure_tray)
+        # 启动偏好（进通知区 / 任务栏不留按钮）在托盘就绪之后再应用，
+        # 否则会出现"藏了却没有可见入口"的状态
+        self.root.after(760, self._apply_launch_prefs)
         # 主题变更事件：设置对话框切主题时让主窗口即时重绘
         self.root.bind("<<RelayThemeChanged>>", lambda e: self._reapply_theme())
 
@@ -1135,6 +1139,8 @@ class MainWindow:
              self._open_sources),
             ("分流规则", "哪些域名直连、哪些必须走代理",
              self._open_rules),
+            ("启动与键盘", "开机自启 / 启动进通知区 / 任务栏隐藏 / 全局唤回键 / 窗口内快捷键 · 即改即生效",
+             self._open_startup),
         ]
         for i, (title, desc, cmd) in enumerate(items):
             if i:
@@ -3264,7 +3270,7 @@ class MainWindow:
         表是唯一真源：换键只改设置里的 `shortcuts`，这里不写任何键名，
         帮助页与设置对话框也从同一张表读，三处不会各说各的。
         """
-        self._keys = keymap.resolve(self.settings.get("shortcuts"))
+        self._keys = keymap.load(self.settings)
         handlers = self._shortcut_handlers()
         # 换键时先解旧绑，否则同一次按键会同时触发新旧两个动作
         for seq in getattr(self, "_bound_sequences", ()):
@@ -3325,6 +3331,21 @@ class MainWindow:
                 return
             self._lock_selected()
 
+    def _open_startup(self):
+        """配置页「启动与键盘」：开机自启、启动偏好、全局唤回键、窗口内快捷键。
+
+        每一项都是现场生效并当场读回状态：不设"保存"按钮，因为写注册表、
+        注册热键这类动作没法靠一个布尔值"稍后提交"。
+        """
+        for t in self.root.winfo_children():
+            if isinstance(t, tk.Toplevel) and t.title() == "启动与键盘":
+                t.deiconify()
+                t.focus_force()
+                t.lift()
+                return
+        dlg = StartupDialog(self.root, host=self)
+        dlg.focus_force()
+
     def _open_keymap(self):
         """F1：快捷键一览，可在里面按新键替换。"""
         for t in self.root.winfo_children():
@@ -3335,10 +3356,32 @@ class MainWindow:
                 return
         dlg = KeymapDialog(self.root, self._keys)
         self.root.wait_window(dlg)
-        if dlg.result:
-            self.settings["shortcuts"] = dlg.result
-            store.save_settings(self.settings)
-            self._bind_shortcuts()
+        if not dlg.result:
+            return
+        # 反过来也要判：窗口内的键若改到全局键上，全局键会把它抢走，
+        # 所以这一项退回原键，其余照改，并把原因说清。
+        spec = (self.settings.get("hotkey") or "").strip()
+        kept = {}
+        if spec:
+            from ui.hotkey import tk_sequence
+            try:
+                want = keymap.canon(tk_sequence(spec))
+            except ValueError:
+                want = ""
+            if want:
+                for aid, seq in dlg.result.items():
+                    if keymap.canon(seq) == want:
+                        kept[aid] = self._keys.get(aid, seq)
+        mapping = dict(dlg.result)
+        mapping.update(kept)
+        keymap.save(self.settings, mapping)
+        store.save_settings(self.settings)
+        self._bind_shortcuts()
+        if kept:
+            names = "、".join(keymap.label_of(a) for a in kept)
+            self.prog_lbl.configure(
+                text=f"已保存；{names} 与全局唤回键冲突，保留原键")
+        else:
             self.prog_lbl.configure(text="快捷键已保存并立即生效")
 
     def _open_help(self):
@@ -3350,7 +3393,7 @@ class MainWindow:
                 t.focus_force()
                 t.lift()
                 return
-        HelpDialog(self.root, hotkey_label=(self._hotkey.label if getattr(self, "_hotkey", None) else ""))
+        HelpDialog(self.root, hotkey_label=self.hotkey_label())
     # ============ 站点级自动换出口 ============
     def _on_egress_fail(self, host: str):
         """代理线程回调：真实网络动作一律交回主线程，别把代理线程拖住。"""
@@ -3889,10 +3932,13 @@ class MainWindow:
                 self.root.iconify()    # 没有托盘时唯一还能让人找回来的落点
             except Exception:
                 return
-        self.status.set(
-            "keepalive",
-            "已收进通知区，加速继续；双击托盘图标或按 Ctrl+Alt+R 唤回" if tray_ok
-            else "已最小化到任务栏，加速继续；点任务栏或按 Ctrl+Alt+R 唤回")
+        hk = self.hotkey_label()
+        if tray_ok:
+            self.status.set("keepalive", "已收进通知区，加速继续；双击托盘图标"
+                            + (f"或按 {hk} 唤回" if hk else "唤回"))
+        else:
+            self.status.set("keepalive", "已最小化到任务栏，加速继续；点任务栏"
+                            + (f"或按 {hk} 唤回" if hk else "唤回"))
         if not getattr(self, "_told_background", False):
             self._told_background = True
             if tray_ok:
@@ -3902,16 +3948,144 @@ class MainWindow:
                     pass
 
     def _start_hotkey(self):
-        """注册全局唤回热键；注册不上就当没有，界面上不写这个键。"""
+        """按设置注册全局唤回热键；注册不上就当没有，界面上不写这个键。"""
         if getattr(self, "_hotkey", None) is not None:
             return
+        spec = (self.settings.get("hotkey") or "").strip()
+        if not spec:
+            self._hotkey_error = "已关闭"
+            return
         from ui.hotkey import GlobalHotkey
-        hk = GlobalHotkey(lambda: self.root.after(0, self._toggle_from_hotkey))
+        hk = GlobalHotkey(lambda: self.root.after(0, self._toggle_from_hotkey), spec)
         if hk.start():
             self._hotkey = hk
+            self._hotkey_error = ""
+        else:
+            # 失败原因如实留着：界面与配置页照抄，不假称"有这个键"
+            self._hotkey_error = hk.error or "注册失败"
+
+    def hotkey_label(self) -> str:
+        """只在真的注册成功时返回键名；否则空串，调用方据此不写这个键。"""
+        hk = getattr(self, "_hotkey", None)
+        return hk.label if hk is not None else ""
+
+    def hotkey_state(self):
+        """返回 (状态, 键名, 说明)，状态取 on / off / failed。"""
+        from ui.hotkey import spec_label
+        if getattr(self, "_hotkey", None) is not None:
+            return ("on", self._hotkey.label, "窗口收起后按它唤回")
+        spec = (self.settings.get("hotkey") or "").strip()
+        if not spec:
+            return ("off", "", "已关闭：窗口收起后只能用托盘图标唤回")
+        return ("failed", spec_label(spec),
+                self._hotkey_error or "注册失败：组合被占用或系统不支持")
+
+    def global_key_clash(self, spec: str) -> str:
+        """全局键与窗口内键位是否撞车；撞了返回那个动作名，否则空串。
+
+        全局键是系统级抢占，撞上之后窗口内那个动作就永远收不到键，所以不许撞。
+        """
+        from ui.hotkey import parse_spec, tk_sequence
+        try:
+            parse_spec(spec)
+            seq = tk_sequence(spec)
+        except ValueError:
+            return ""
+        want = keymap.canon(seq)
+        for aid, cur in keymap.load(self.settings).items():
+            if keymap.canon(cur) == want:
+                return keymap.label_of(aid)
+        return ""
+
+    def set_hotkey(self, spec: str):
+        """改键 / 停用（传空串）。成功与否以真实注册结果为凭，返回 (ok, 说明)。"""
+        from ui.hotkey import GlobalHotkey, parse_spec
+        spec = (spec or "").strip()
+        if not spec:
+            old = getattr(self, "_hotkey", None)
+            if old is not None:
+                old.stop()
+            self._hotkey = None
+            self._hotkey_error = ""
+            self.settings["hotkey"] = ""
+            store.save_settings(self.settings)
+            return True, "全局快捷键已停用，唤回改用托盘图标"
+        try:
+            parse_spec(spec)
+        except ValueError as exc:
+            return False, str(exc)
+        clash = self.global_key_clash(spec)
+        if clash:
+            return False, f"{spec} 已经绑给窗口内的「{clash}」，全局键会把它抢走，换一个组合"
+        hk = getattr(self, "_hotkey", None)
+        if hk is not None:
+            ok = hk.rebind(spec)
+        else:
+            hk = GlobalHotkey(lambda: self.root.after(0, self._toggle_from_hotkey), spec)
+            ok = hk.start()
+        if not ok:
+            # 旧组合已经撤掉了：如实记成"没有可用的全局键"，不留下假提示
+            self._hotkey = None
+            self._hotkey_error = hk.error or "注册失败"
+            return False, self._hotkey_error
+        self._hotkey = hk
+        self._hotkey_error = ""
+        self.settings["hotkey"] = spec
+        store.save_settings(self.settings)
+        return True, f"{hk.label} 已生效"
+
+    def set_start_hidden(self, on: bool):
+        self.settings["start_hidden"] = bool(on)
+        store.save_settings(self.settings)
+        return True, ("下次启动直接进通知区，不显示窗口" if on else "下次启动正常显示窗口")
+
+    def tray_up(self) -> bool:
+        tray = getattr(self, "_tray", None)
+        try:
+            return tray is not None and tray.is_up()
+        except Exception:
+            return False
+
+    def set_hide_taskbar(self, on: bool):
+        """任务栏按钮：藏之前必须确认托盘图标真的在，否则拒绝并说明。"""
+        from ui import window_style
+        if on and not self.tray_up():
+            self._ensure_tray()
+            if not self.tray_up():
+                return False, "通知区图标没有建起来。藏掉任务栏按钮后就没有可见入口，本次不生效"
+        ok, msg = window_style.apply_taskbar_style(self.root, bool(on))
+        if ok:
+            self.settings["hide_taskbar"] = bool(on)
+            store.save_settings(self.settings)
+        return ok, msg
+
+    def _apply_launch_prefs(self):
+        """启动偏好：进通知区 / 任务栏不留按钮。入口不可靠时不生效并说明。"""
+        hide = bool(self.settings.get("hide_taskbar"))
+        hidden_start = bool(self.settings.get("start_hidden"))
+        if not (hide or hidden_start):
+            return
+        self._ensure_tray()
+        if not self.tray_up():
+            msg = "通知区图标没有建起来，启动偏好未生效（窗口照常显示）"
+            self.status.set("keepalive", msg)
+            return
+        if hide:
+            ok, msg = self.set_hide_taskbar(True)
+            if not ok:
+                self.status.set("keepalive", msg)
+        if hidden_start:
+            try:
+                self.root.withdraw()
+            except Exception:
+                return
+            label = self.hotkey_label()
+            self.status.set("keepalive",
+                            "已在通知区后台运行，加速继续"
+                            + (f"；{label} 唤回" if label else "；双击托盘图标唤回"))
 
     def _toggle_from_hotkey(self):
-        """Ctrl+Alt+R：窗口在托盘/任务栏时唤回，在前台时收进通知区或任务栏。"""
+        """全局唤回键：窗口在通知区/任务栏时唤回，在前台时收进通知区或任务栏。"""
         try:
             if self.root.state() == "withdrawn" or self.root.state() == "iconic":
                 self.show_from_tray()

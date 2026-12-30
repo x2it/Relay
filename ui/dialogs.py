@@ -10,7 +10,7 @@ from config import (FONT_FAMILY, FONT_SIZE, PROTOCOL_LABELS,
 from core import detection as DETECTION
 from core import fetcher
 from core import store as core_store
-from ui.style import (RoundedButton, RelayEntry, DialogTitle, Select,
+from ui.style import (RoundedButton, RelayEntry, DialogTitle, Select, SectionTitle,
                       bind_selection_tools, after_alive, px)
 from ui import theme_service
 
@@ -1533,6 +1533,251 @@ class ShortcutDialog(tk.Toplevel):
 
 
 # ---------- 帮助对话框：用法说明（可滚动，终端风格） ----------
+class StartupDialog(tk.Toplevel):
+    """启动与键盘：开机自启 / 启动偏好 / 全局唤回键 / 窗口内快捷键。
+
+    为什么没有「保存」按钮
+    ----------------------
+    这里每一项都要动系统状态：写当前用户的启动项、注册系统级热键、
+    改窗口的任务栏样式。这些动作没法先攒着再提交，所以每一项都现场执行、
+    当场把真实结果（成功或失败原因）写回这一行，界面不出现"看起来开了、
+    其实没生效"的状态。
+
+    数据来源
+    --------
+    启动项状态每次从注册表读（`core.autostart.status()`），热键状态来自
+    `host.hotkey_state()`（注册成功才返回键名），这里不缓存、不猜测。
+    """
+
+    def __init__(self, master, host):
+        super().__init__(master)
+        self.host = host
+        self.title("启动与键盘")
+        self.configure(bg=theme.COLOR_BG)
+        self.resizable(False, False)
+        self.transient(master)
+        self.result = None
+        self._capturing = False
+
+        body = tk.Frame(self, bg=theme.COLOR_BG, padx=24, pady=18)
+        body.pack(fill="both", expand=True)
+        DialogTitle(body, "启动与键盘",
+                    "改完即生效；开机自启、任务栏与热键的安全边界都在行内写明").pack(
+            anchor="w", pady=(0, 12))
+
+        # ---------- 启动 ----------
+        g1 = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER_STRONG,
+                      highlightthickness=px(1), padx=16, pady=12)
+        g1.pack(fill="x")
+        SectionTitle(g1, "启动").pack(anchor="w")
+        self.auto_var = tk.IntVar(value=0)
+        row1 = tk.Frame(g1, bg=theme.COLOR_CARD)
+        row1.pack(fill="x", pady=(8, 0))
+        tk.Checkbutton(row1, text="开机时自动启动 Relay", variable=self.auto_var,
+                       bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT, font=(FONT_FAMILY, FONT_SIZE),
+                       activebackground=theme.COLOR_CARD, selectcolor=theme.COLOR_BG,
+                       bd=0, highlightthickness=0,
+                       command=self._on_autostart).pack(side="left")
+        self.auto_state = tk.Label(row1, text="", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
+                                   font=(FONT_FAMILY, FONT_SIZE - 1))
+        self.auto_state.pack(side="left", padx=(12, 0))
+        self.auto_fix = RoundedButton(row1, "改指到当前程序", kind="ghost",
+                                      command=self._on_autostart_repair)
+        self.auto_detail = tk.Label(g1, text="", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
+                                    font=(FONT_FAMILY, FONT_SIZE - 1), anchor="w",
+                                    justify="left", wraplength=px(430))
+        self.auto_detail.pack(anchor="w", pady=(4, 0))
+
+        # 勾选框只放短句，解释放到行下的灰字里并限宽换行：
+        # 长句塞进 Checkbutton 不会换行，会把窗口撑宽、右端被裁掉。
+        self.hidden_start_var = tk.IntVar(
+            value=1 if self.host.settings.get("start_hidden") else 0)
+        tk.Checkbutton(g1, text="启动时直接进通知区",
+                       variable=self.hidden_start_var, bg=theme.COLOR_CARD,
+                       fg=theme.COLOR_TEXT, font=(FONT_FAMILY, FONT_SIZE),
+                       activebackground=theme.COLOR_CARD, selectcolor=theme.COLOR_BG,
+                       bd=0, highlightthickness=0,
+                       command=self._on_start_hidden).pack(anchor="w", pady=(10, 0))
+        tk.Label(g1, text="不显示窗口，开机后安静待在通知区；唤回靠托盘图标或全局快捷键",
+                 bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
+                 font=(FONT_FAMILY, FONT_SIZE - 1), anchor="w", justify="left",
+                 wraplength=px(470)).pack(anchor="w", padx=(px(20), 0))
+        self.taskbar_var = tk.IntVar(
+            value=0 if self.host.settings.get("hide_taskbar") else 1)
+        tk.Checkbutton(g1, text="在任务栏显示按钮",
+                       variable=self.taskbar_var, bg=theme.COLOR_CARD,
+                       fg=theme.COLOR_TEXT, font=(FONT_FAMILY, FONT_SIZE),
+                       activebackground=theme.COLOR_CARD, selectcolor=theme.COLOR_BG,
+                       bd=0, highlightthickness=0,
+                       command=self._on_taskbar).pack(anchor="w", pady=(8, 0))
+        tk.Label(g1, text="关掉后任务栏与 Alt+Tab 都不出现 Relay；必须先有通知区图标，否则不生效",
+                 bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
+                 font=(FONT_FAMILY, FONT_SIZE - 1), anchor="w", justify="left",
+                 wraplength=px(470)).pack(anchor="w", padx=(px(20), 0))
+        tk.Label(g1, text="这几项只改本机这份程序怎么出现与唤回，不动系统代理开关与节点池",
+                 bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
+                 font=(FONT_FAMILY, FONT_SIZE - 1), anchor="w", justify="left",
+                 wraplength=px(470)).pack(anchor="w", pady=(8, 0))
+
+        # ---------- 键盘 ----------
+        g2 = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER_STRONG,
+                      highlightthickness=px(1), padx=16, pady=12)
+        g2.pack(fill="x", pady=(12, 0))
+        SectionTitle(g2, "键盘").pack(anchor="w")
+        row2 = tk.Frame(g2, bg=theme.COLOR_CARD)
+        row2.pack(fill="x", pady=(8, 0))
+        tk.Label(row2, text="全局唤回", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
+                 font=(FONT_FAMILY, FONT_SIZE), width=10, anchor="w").pack(side="left")
+        self.hk_state = tk.Label(row2, text="", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
+                                 font=(FONT_FAMILY, FONT_SIZE), anchor="w")
+        self.hk_state.pack(side="left")
+        RoundedButton(row2, "停用", kind="ghost",
+                      command=self._on_hotkey_off).pack(side="right")
+        self.hk_edit = RoundedButton(row2, "改键", kind="ghost", command=self._on_hotkey_edit)
+        self.hk_edit.pack(side="right", padx=(0, 8))
+        self.hk_detail = tk.Label(g2, text="", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_FAINT,
+                                  font=(FONT_FAMILY, FONT_SIZE - 1), anchor="w",
+                                  justify="left", wraplength=px(430))
+        self.hk_detail.pack(anchor="w", pady=(4, 0))
+
+        row3 = tk.Frame(g2, bg=theme.COLOR_CARD)
+        row3.pack(fill="x", pady=(10, 0))
+        tk.Label(row3, text="窗口内快捷键", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
+                 font=(FONT_FAMILY, FONT_SIZE), width=10, anchor="w").pack(side="left")
+        self._keys_sum = tk.Label(row3, text="", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
+                                  font=(FONT_FAMILY, FONT_SIZE), anchor="w")
+        self._keys_sum.pack(side="left")
+        RoundedButton(row3, "打开一览", kind="ghost",
+                      command=self._open_keymap).pack(side="right")
+
+        self.hint = tk.Label(body, text="", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
+                             font=(FONT_FAMILY, FONT_SIZE - 1), anchor="w",
+                             justify="left", wraplength=px(520))
+        self.hint.pack(fill="x", pady=(10, 0))
+
+        btns = tk.Frame(body, bg=theme.COLOR_BG)
+        btns.pack(fill="x", pady=(12, 0))
+        RoundedButton(btns, "关闭", command=self.destroy).pack(side="right")
+
+        self.bind("<KeyPress>", self._on_capture_key)
+        self.bind("<Escape>", lambda _e: self._stop_capture())
+        fit_window(self, 600, 440)
+        self.geometry(f"+{master.winfo_rootx() + 70}+{master.winfo_rooty() + 60}")
+        self.refresh()
+
+    # ---------- 状态回显 ----------
+    def refresh(self):
+        from core import autostart
+        st = autostart.status()
+        state = st["state"]
+        self.auto_var.set(1 if st["enabled"] else 0)
+        text = {
+            "on": "已开启 · 指向当前程序",
+            "off": "未开启",
+            "stale": "已开启 · 指向别的位置",
+            "unsupported": "当前系统不支持",
+        }.get(state, "未开启")
+        self.auto_state.configure(text=text,
+                                  fg=theme.COLOR_GOOD if state == "on" else
+                                  (theme.COLOR_WARN if state == "stale" else theme.COLOR_TEXT_MUTED))
+        detail = st["reason"]
+        if state == "stale":
+            detail += f"：{st['raw']}"
+        elif state == "on":
+            detail += f"：{st['expected']}"
+        self.auto_detail.configure(text=detail)
+        if state == "stale":
+            self.auto_fix.pack(side="right")
+        else:
+            self.auto_fix.pack_forget()
+        self._set_enabled(self.auto_state, st["state"] != "unsupported")
+
+        hk_state, label, hk_detail = self.host.hotkey_state()
+        self.hk_state.configure(
+            text={"on": label, "off": "已关闭", "failed": f"{label} 未生效"}.get(hk_state, "已关闭"),
+            fg=theme.COLOR_GOOD if hk_state == "on" else
+            (theme.COLOR_WARN if hk_state == "failed" else theme.COLOR_TEXT_MUTED))
+        self.hk_detail.configure(text=hk_detail)
+        keys = self.host._keys if isinstance(getattr(self.host, "_keys", None), dict) else {}
+        self._keys_sum.configure(text=f"{len(keys)} 项，F1 随时打开一览并可改键")
+
+    @staticmethod
+    def _set_enabled(widget, on: bool):
+        """不可用的项只降文字，不摆一个点了没反应的按钮。"""
+        widget.configure(fg=theme.COLOR_TEXT if on else theme.COLOR_TEXT_FAINT)
+
+    def _say(self, text: str, ok: bool = True):
+        self.hint.configure(text=text, fg=theme.COLOR_GOOD if ok else theme.COLOR_WARN)
+
+    # ---------- 启动 ----------
+    def _on_autostart(self):
+        from core import autostart
+        want = bool(self.auto_var.get())
+        ok, msg = autostart.enable() if want else autostart.disable()
+        self._say(msg, ok)
+        self.refresh()
+        if not ok:
+            # 写失败就把勾选状态退回真实状态，别让界面比事实乐观
+            self.auto_var.set(1 if autostart.status()["enabled"] else 0)
+
+    def _on_autostart_repair(self):
+        from core import autostart
+        ok, msg = autostart.repair()
+        self._say(msg, ok)
+        self.refresh()
+
+    def _on_start_hidden(self):
+        ok, msg = self.host.set_start_hidden(bool(self.hidden_start_var.get()))
+        self._say(msg, ok)
+
+    def _on_taskbar(self):
+        ok, msg = self.host.set_hide_taskbar(not bool(self.taskbar_var.get()))
+        self._say(msg, ok)
+        if not ok:
+            self.taskbar_var.set(0 if self.host.settings.get("hide_taskbar") else 1)
+
+    # ---------- 键盘 ----------
+    def _on_hotkey_off(self):
+        ok, msg = self.host.set_hotkey("")
+        self._say(msg, ok)
+        self.refresh()
+
+    def _on_hotkey_edit(self):
+        self._capturing = True
+        self.hk_detail.configure(text="正在录键：按下新的组合键（Ctrl / Alt / Shift + 字母或 F1-F12），Esc 取消",
+                                 fg=theme.COLOR_PRIMARY)
+        self.focus_force()
+
+    def _stop_capture(self):
+        if not self._capturing:
+            return
+        self._capturing = False
+        self.refresh()
+
+    def _on_capture_key(self, event):
+        if not self._capturing:
+            return
+        from ui import keymap as KM
+        if event.keysym == "Escape":
+            self._stop_capture()
+            return "break"
+        seq = KM.tk_sequence_from_event(event)
+        if not seq:
+            self.hk_detail.configure(text="这个键不能单独用：全局键必须带 Ctrl / Alt / Shift",
+                                     fg=theme.COLOR_WARN)
+            return "break"
+        spec = KM.display(seq)
+        ok, msg = self.host.set_hotkey(spec)
+        self._capturing = False
+        self._say(msg, ok)
+        self.refresh()
+        return "break"
+
+    def _open_keymap(self):
+        self.host._open_keymap()
+        self.refresh()
+
+
 class HelpDialog(tk.Toplevel):
     """本地代理用法 + 意义 + 自检清单 + 分流说明。"""
 
@@ -1577,7 +1822,7 @@ class HelpDialog(tk.Toplevel):
          "  快筛样本填 0 = 不抽样，全部试一遍\n"
          "· 每天点一次「快速开始」刷新：免费节点失效率高\n"
          "· 点窗口右上角关闭不是退出（加速继续）：普通情况下窗口收进通知区，\
-双击托盘图标或按 Ctrl+Alt+R 唤回；系统里建不出托盘图标时自动退到任务栏，\
+双击托盘图标{hotkey_tail}；系统里建不出托盘图标时自动退到任务栏，\
 点任务栏一样回来。顶栏「退出」才是真退出\n"
          "· 两种落点都由程序自己判断，不会出现「点了关闭、窗口没了、还找不回来」\n"
          "· 关闭应用：系统代理会自动还原，进程崩溃也不会让你断网\n"
@@ -1641,7 +1886,8 @@ class HelpDialog(tk.Toplevel):
     def _write(self, txt):
         """终端风格渲染：标题主色粗体，段落中性灰，[xx] 关键词主色。"""
         from ui import keymap as _KM
-        sections = list(self.SECTIONS) + [(
+        tail = f"或按 {self._hotkey_label} 唤回" if self._hotkey_label else "唤回"
+        sections = [(t, b.replace("{hotkey_tail}", tail)) for t, b in self.SECTIONS] + [(
             "六、键盘快捷键",
             "按下即生效，全部可在 F1 里改键：\n" + "\n".join(_KM.section_lines())
             + "\n改键规则：单个字母或数字必须配 Ctrl / Alt / Shift；F1-F12 可单独用。",

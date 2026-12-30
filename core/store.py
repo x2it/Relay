@@ -267,6 +267,12 @@ def load_settings() -> Dict:
         "fetch_total": 3000,
         "direct_domains": list(DIRECT_DOMAINS_CN),   # 直连域名清单
         "proxy_domains": list(PROXY_DOMAINS),         # 强制代理清单
+        # 全局唤回快捷键：写法与窗口内键一致（Ctrl+Alt+R）。空串 = 不注册。
+        "hotkey": "Ctrl+Alt+R",
+        # 启动就进通知区，不显示窗口（BOOL）
+        "start_hidden": False,
+        # 窗口在任务栏不留按钮（BOOL）；托盘不可用时不生效，界面会说明
+        "hide_taskbar": False,
     }
     if not os.path.exists(SETTINGS_FILE):
         return default
@@ -274,9 +280,31 @@ def load_settings() -> Dict:
         with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
             d = json.load(f)
             default.update(d)
-            return default
+            return _migrate_keymap(default)
     except Exception:
         return default
+
+
+KEYMAP_KEY = "keymap"
+
+
+def _migrate_keymap(settings: Dict) -> Dict:
+    """老版本把键位表（dict）误写进 "shortcuts"（那里本该是站点清单 list）。
+
+    就地改名为 "keymap"：站点清单读回时拿到的是 list，键位表拿到的是 dict，
+    两者不再互相覆盖。改完由调用方落盘。
+    """
+    legacy = settings.get(KEYMAP_KEY)
+    mixed = settings.get("shortcuts")
+    if isinstance(mixed, dict):
+        if not isinstance(legacy, dict):
+            settings[KEYMAP_KEY] = mixed
+        settings.pop("shortcuts", None)
+        try:
+            save_settings({k: v for k, v in settings.items()})
+        except Exception:
+            pass
+    return settings
 
 
 def save_settings(s: Dict) -> None:

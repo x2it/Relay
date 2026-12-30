@@ -106,7 +106,7 @@ def test_event_to_sequence_round_trips():
 
 def test_main_window_binds_every_action():
     src = (ROOT / "ui" / "main_window.py").read_text(encoding="utf-8")
-    assert "keymap.resolve(" in src
+    assert "keymap.load(self.settings)" in src
     assert "self._bind_shortcuts()" in src
     block = src.split("def _shortcut_handlers", 1)[1].split("def _focus_search", 1)[0]
     mapped = set(re.findall(r'"(\w+)":', block))
