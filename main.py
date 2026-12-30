@@ -30,6 +30,7 @@ def _harden_console_io() -> None:
 _harden_console_io()
 
 import tkinter as tk
+from tkinter import TclError
 from ui.main_window import MainWindow
 from config import APP_NAME, APP_VERSION, BRAND_NAME
 
@@ -682,6 +683,13 @@ def main():
     # 这里统一接住：记一条到 errlog（诊断面板第 7 节能看到），并在状态行说一句。
     def _tk_exception(exc_type, exc, tb):
         from core import errlog
+        # 控件已销毁的竞态：后台线程收尾或上一轮 after 回调碰到刚被关掉的窗口，
+        # Tk 只会报 invalid command name "...!roundedbutton2"。用户关窗那一刻
+        # 这个动作本来就没意义了，既不是功能坏了，也不该进诊断第 7 节制造恐慌。
+        if exc_type is TclError or isinstance(exc, TclError):
+            msg = str(exc)
+            if "invalid command name" in msg or "application has been destroyed" in msg:
+                return
         # 只记一条摘要不够用：真机上出现过只留
         # 「Misc.configure() takes from 1 to 2 positional …」而查不到是哪一行，
         # 所以把出错位置（文件:行）一并带进 detail。

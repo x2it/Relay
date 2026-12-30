@@ -17,7 +17,8 @@ from config import (APP_VERSION, BRAND_NAME, BRAND_REPO, BRAND_SITE, BRAND_SUBTA
 from ui.actions import action_states
 from ui.style import (LinkLabel, apply_style, apply_tree_tags, apply_text_tags, RoundedButton, StatusBar, Card, Icon, NavItem,
                      set_progress_state,
-                      TermLine, RelayEntry, BrandMark, SectionTitle, Select)
+                      TermLine, RelayEntry, BrandMark, SectionTitle, Select,
+                     alive, after_alive, px)
 from ui import theme_service
 from ui import keymap
 from ui import notify as ui_notify
@@ -417,6 +418,12 @@ class MainWindow:
         tk.Label(topbar, text="分流", bg=theme.COLOR_BAR, fg=theme.COLOR_TEXT_FAINT,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(side="right", padx=(0, 6))
 
+        # 顶栏高度按控件实际需要算：上下各 9 像素留白 + 底部 1 像素分隔线。
+        # 写死 48 时，只要字号或缩放变大一点，控件就顶到分隔线上、底边描边被裁。
+        top.update_idletasks()
+        need = max((w.winfo_reqheight() for w in topbar.winfo_children()), default=30)
+        top.configure(height=need + 19)
+
         # ---- 内容区：三视图容器 ----
         content = tk.Frame(self.root, bg=theme.COLOR_BG)
         content.pack(fill="both", expand=True)
@@ -558,7 +565,7 @@ class MainWindow:
             elif cls == "Entry":
                 try:
                     w.configure(bg=theme.COLOR_ENTRY_BG, fg=theme.COLOR_TEXT,
-                                highlightbackground=theme.COLOR_BORDER,
+                                highlightbackground=theme.COLOR_BORDER_STRONG,
                                 insertbackground=theme.COLOR_TEXT,
                                 selectbackground=theme.COLOR_PRIMARY_SOFT,
                                 selectforeground=theme.COLOR_PRIMARY)
@@ -754,12 +761,12 @@ class MainWindow:
         self.pool_counts_lbl = tk.Label(pi, text="", bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
                                         font=(FONT_FAMILY, FONT_SIZE + 1))
         self.pool_counts_lbl.pack(anchor="w")
-        bar = tk.Frame(pi, bg=theme.COLOR_HOVER, height=6)
+        bar = tk.Frame(pi, bg=theme.COLOR_HOVER, height=px(6))
         bar.pack(fill="x", pady=(8, 0))
         bar.pack_propagate(False)
         self.pool_bar_ok = tk.Frame(bar, bg=theme.COLOR_GOOD)
         self.pool_bar_bad = tk.Frame(bar, bg=theme.COLOR_BAD)
-        self.pool_bar_un = tk.Frame(bar, bg=theme.COLOR_BORDER)
+        self.pool_bar_un = tk.Frame(bar, bg=theme.COLOR_BORDER_STRONG)
         for piece in (self.pool_bar_ok, self.pool_bar_bad, self.pool_bar_un):
             piece.pack(side="left", fill="y")
         bar.bind("<Configure>", lambda e: self._paint_pool_bar())
@@ -1131,7 +1138,7 @@ class MainWindow:
         ]
         for i, (title, desc, cmd) in enumerate(items):
             if i:
-                tk.Frame(ci, height=1, bg=theme.COLOR_BORDER).pack(fill="x")
+                tk.Frame(ci, height=px(1), bg=theme.COLOR_BORDER).pack(fill="x")
             row = tk.Frame(ci, bg=theme.COLOR_CARD, cursor="hand2")
             row.pack(fill="x", pady=1)
             left = tk.Frame(row, bg=theme.COLOR_CARD)
@@ -1203,7 +1210,7 @@ class MainWindow:
             bg = parent["bg"]
         except Exception:
             pass
-        tk.Frame(parent, width=8, bg=bg).pack(side="left")
+        tk.Frame(parent, width=px(8), bg=bg).pack(side="left")
 
     # ---------------- 表格 ----------------
     def _on_sort(self, col):
@@ -2512,8 +2519,8 @@ class MainWindow:
                  bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
                  font=(FONT_FAMILY, FONT_SIZE - 1)).pack(anchor="w", pady=(2, 12))
 
-        log_wrap = tk.Frame(wrap, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER,
-                            highlightthickness=1)
+        log_wrap = tk.Frame(wrap, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER_STRONG,
+                            highlightthickness=px(1))
         log_wrap.pack(fill="both", expand=True)
         log = tk.Text(log_wrap, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
                       font=(FONT_FAMILY, FONT_SIZE - 1),
@@ -2539,7 +2546,7 @@ class MainWindow:
         run_btn.pack(side="right")
 
         # 打开后自动开始
-        self.root.after(200, lambda: self._run_diagnostic(dlg, run_btn, tip))
+        after_alive(dlg, 200, lambda: self._run_diagnostic(dlg, run_btn, tip))
 
     def _save_diagnostic_report(self, dlg):
         """把出口自检结果落成 JSON：用户能拿它去反馈「到底哪一步不通」。"""
@@ -2568,6 +2575,8 @@ class MainWindow:
         为什么必须这样：出口自检要真的拉 4 个网站首页，最坏十几秒；
         同步跑会把窗口冻住，用户以为软件死了，这正是「专业」与「能用」的分界。
         """
+        if not alive(dlg):
+            return                      # 窗口在自动开始的 200ms 内被关掉了
         btn.set_text("诊断中…")
         btn.configure_state("disabled")
         tip_lbl.configure(text="")
@@ -2578,6 +2587,11 @@ class MainWindow:
         stop = threading.Event()
 
         def pump():
+            # 用户随时会关掉诊断窗：窗口没了就别再动 log，也不要再排下一轮，
+            # 否则线程收尾时去 configure 已销毁的控件就是 TclError。
+            if not alive(dlg) or not alive(log):
+                stop.set()
+                return
             while True:
                 try:
                     line, tag = q.get_nowait()
@@ -2588,7 +2602,7 @@ class MainWindow:
                 log.see("end")
                 log.configure(state="disabled")
             if not stop.is_set():
-                dlg.after(80, pump)
+                after_alive(dlg, 80, pump)
 
         def post(line, tag=None): q.put((line, tag))
         def write(line, tag=None): post(line, tag)
@@ -2603,10 +2617,17 @@ class MainWindow:
                 post(f"  诊断中断：{type(exc).__name__}: {exc}", "fail")
             finally:
                 stop.set()
-                self.root.after(0, lambda: (
-                    btn.set_text("重新诊断"),
-                    btn.configure_state("normal"),
-                    tip_lbl.configure(text="诊断完成")))
+
+                def _finish():
+                    # 窗口已关：什么都不做（诊断结果已经没人要看）
+                    if not alive(dlg):
+                        return
+                    btn.set_text("重新诊断")
+                    btn.configure_state("normal")
+                    if alive(tip_lbl):
+                        tip_lbl.configure(text="诊断完成")
+
+                after_alive(dlg, 0, _finish)
 
         pump()
         threading.Thread(target=work, daemon=True).start()

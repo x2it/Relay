@@ -6,6 +6,7 @@
     <color name="relay_surface_2_dark">#1A1E24</color>
     <color name="relay_surface_3_dark">#222730</color>
     <color name="relay_border_dark">#262C35</color>
+    <color name="relay_border_strong_dark">#3A424E</color>
     <color name="relay_divider_dark">#1A1E24</color>
     <color name="relay_text_dark">#EDEFF2</color>
     <color name="relay_text_muted_dark">#A0A8B3</color>
@@ -32,6 +33,7 @@
     <color name="relay_surface_2_light">#F0F2F5</color>
     <color name="relay_surface_3_light">#E6E9EE</color>
     <color name="relay_border_light">#E2E5EA</color>
+    <color name="relay_border_strong_light">#C4CBD5</color>
     <color name="relay_divider_light">#EEF0F3</color>
     <color name="relay_text_light">#14171C</color>
     <color name="relay_text_muted_light">#565E6B</color>

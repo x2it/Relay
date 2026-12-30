@@ -38,8 +38,8 @@
 
 | 目标 | 平台 | 源码位置 | 版本 |
 |------|------|----------|------|
-| Relay Desktop | Windows 桌面 | 根目录（`main.py`） | v3.17.12 |
-| Relay Android | Android | `android/` | v3.17.12（versionCode 105） |
+| Relay Desktop | Windows 桌面 | 根目录（`main.py`） | v3.17.13 |
+| Relay Android | Android | `android/` | v3.17.13（versionCode 106） |
 | Relay Console | Web 控制台 / HTTP API / CLI / MCP | `console/`、`relayctl/` | 与桌面端同一版本号 |
 
 安装包见上节「下载」；逐版改动见 [`CHANGELOG.md`](CHANGELOG.md)。
@@ -158,10 +158,11 @@ python -m console --port 8765       # 独立起控制台，读本地数据目录
 
 ### 最近三版
 
-当前桌面版 **v3.17.12**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前桌面版 **v3.17.13**。逐版细节见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 | 版本 | 主要变化 |
 |---|---|
+| v3.17.13 | 结构描边与分隔线分成两级（控件边界看得见、分隔线仍轻），像素尺寸随界面缩放换算（200% 下描边仍是完整一条），禁用态按按钮形态分档（工具类只降文字不再加框），关窗瞬间的延迟回调不再摸已销毁控件 |
 | v3.17.12 | 圆角按钮改用精确多边形成边（禁用态描边不再只剩顶上一线），顶栏先扣分隔线再装控件（底边描边不被切），工具条分组改用留白不再画与边框同色的竖线 |
 | v3.17.11 | 卡面只报判定站点，其余站点证据移入长按；修掉超时连锁取消导致所有按钮失灵、主机名解析无时限导致验证永不结束、进度按 await 顺序上报导致停在 0/N |
 | v3.17.10 | 加减按钮按住连加，并发上限 64 的由来写进说明；桌面「验证与选路」补同时探测的节点，`core/ready.py` 去掉写死的 16 与 32；ViewModel 回退值改引 PrefRange |

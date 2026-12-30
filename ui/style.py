@@ -43,6 +43,55 @@ def txt(text: str) -> str:
     return " ".join((text or "").split())
 
 
+# ---------- 像素尺寸的 DPI 换算 ----------
+# 字号是 point，tk 会随 tk scaling 自动放大；但高度、圆角、描边粗细、1px 分隔线
+# 都是像素，写死 1 在 200% 缩放下只剩半个视觉像素，于是「描边看起来缺一截」。
+# 所有「px 数值」一律过一遍 px()，四端尺寸口径才一致。
+_BASE_SCALING = 1.3333          # 96 DPI 下 tk scaling 的默认值，即 100%
+
+
+def ui_scale() -> float:
+    """当前界面缩放（1.0 = 100%，1.5 = 150%，2.0 = 200%）。"""
+    try:
+        s = float(tk._default_root.tk.call("tk", "scaling")) / _BASE_SCALING
+    except Exception:                      # noqa: BLE001 - 无 root 或取值失败按 100%
+        return 1.0
+    return min(3.0, max(1.0, s))
+
+
+def px(n: float = 1) -> int:
+    """把设计稿像素换算成当前缩放下的物理像素（至少 1）。"""
+    return max(1, int(round(n * ui_scale())))
+
+
+def alive(widget) -> bool:
+    """控件是否还活着。
+
+    后台线程跑完再摸界面时，对话框可能已经被用户关掉；此时任何 configure /
+    itemconfigure 都会抛 TclError: invalid command name ...!roundedbutton2。
+    凡「稍后再改界面」的路径必须先问一句 alive()。
+    """
+    try:
+        return bool(widget.winfo_exists())
+    except Exception:                      # noqa: BLE001 - 已销毁
+        return False
+
+
+def after_alive(widget, ms: int, fn):
+    """延迟回调：控件已销毁就不排程，真正执行时再确认一次。"""
+    if not alive(widget):
+        return None
+
+    def _run():
+        if alive(widget):
+            fn()
+
+    try:
+        return widget.after(ms, _run)
+    except Exception:                      # noqa: BLE001 - 窗口正在销毁
+        return None
+
+
 # ---------- 标记体系（仅状态，不含操作图标） ----------
 class Icon:
     """状态标记：只表达状态，不做装饰。按钮文字前缀一律不带占位符号。"""
@@ -117,15 +166,15 @@ class TermLine(tk.Frame):
     """terminal 分隔线：细横线。"""
 
     def __init__(self, master, **kw):
-        super().__init__(master, bg=theme.COLOR_BORDER, height=1, **kw)
+        super().__init__(master, bg=theme.COLOR_BORDER, height=px(1), **kw)
 
 
 class RelayEntry(tk.Entry):
     """统一输入框：扁平无凸起、聚焦主色描边、主题自适应。"""
 
     def __init__(self, master, **kw):
-        super().__init__(master, relief="flat", bd=0, highlightthickness=1,
-                         highlightbackground=theme.COLOR_BORDER,
+        super().__init__(master, relief="flat", bd=0, highlightthickness=px(1),
+                         highlightbackground=theme.COLOR_BORDER_STRONG,
                          highlightcolor=theme.COLOR_PRIMARY,
                          bg=theme.COLOR_ENTRY_BG, fg=theme.COLOR_TEXT,
                          insertbackground=theme.COLOR_TEXT,
@@ -135,7 +184,7 @@ class RelayEntry(tk.Entry):
         self.bind("<FocusIn>", lambda e: self.configure(
             highlightbackground=theme.COLOR_PRIMARY, highlightcolor=theme.COLOR_PRIMARY))
         self.bind("<FocusOut>", lambda e: self.configure(
-            highlightbackground=theme.COLOR_BORDER, highlightcolor=theme.COLOR_BORDER))
+            highlightbackground=theme.COLOR_BORDER_STRONG, highlightcolor=theme.COLOR_BORDER_STRONG))
 
     def set_placeholder(self, text, muted=True):
         """浅色占位提示（真实内容置空时显示）。"""
@@ -165,7 +214,7 @@ class RelayEntry(tk.Entry):
     def apply_theme(self):
         self.configure(bg=theme.COLOR_ENTRY_BG, fg=theme.COLOR_TEXT,
                        insertbackground=theme.COLOR_TEXT,
-                       highlightbackground=theme.COLOR_BORDER,
+                       highlightbackground=theme.COLOR_BORDER_STRONG,
                        highlightcolor=theme.COLOR_PRIMARY,
                        selectbackground=theme.COLOR_PRIMARY_SOFT,
                        selectforeground=theme.COLOR_PRIMARY)
@@ -337,6 +386,9 @@ def apply_style(root: tk.Tk):
         pass
 
     f = (FONT_FAMILY, FONT_SIZE)
+    # 表格行高按行高算：写死 32 在放大字号或高缩放下会把字上下切掉，
+    # 而且树表的行是等高批绘的，一行被裁整张表都跟着难读。
+    _row_h = max(32, tkfont.Font(font=f).metrics("linespace") + 14)
 
     # Frame
     s.configure("TFrame", background=theme.COLOR_BG)
@@ -362,16 +414,16 @@ def apply_style(root: tk.Tk):
     s.configure("Treeview",
                 background=theme.COLOR_CARD, foreground=theme.COLOR_TEXT,
                 fieldbackground=theme.COLOR_CARD,
-                bordercolor=theme.COLOR_BORDER, lightcolor=theme.COLOR_BORDER,
-                darkcolor=theme.COLOR_BORDER,
-                borderwidth=1, relief="solid",
-                font=f, rowheight=32)
+                bordercolor=theme.COLOR_BORDER_STRONG, lightcolor=theme.COLOR_BORDER_STRONG,
+                darkcolor=theme.COLOR_BORDER_STRONG,
+                borderwidth=px(1), relief="solid",
+                font=f, rowheight=_row_h)
     s.configure("Treeview.Heading",
                 background=theme.COLOR_ROW_ALT, foreground=theme.COLOR_TEXT_MUTED,
                 font=(FONT_FAMILY, FONT_SCALE["label"], "bold"),
-                bordercolor=theme.COLOR_BORDER, lightcolor=theme.COLOR_BORDER,
-                darkcolor=theme.COLOR_BORDER,
-                borderwidth=1, relief="raised", padding=(8, 7))
+                bordercolor=theme.COLOR_BORDER_STRONG, lightcolor=theme.COLOR_BORDER_STRONG,
+                darkcolor=theme.COLOR_BORDER_STRONG,
+                borderwidth=px(1), relief="raised", padding=(8, 7))
     s.map("Treeview.Heading",
           background=[("active", theme.COLOR_HOVER)])
     s.map("Treeview",
@@ -409,7 +461,7 @@ def apply_style(root: tk.Tk):
     s.configure("TCombobox",
                 fieldbackground=theme.COLOR_CARD, foreground=theme.COLOR_TEXT,
                 background=theme.COLOR_CARD, borderwidth=0, relief="flat",
-                bordercolor=theme.COLOR_BORDER, lightcolor=theme.COLOR_CARD,
+                bordercolor=theme.COLOR_BORDER_STRONG, lightcolor=theme.COLOR_CARD,
                 darkcolor=theme.COLOR_CARD,
                 arrowcolor=theme.COLOR_TEXT_MUTED, arrowsize=11,
                 padding=(8, 5))
@@ -429,8 +481,8 @@ def apply_style(root: tk.Tk):
 
     # Progressbar：精致主色细条
     s.configure("Horizontal.TProgressbar",
-                background=theme.COLOR_PRIMARY, troughcolor=theme.COLOR_BORDER,
-                borderwidth=0, thickness=4, lightcolor=theme.COLOR_PRIMARY,
+                background=theme.COLOR_PRIMARY, troughcolor=theme.COLOR_BORDER_STRONG,
+                borderwidth=0, thickness=px(4), lightcolor=theme.COLOR_PRIMARY,
                 darkcolor=theme.COLOR_PRIMARY)
 
 
@@ -475,34 +527,36 @@ def set_progress_state(bar, state: str) -> None:
         "running": theme.COLOR_PRIMARY,
         "done": theme.COLOR_GOOD,
         "error": theme.COLOR_DANGER_STRONG,
-        "idle": theme.COLOR_BORDER,
+        "idle": theme.COLOR_BORDER_STRONG,
     }.get(state, theme.COLOR_PRIMARY)
     name = f"Relay{state.title()}.Horizontal.TProgressbar"
     try:
         st = ttk.Style()
-        st.configure(name, background=color, troughcolor=theme.COLOR_BORDER,
-                     borderwidth=0, thickness=4, lightcolor=color, darkcolor=color)
+        st.configure(name, background=color, troughcolor=theme.COLOR_BORDER_STRONG,
+                     borderwidth=0, thickness=px(4), lightcolor=color, darkcolor=color)
         bar.configure(style=name)
     except Exception:  # noqa: BLE001 - 样式失败不影响进度本身
         pass
 
 
-def _round_rect(canvas, x, y, w, h, r, **kw):
+def _round_rect(canvas, x1, y1, x2, y2, r, **kw):
     """在 canvas 上画圆角矩形。
 
-    早先是用四个角点加 ``smooth=True`` 让 Tk 自己抹圆，代价是描边完全不可信：
-    平滑样条会把整条边当成曲线重新插值，只有描边没有填充时（禁用态）只剩顶上
-    一条线和两段短短的竖线，看上去像被截断的边框。这里按四分之一圆逐点算出
-    轮廓，``smooth=False``，描边就是真实的边，宽度、圆角与像素一一对应。
+    参数是左上角与右下角的绝对坐标（x1, y1, x2, y2），不是「起点 + 宽高」：
+    原先第二个角按 `x + w` 算，右侧与下侧的描边正好落到画布外一像素，
+    平时被填充色盖住看不出来，只有描边态（置灰）才露出来缺一条边。
+
+    轮廓按四分之一圆逐点算出、``smooth=False``：交给 Tk 的平滑样条，
+    直边会被当曲线重插值带出画布，只剩顶上一条线。
     """
-    r = max(0, min(r, (w - x) / 2, (h - y) / 2))
+    r = max(0, min(r, (x2 - x1) / 2, (y2 - y1) / 2))
     steps = 6
     pts = []
     corners = (
-        (x + w - r, y + r, -90),      # 右上
-        (x + w - r, y + h - r, 0),    # 右下
-        (x + r, y + h - r, 90),       # 左下
-        (x + r, y + r, 180),          # 左上
+        (x2 - r, y1 + r, -90),        # 右上
+        (x2 - r, y2 - r, 0),          # 右下
+        (x1 + r, y2 - r, 90),         # 左下
+        (x1 + r, y1 + r, 180),        # 左上
     )
     for cx, cy, start in corners:
         for i in range(steps + 1):
@@ -561,8 +615,8 @@ class _ButtonTip:
                      bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT_MUTED,
                      font=(FONT_FAMILY, FONT_SIZE - 2),
                      padx=9, pady=6, bd=0,
-                     highlightthickness=1,
-                     highlightbackground=theme.COLOR_BORDER).pack()
+                     highlightthickness=px(1),
+                     highlightbackground=theme.COLOR_BORDER_STRONG).pack()
             win.wm_geometry(f"+{x}+{y}")
             self._win = win
         except Exception:  # noqa: BLE001 - 提示失败不影响主功能
@@ -597,7 +651,7 @@ class RoundedButton(tk.Canvas):
     KINDS = ("primary", "soft", "ghost", "danger", "recover")
 
     def __init__(self, master, text, command=None, kind="primary",
-                 width=None, height=30, padx=14, why="", **kw):
+                 width=None, height=None, padx=14, why="", **kw):
         text = txt(text)
         bg = theme.COLOR_BG
         if master is not None:
@@ -623,12 +677,21 @@ class RoundedButton(tk.Canvas):
         tmp = tk.Label(self, text=text, font=font)
         tw = tmp.winfo_reqwidth()
         tmp.destroy()
+        # 高度随字体行高算：固定 30 像素在 150% 缩放下会把字切掉一半，
+        # 描边也会跟着挤到画布外面。行高加十二像素上下留白，且不低于 30。
+        self._height = height or max(30, tkfont.Font(font=font).metrics("linespace") + 12)
+        height = self._height
         self._width = width if width else tw + padx * 2
         self.configure(width=self._width, height=height, highlightthickness=0)
 
-        self._r = 7
+        self._r = px(7)
         self._font = font
-        self._shape = _round_rect(self, 1, 1, self._width - 1, height - 1,
+        # 描边按 DPI 变粗，路径必须跟着往里缩，否则 150%/200% 下外半边被画布裁掉，
+        # 看起来就是「边框少了一截」。内缩量 = 描边半宽向上取整。
+        self._edge = max(1, int(round(px(1) / 2.0)) + 1)
+        self._shape = _round_rect(self, self._edge, self._edge,
+                                  self._width - self._edge - 1,
+                                  height - self._edge - 1,
                                   self._r, fill=self._bg, outline="", width=0)
         self._label = self.create_text(self._width // 2, height // 2,
                                        text=text, fill=theme.COLOR_TEXT,
@@ -659,12 +722,20 @@ class RoundedButton(tk.Canvas):
         return {"fill": fill, "hover": hover, "press": press, "fg": fg}
 
     def _render(self):
+        if not alive(self):
+            return
         pal = self._palette()
         if not self._enabled:
-            # 点不动：透明底 + 描边 + 灰字。和「能点的 ghost」也必须分得开
+            # 点不动怎么画，按按钮自己的形态决定，而不是一律套描边：
+            # · 有底色的（主线/次级/还原/破坏）禁用时收成空心框 + 灰字，一眼看出「形状还在、按不动」；
+            # · 工具类 ghost 本来就只有文字，禁用时也只降文字，不加框。
+            # 以前一律加框，结果「能点的导入」没有框、「不能点的清理失效」有框，
+            # 点得动的那一个反倒更像漏了边框的残件。
+            ghost = self.kind == "ghost"
             self.itemconfigure(self._shape, fill=self._bg,
-                               outline=_token(_DISABLED["border"]) or theme.COLOR_BORDER,
-                               width=1)
+                               outline="" if ghost else
+                               (_token(_DISABLED["border"]) or theme.COLOR_BORDER_STRONG),
+                               width=0 if ghost else px(1))
             self.itemconfigure(self._label, fill=_token(_DISABLED["fg"])
                                or theme.COLOR_TEXT_FAINT)
             self.configure(cursor="arrow")
@@ -710,6 +781,8 @@ class RoundedButton(tk.Canvas):
 
     # ---------- 状态 ----------
     def set_text(self, text):
+        if not alive(self):
+            return
         self._text = txt(text)
         self.itemconfigure(self._label, text=self._text)
 
@@ -720,6 +793,8 @@ class RoundedButton(tk.Canvas):
             self._tip = None
 
     def set_enabled(self, on, why=None):
+        if not alive(self):
+            return
         on = bool(on)
         if why is not None:
             self._why = why
@@ -748,6 +823,8 @@ class RoundedButton(tk.Canvas):
 
     def rebuild(self, text, kind=None):
         """整体重绘（切换 kind 时底色与文字全量刷新，宽度不变）。"""
+        if not alive(self):
+            return
         if kind is not None and kind in self.KINDS:
             self.kind = kind
         self._text = txt(text)
@@ -761,6 +838,8 @@ class RoundedButton(tk.Canvas):
         return pal["fill"], pal["hover"], pal["fg"]
 
     def apply_theme(self):
+        if not alive(self):
+            return
         try:
             self._bg = self.master["bg"]
         except Exception:
@@ -785,7 +864,10 @@ class StatusBar(tk.Frame):
                "engine": 240, "stats": 240, "count": 190}
 
     def __init__(self, master):
-        super().__init__(master, bg=theme.COLOR_BAR, height=32)
+        # 高度按状态字体的行高算，不写死 32：状态栏是定高容器，
+        # 固定的像素高度在放大的字号或缩放下会把底下一行字裁掉。
+        _h = max(32, tkfont.Font(family=FONT_FAMILY, size=FONT_SIZE).metrics("linespace") + 12)
+        super().__init__(master, bg=theme.COLOR_BAR, height=_h)
         self.pack_propagate(False)
         self._texts = {}
         self._labels = {}
@@ -831,10 +913,7 @@ class StatusBar(tk.Frame):
             if self._texts.get(key) == text:
                 self._texts[key] = ""
                 self._reflow()
-        try:
-            self.after(delay, _clear)
-        except Exception:
-            pass
+        after_alive(self, delay, _clear)
 
     def apply_theme(self):
         self.configure(bg=theme.COLOR_BAR)
@@ -900,7 +979,7 @@ class StatusBar(tk.Frame):
         try:
             tip = tk.Toplevel(self)
             tip.wm_overrideredirect(True)
-            tip.configure(bg=theme.COLOR_BORDER)
+            tip.configure(bg=theme.COLOR_BORDER_STRONG)
             tk.Label(tip, text=full, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
                      font=(FONT_FAMILY, FONT_SCALE["caption"]), padx=8, pady=4).pack()
             x = lbl.winfo_rootx()
@@ -922,11 +1001,11 @@ class StatusBar(tk.Frame):
 class Card(tk.Frame):
     """白色卡片 + 极淡边框。"""
     def __init__(self, master, **kw):
-        super().__init__(master, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER,
-                         highlightthickness=1, bd=0, **kw)
+        super().__init__(master, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER_STRONG,
+                         highlightthickness=px(1), bd=0, **kw)
 
     def apply_theme(self):
-        self.configure(bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER)
+        self.configure(bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER_STRONG)
 
 
 class Select(tk.Frame):
@@ -941,9 +1020,9 @@ class Select(tk.Frame):
     def __init__(self, master, textvariable=None, values=None, width=10,
                  command=None, bg=None, **kw):
         self._bg = bg or theme.COLOR_BG
-        super().__init__(master, bg=self._bg, highlightthickness=1,
-                         highlightbackground=theme.COLOR_BORDER,
-                         highlightcolor=theme.COLOR_BORDER, bd=0, **kw)
+        super().__init__(master, bg=self._bg, highlightthickness=px(1),
+                         highlightbackground=theme.COLOR_BORDER_STRONG,
+                         highlightcolor=theme.COLOR_BORDER_STRONG, bd=0, **kw)
         self.var = textvariable or tk.StringVar()
         self._values = list(values or [])
         self._command = command
@@ -987,7 +1066,7 @@ class Select(tk.Frame):
     config = configure
 
     def _hover(self, on):
-        color = theme.COLOR_PRIMARY if on else theme.COLOR_BORDER
+        color = theme.COLOR_PRIMARY if on else theme.COLOR_BORDER_STRONG
         self.configure(highlightbackground=color, highlightcolor=color)
 
     def _popup(self, _event=None):
@@ -1020,7 +1099,7 @@ class Select(tk.Frame):
             pass
 
     def apply_theme(self):
-        self.configure(bg=self._bg, highlightbackground=theme.COLOR_BORDER)
+        self.configure(bg=self._bg, highlightbackground=theme.COLOR_BORDER_STRONG)
         for w in (self._value, self._chev):
             w.configure(bg=theme.COLOR_ENTRY_BG)
         self._value.configure(fg=theme.COLOR_TEXT, font=(FONT_FAMILY, FONT_SIZE))

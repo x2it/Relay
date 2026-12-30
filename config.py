@@ -10,7 +10,7 @@ import sys
 
 # 应用基础信息
 APP_NAME = "Relay"
-APP_VERSION = "3.17.12"
+APP_VERSION = "3.17.13"
 
 # ---------- 出品方身份（唯一来源：标题栏、顶栏署名、关于卡、Web 页脚都读这里） ----------
 BRAND_NAME = "知行工作室"
@@ -143,7 +143,8 @@ def _build_themes():
     mapping = {
         "bg": "COLOR_BG", "surface": "COLOR_CARD", "surface_2": "COLOR_HOVER",
         "surface_3": "COLOR_ROW_HOVER",
-        "border": "COLOR_BORDER", "divider": "COLOR_ROW_ALT",
+        "border": "COLOR_BORDER", "border_strong": "COLOR_BORDER_STRONG",
+        "divider": "COLOR_ROW_ALT",
         "text": "COLOR_TEXT", "text_muted": "COLOR_TEXT_MUTED",
         "text_faint": "COLOR_TEXT_FAINT",
         "primary": "COLOR_PRIMARY", "primary_hover": "COLOR_PRIMARY_HOVER",

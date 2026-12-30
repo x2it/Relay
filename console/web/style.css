@@ -92,7 +92,7 @@ code, .mono { font-family: var(--mono); font-size: .93em; }
 /* 定位语：只在大屏出现在品牌名右侧；窄屏让位给导航，宁可不显示也不折行 */
 .brand-line { font-size: 12px; color: var(--text-faint); letter-spacing: .02em; white-space: nowrap; }
 /* 帮助面板：<dialog> 居中浮层，窄屏自动收边 */
-.sheet { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface);
+.sheet { border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--surface);
          color: var(--text); padding: 0; width: min(560px, calc(100vw - 32px));
          max-height: min(78vh, 640px); box-shadow: 0 24px 64px var(--shadow); }
 .sheet::backdrop { background: var(--overlay); opacity: .72; }
@@ -110,7 +110,7 @@ code, .mono { font-family: var(--mono); font-size: .93em; }
 .sheet-body code { font: 12px var(--mono); color: var(--text); }
 .ver {
   margin-left: auto; font-size: 10.5px; color: var(--text-faint);
-  border: 1px solid var(--border); border-radius: var(--r-pill); padding: 1px 7px;
+  border: 1px solid var(--border-strong); border-radius: var(--r-pill); padding: 1px 7px;
 }
 
 .nav { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; }
@@ -141,7 +141,7 @@ code, .mono { font-family: var(--mono); font-size: .93em; }
   border: 1px solid var(--divider); background: var(--surface); border-radius: 9px;
   color: var(--text-muted); transition: var(--dur-fast);
 }
-.icon-btn:hover { color: var(--text); border-color: var(--border); background: var(--surface-2); }
+.icon-btn:hover { color: var(--text); border-color: var(--border-strong); background: var(--surface-2); }
 
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
@@ -163,7 +163,7 @@ code, .mono { font-family: var(--mono); font-size: .93em; }
    分段之后只剩「一组验证」和「一个主按钮」两层，扫一眼就知道该点哪个。 */
 .seg {
   display: inline-flex; align-items: stretch; min-width: 0;
-  border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden;
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm); overflow: hidden;
   background: var(--surface);
 }
 /* 三段选择器压过 tokens.css 里的 .btn.ghost：组内按钮不要各自的底色与圆角，
@@ -219,7 +219,7 @@ code, .mono { font-family: var(--mono); font-size: .93em; }
 
 .input {
   width: 100%; height: var(--size-control); padding: 0 12px; border-radius: 10px;
-  border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+  border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text);
   font-size: 13px; transition: border-color var(--dur-fast);
 }
 .input::placeholder { color: var(--text-faint); }
@@ -307,11 +307,11 @@ select:focus-visible, textarea:focus-visible, .nav-item:focus-visible {
   background: transparent; border: 1px solid var(--divider); color: var(--text-muted);
   transition: var(--dur-fast); white-space: nowrap;
 }
-.chip:hover { color: var(--text); border-color: var(--border); }
+.chip:hover { color: var(--text); border-color: var(--border-strong); }
 .chip.active { background: var(--primary-soft); border-color: color-mix(in srgb, var(--primary) 45%, transparent); color: var(--text); }
 .select {
   height: 32px; padding: 0 10px; border-radius: var(--r-sm);
-  background: var(--surface-2); border: 1px solid var(--border); color: var(--text-muted);
+  background: var(--surface-2); border: 1px solid var(--border-strong); color: var(--text-muted);
 }
 
 .table-wrap { padding: 0; overflow: auto; max-height: calc(100vh - 244px); }
@@ -346,7 +346,7 @@ select:focus-visible, textarea:focus-visible, .nav-item:focus-visible {
 
 input[type="checkbox"] {
   appearance: none; width: 15px; height: 15px; border-radius: 4px;
-  border: 1.5px solid var(--border); background: var(--surface-2);
+  border: 1.5px solid var(--border-strong); background: var(--surface-2);
   display: grid; place-items: center; transition: var(--dur-fast);
 }
 input[type="checkbox"]:checked { background: var(--primary); border-color: var(--primary); }
@@ -359,7 +359,7 @@ input[type="checkbox"]:checked::after {
   position: sticky; bottom: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 10px 12px; border-radius: var(--r-md);
   background: color-mix(in srgb, var(--surface-2) 92%, transparent);
-  border: 1px solid var(--border); box-shadow: 0 18px 40px -24px rgba(0, 0, 0, .9);
+  border: 1px solid var(--border-strong); box-shadow: 0 18px 40px -24px rgba(0, 0, 0, .9);
   backdrop-filter: blur(10px); font-size: 12.5px;
 }
 .grow { flex: 1; }
@@ -409,7 +409,7 @@ input[type="checkbox"]:checked::after {
      宽度撑开，长订阅地址会把整行顶出屏幕右边界（实测多出 1px 溢出）。 */
   flex: 1 1 0; min-width: 0; width: 100%;
   height: 32px; padding: 0 10px; font-size: 12px;
-  background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; color: var(--text-muted);
+  background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 8px; color: var(--text-muted);
   text-overflow: ellipsis;
 }
 .code {
@@ -515,7 +515,7 @@ input[type="checkbox"]:checked::after {
 }
 .toast {
   display: flex; align-items: center; gap: 9px; padding: 10px 14px; font-size: 12.5px;
-  background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 10px;
   box-shadow: 0 20px 40px -28px rgba(0, 0, 0, .9); animation: toastIn var(--dur-base) ease;
   max-width: 380px; pointer-events: auto;
 }
@@ -539,7 +539,7 @@ input[type="checkbox"]:checked::after {
 .dlg {
   width: 100%; max-width: 420px; max-height: min(80dvh, 560px);
   display: flex; flex-direction: column;
-  background: var(--surface); border: 1px solid var(--border);
+  background: var(--surface); border: 1px solid var(--border-strong);
   border-radius: var(--r-xl); box-shadow: 0 32px 64px -24px rgba(0, 0, 0, .7);
   animation: dlgIn var(--dur-base) var(--dur-ease);
   overflow: hidden;
@@ -971,7 +971,7 @@ input[type="checkbox"]:checked::after {
   padding: 10px 0 2px; border-top: 1px solid var(--border); margin-top: 8px; }
 .src-form input {
   flex: 1 1 150px; min-width: 0; height: 32px; padding: 0 10px; font-size: 12.5px;
-  background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 8px;
   color: var(--text); transition: border-color var(--dur-fast);
 }
 .src-form input::placeholder { color: var(--text-faint); }
@@ -1018,7 +1018,7 @@ input[type="checkbox"]:checked::after {
 }
 .gate-card {
   width: 100%; max-width: 400px;
-  background: var(--surface); border: 1px solid var(--border);
+  background: var(--surface); border: 1px solid var(--border-strong);
   border-radius: var(--r-xl); padding: 26px 24px 22px;
   box-shadow: 0 32px 64px -28px rgba(0, 0, 0, .6);
   text-align: center;
@@ -1102,7 +1102,7 @@ input[type="checkbox"]:checked::after {
   .top-actions .seg::-webkit-scrollbar { display: none; }
   .top-actions .seg .btn {
     flex: 0 0 auto; width: auto; padding: 0 14px;
-    height: var(--size-control-touch); border: 1px solid var(--border);
+    height: var(--size-control-touch); border: 1px solid var(--border-strong);
     border-radius: var(--r-sm);
   }
   .top-actions .seg .btn + .btn { border-left: 1px solid var(--border); }

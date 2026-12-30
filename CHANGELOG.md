@@ -4,20 +4,22 @@
 
 每条写四件事：现象、根因、修法、由哪条断言钉住。不写需求来源与处理过程。
 
-## v3.17.12
+## v3.17.13
 
-上一版修的是「点了没反应」，这一版修「看着像被切了一刀」：按钮描边不成形、顶栏底边缺一条、工具条分隔线读起来像断掉的边框。
+上一版按报上来的几处逐个修，这一版改的是那一类问题的成因：描边、线条、裁切、尺寸都交给同一套规则算，并把「窗口关掉后回调还在改控件」的死角收掉。
 
 | 现象 | 根因与修法 | 断言 |
 | --- | --- | --- |
-| 置灰的「删除选中」「清理失效」只剩顶上一条横线加两段短竖线 | `_round_rect` 用四个角点加 `smooth` 抹圆，平滑样条把直边重插值带出画布；只有描边没有填充时（禁用态）就只剩半截线。改为按四分之一圆逐点算轮廓、关掉平滑，圆角半径同时夹到宽高一半以内 | `test_desktop_layout_guards.test_round_rect_draws_a_real_outline` |
-| 顶栏「恢复」只在三边有描边，底边没有 | 顶栏固定 48 像素、底部先压 1 像素分隔线，按钮按 9 + 30 + 9 占 48，正好多 1 像素被裁。改为分隔线先占位、控件装进其上方 bar 由 pack 垂直居中，不再写死上下留白 | `test_desktop_layout_guards.test_topbar_controls_have_a_full_height_band` |
-| 工具条里的 1 像素竖线像某按钮掉了半截边框 | 竖线与按钮描边同色。分组改用留白，不再画线 | `test_desktop_layout_guards.test_toolbar_grouping_uses_space_not_a_hairline` |
+| 浅色主题下输入框、下拉、卡片、树表的边几乎看不见，像是没画 | 结构描边与分隔线共用一个色值，浅色 `#E2E5EA` 对白底只有 1.26 对比度，1 像素线在截图里等于不存在。令牌新增 `border_strong`（暗 `#3A424E` / 浅 `#C4CBD5`），控件边界一律用它，分隔线仍用原来那档 | `test_desktop_layout_guards.test_edge_token_is_visible_on_both_themes`、`test_control_outlines_use_the_strong_border` |
+| 置灰按钮的框在 150% / 200% 缩放下只看得见半边 | 高度按行高算了，圆角半径、描边粗细、1 像素分隔线仍是写死的像素，缩放后描边被画布边裁掉一半。新增 `px()` 按 `tk scaling` 换算，圆角路径按描边半宽内缩 | `test_pixel_geometry_scales_with_dpi` |
+| 能点的「导入」没有框，不能点的「清理失效」反而有框，读起来像漏了边框 | 禁用态一律套描边，工具类按钮常态却是纯文字。改为按形态分档：有底色的禁用时收成空心框，工具类只降文字 | `test_disabled_style_follows_the_button_shape` |
+| 关掉诊断窗后弹出「界面操作出错 · invalid command name ...!roundedbutton2」 | 后台线程收尾与每 80 毫秒一次的取结果定时器仍在 `configure` 已被销毁的画布。新增 `alive()` / `after_alive()`，诊断取结果、收尾、对话框刷新全部改走它们；自绘按钮的状态方法与状态栏定时清理加同一道判断；Tk 异常钩子对「控件已销毁」类 `TclError` 不再当成失败上报 | `test_late_ui_callbacks_survive_a_closed_dialog`、`test_destroyed_widget_races_are_not_reported_as_errors` |
 
-## v3.17.11（索引）
+## v3.17.12 / v3.17.11（索引）
 
 | 版本 | 内容 | 断言 |
 | --- | --- | --- |
+| v3.17.12 | 圆角改按四分之一圆逐点成边并关掉平滑样条（禁用态描边不再只剩顶上一线）；顶栏先扣分隔线再装控件（底边不被切）；工具条分组改用留白 | `test_desktop_layout_guards.py` |
 | v3.17.11 | 卡面只报判定站点，其余站点证据移入长按；修掉节点探测超时被当成停止而连锁取消整个作用域、主机名解析无时限导致一轮验证永不结束、进度按 await 顺序上报停在 0/N 三处「点了没反应」 | `test_android_memory.py` |
 
 ## v3.17.10

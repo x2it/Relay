@@ -42,7 +42,7 @@
   },
   "disabled": {
     "note": "点不动：透明底 + 1px 描边 + 弱化文字，悬停给出原因",
-    "border": "border",
+    "border": "border_strong",
     "fg": "text_faint"
   },
   "android": {

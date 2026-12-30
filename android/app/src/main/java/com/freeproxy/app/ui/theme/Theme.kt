@@ -25,7 +25,7 @@ val Surface4   = RelaySurface3Dark
 val OnSurface  = RelayTextDark
 val OnSurfaceDim  = RelayTextMutedDark
 val OnSurfaceMute = RelayTextFaintDark
-val Outline    = RelayBorderDark
+val Outline    = RelayBorderStrongDark
 val Divider    = RelayDividerDark
 
 // 语义色：同样低饱和、克制
@@ -46,8 +46,8 @@ private val LightScheme = lightColorScheme(
     onSurface = RelayTextLight,
     surfaceVariant = RelaySurface2Light,
     onSurfaceVariant = RelayTextMutedLight,
-    outline = RelayBorderLight,
-    outlineVariant = RelayDividerLight,
+    outline = RelayBorderStrongLight,
+    outlineVariant = RelayBorderLight,
     error = RelayDangerLight,
     onError = Color.White,
 )
@@ -62,7 +62,8 @@ private val DarkScheme = darkColorScheme(
     onSurface = RelayTextDark,
     surfaceVariant = RelaySurface2Dark,
     onSurfaceVariant = RelayTextMutedDark,
-    outline = RelayBorderDark,
+    outline = RelayBorderStrongDark,
+    outlineVariant = RelayBorderDark,
     error = RelayDangerDark,
 )
 

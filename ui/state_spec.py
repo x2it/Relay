@@ -46,4 +46,4 @@ KINDS = {
     }
 }
 
-DISABLED = {"border": "border", "fg": "text_faint", "note": "点不动：透明底 + 1px 描边 + 弱化文字，悬停给出原因"}
+DISABLED = {"border": "border_strong", "fg": "text_faint", "note": "点不动：透明底 + 1px 描边 + 弱化文字，悬停给出原因"}

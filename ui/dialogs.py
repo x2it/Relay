@@ -11,7 +11,7 @@ from core import detection as DETECTION
 from core import fetcher
 from core import store as core_store
 from ui.style import (RoundedButton, RelayEntry, DialogTitle, Select,
-                      bind_selection_tools)
+                      bind_selection_tools, after_alive, px)
 from ui import theme_service
 
 NL = chr(10)
@@ -327,8 +327,8 @@ class SourcesDialog(tk.Toplevel):
             anchor="w", pady=(0, 12))
 
         cols = ("idx", "enabled", "name", "url", "parser", "proto", "status", "count")
-        tree_wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER,
-                             highlightthickness=1)
+        tree_wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER_STRONG,
+                             highlightthickness=px(1))
         tree_wrap.pack(fill="both", expand=True)
         tree = ttk.Treeview(tree_wrap, columns=cols, show="headings", height=14)
         for c, h, w, a in [
@@ -566,7 +566,7 @@ class SourcesDialog(tk.Toplevel):
                 self._render()
                 self.status_lbl.configure(text=line)
 
-            self.after(0, done)
+            after_alive(self, 0, done)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -659,8 +659,8 @@ class EditSourceDialog(tk.Toplevel):
         self.e_timeout.grid(row=4, column=1, sticky="w", pady=6)
 
         row("镜像(每行一个)", 5)
-        mir_wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER,
-                            highlightthickness=1)
+        mir_wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER_STRONG,
+                            highlightthickness=px(1))
         mir_wrap.grid(row=5, column=1, sticky="ew", pady=6)
         self.txt_mirrors = tk.Text(mir_wrap, height=4, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
                                    font=(FONT_FAMILY, FONT_SIZE), relief="flat",
@@ -749,8 +749,8 @@ class RulesDialog(tk.Toplevel):
     def _build_list(self, parent, title, items, key):
         tk.Label(parent, text=title, bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
                  font=(FONT_FAMILY, FONT_SIZE, "bold")).pack(anchor="w", pady=(0, 6))
-        wrap = tk.Frame(parent, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER,
-                        highlightthickness=1)
+        wrap = tk.Frame(parent, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER_STRONG,
+                        highlightthickness=px(1))
         wrap.pack(fill="both", expand=True)
         tree = ttk.Treeview(wrap, columns=("d",), show="headings", height=12)
         tree.heading("d", text="域名")
@@ -896,8 +896,8 @@ class SubscriptionsDialog(tk.Toplevel):
                     "每一行是一条自备订阅 · 停用后不参与刷新与选路 · 地址脱敏显示").pack(
             anchor="w", pady=(0, 12))
 
-        tree_wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER,
-                             highlightthickness=1)
+        tree_wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER_STRONG,
+                             highlightthickness=px(1))
         tree_wrap.pack(fill="both", expand=True)
         tree = ttk.Treeview(tree_wrap, columns=self.COLS, show="headings", height=12)
         for c, h, w, a in [
@@ -1069,10 +1069,7 @@ class SubscriptionsDialog(tk.Toplevel):
                 results, merged = self._pull(ids or None)
             except Exception as exc:                       # 不假装成功
                 results, merged = [(None, f"{type(exc).__name__}: {exc}")], None
-            try:
-                self.after(0, lambda: self._after_pull(results, merged))
-            except Exception:
-                pass
+            after_alive(self, 0, lambda: self._after_pull(results, merged))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1143,7 +1140,7 @@ class ShareDialog(tk.Toplevel):
                           command=lambda v=var: self._copy(v.get())).pack(side="right", padx=(6, 0))
             self.url_vars[tid] = var
 
-        tk.Frame(body, height=1, bg=theme.COLOR_BORDER).pack(fill="x", pady=(14, 10))
+        tk.Frame(body, height=px(1), bg=theme.COLOR_BORDER).pack(fill="x", pady=(14, 10))
 
         # 二维码：手机与电脑同一 Wi-Fi 时，扫一下就把订阅带过去，不用手输一长串地址。
         # 只在「已开启 + 用局域网地址」时才出图：地址不可达时出一个扫不动的码，
@@ -1164,7 +1161,7 @@ class ShareDialog(tk.Toplevel):
         self.lbl_qr.pack(anchor="w", pady=(4, 0))
         self._qr_photo = None
 
-        tk.Frame(body, height=1, bg=theme.COLOR_BORDER).pack(fill="x", pady=(14, 10))
+        tk.Frame(body, height=px(1), bg=theme.COLOR_BORDER).pack(fill="x", pady=(14, 10))
 
         self.lbl_stats = tk.Label(body, text="", bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_FAINT,
                                   font=(FONT_FAMILY, FONT_SIZE - 1), justify="left",
@@ -1303,8 +1300,8 @@ class SubscriptionDialog(tk.Toplevel):
         tk.Label(body, text="订阅地址（每行一个，也可直接把内容一起粘进来）",
                  bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(anchor="w", pady=(0, 6))
-        url_wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER,
-                            highlightthickness=1)
+        url_wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER_STRONG,
+                            highlightthickness=px(1))
         url_wrap.pack(fill="x")
         self.txt_urls = tk.Text(url_wrap, height=4, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
                                 font=(FONT_FAMILY, FONT_SIZE), relief="flat",
@@ -1314,8 +1311,8 @@ class SubscriptionDialog(tk.Toplevel):
         tk.Label(body, text="或直接粘贴分享链接 / Base64 订阅内容 / 配置文件正文",
                  bg=theme.COLOR_BG, fg=theme.COLOR_TEXT_MUTED,
                  font=(FONT_FAMILY, FONT_SIZE)).pack(anchor="w", pady=(14, 6))
-        text_wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER,
-                             highlightthickness=1)
+        text_wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER_STRONG,
+                             highlightthickness=px(1))
         text_wrap.pack(fill="both", expand=True)
         self.txt_nodes = tk.Text(text_wrap, height=8, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
                                  font=(FONT_FAMILY, FONT_SIZE), relief="flat",
@@ -1382,8 +1379,8 @@ class ShortcutDialog(tk.Toplevel):
                     f"{core_shortcuts.MAX_SITES} 条").pack(anchor="w", pady=(0, 12))
 
         cols = ("idx", "label", "url")
-        wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER,
-                        highlightthickness=1)
+        wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER_STRONG,
+                        highlightthickness=px(1))
         wrap.pack(fill="both", expand=True)
         tree = ttk.Treeview(wrap, columns=cols, show="headings", height=7, selectmode="browse")
         for c, h, w, a in (("idx", "#", 40, "center"),
@@ -1612,8 +1609,8 @@ class HelpDialog(tk.Toplevel):
                     "本地代理是怎么回事 · 三步上手 · 常见问题自检").pack(anchor="w", pady=(0, 10))
 
         # 内容区：终端风格只读文本，可滚动
-        wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightthickness=1,
-                        highlightbackground=theme.COLOR_BORDER)
+        wrap = tk.Frame(body, bg=theme.COLOR_CARD, highlightthickness=px(1),
+                        highlightbackground=theme.COLOR_BORDER_STRONG)
         wrap.pack(fill="both", expand=True)
         txt = tk.Text(wrap, bg=theme.COLOR_CARD, fg=theme.COLOR_TEXT,
                       font=(FONT_FAMILY, FONT_SIZE), wrap="word",
@@ -1710,8 +1707,8 @@ class KeymapDialog(tk.Toplevel):
                     "点「改键」再按一次组合键；单个字母或数字必须带 Ctrl / Alt / Shift").pack(
             anchor="w", pady=(0, 12))
 
-        grid = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER,
-                        highlightthickness=1)
+        grid = tk.Frame(body, bg=theme.COLOR_CARD, highlightbackground=theme.COLOR_BORDER_STRONG,
+                        highlightthickness=px(1))
         grid.pack(fill="both", expand=True)
         for i, sc in enumerate(KM.DEFAULTS):
             row = tk.Frame(grid, bg=theme.COLOR_CARD)
