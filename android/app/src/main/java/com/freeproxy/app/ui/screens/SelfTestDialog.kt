@@ -55,7 +55,7 @@ fun SelfTestDialog(onDismiss: () -> Unit) {
             items = emptyList(),
             passed = false,
             conclusion = "自检超时",
-            advice = "探测超过 90 秒未完成。可先在节点页执行「分批探测」，再回来重试。",
+            advice = "探测超过 90 秒未完成。可先在节点页执行「验证待测」，再回来重试。",
         )
         running = false
     }

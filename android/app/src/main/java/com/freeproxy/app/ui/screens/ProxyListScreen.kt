@@ -165,7 +165,6 @@ fun ProxyListScreen(
     onToggleCountry: (String) -> Unit,
     onSetCountries: (List<String>) -> Unit,
     onResetFilters: () -> Unit,
-    onSmartScan: () -> Unit,
     onFindReady: () -> Unit,
     onCancelScan: () -> Unit,
     onLoadMore: () -> Unit,
@@ -327,38 +326,34 @@ fun ProxyListScreen(
                         expanded = menuOpen,
                         onDismiss = { menuOpen = false },
                         groups = listOf(
-                            // 按「拿到节点 → 判断能不能用 → 量它有多快 → 收拾 → 进出」分五组。
-                            // 以前七个动作挤在一个「抓取与验证」里，找「重测当前列表」要逐行读，
-                            // 分组标题就是给眼睛的落脚点。
-                            TerminalGroup("抓取", listOf(
-                                TAction("一键找可用", "按够用标准逐个试，够数即停") { menuOpen = false; onFindReady() },
-                                TAction("抓取公开节点", "按设置的源数 / 单源上限 / 总量抓") { menuOpen = false; onDiscover() },
-                                TAction("分批探测", "低延迟优先，边测边出结果") { menuOpen = false; onSmartScan() },
-                            )),
-                            TerminalGroup("验证", listOf(
-                                TAction("验证待测", "只测没测过、超期或已不达标的") { menuOpen = false; onTestPending() },
-                                TAction("重测当前列表", "筛选命中的全部重测，无视间隔") { menuOpen = false; onTestFiltered() },
-                                TAction("重验失败", "只重验验过但不可用的") { menuOpen = false; onTestFailed() },
-                                TAction("全部重测", "库内全部，无视筛选与间隔") { menuOpen = false; onTestCurrent() },
-                            )),
-                            TerminalGroup("测量", listOf(
-                                TAction("批量测速", "只补速度，不改可用判定") { menuOpen = false; onTestAll() },
-                                TAction("链路自检", "体检本机到内核这一段") { menuOpen = false; onSelfTest() },
-                            )),
-                            TerminalGroup("清理", listOf(
-                                TAction("清理失效", "删失败达 ${state.failLimit} 次的，未达上限的留着") { menuOpen = false; onClearBad() },
-                                TAction("合并重复", "同协议同主机同端口留一条") { menuOpen = false; onDeleteDupes() },
-                            )),
-                            TerminalGroup("导入导出", listOf(
-                                // 订阅导入放在最前：这是自备节点最常用的入口
-                                TAction("订阅导入", "粘贴地址或内容，导一次") { menuOpen = false; onImportSubscription() },
-                                TAction("从文件导入", "Clash / sing-box / 链接") { menuOpen = false; onImport() },
-                                TAction("导出 JSON", "含节点配置，可再导入") { menuOpen = false; onExportJson() },
-                                TAction("导出 TXT", "只导分享链接") { menuOpen = false; onExportTxt() },
-                            )),
-                            TerminalGroup("危险操作", listOf(
-                                TAction("清空全部", "连库一起清，不可恢复") { menuOpen = false; showClearConfirm = true },
-                            )),
+                            // 按生命周期分组：拿到节点 → 验能不能用 → 量速度 → 收拾库 → 导出，
+                            // 危险操作单独成组。一键找可用已在顶栏常驻，菜单不再重复放。
+                            TerminalGroup("获取", listOf(
+                        TAction("抓取公开节点", "按设置的源数 / 单源上限 / 总量抓") { menuOpen = false; onDiscover() },
+                        TAction("订阅导入", "粘贴地址或内容，导一次") { menuOpen = false; onImportSubscription() },
+                        TAction("从文件导入", "Clash / sing-box / 链接") { menuOpen = false; onImport() },
+                    )),
+                    TerminalGroup("验证", listOf(
+                        TAction("验证待测", "只测没测过、超期或已不达标的") { menuOpen = false; onTestPending() },
+                        TAction("重测当前列表", "筛选命中的全部重测，无视间隔") { menuOpen = false; onTestFiltered() },
+                        TAction("重验失败", "只重验验过但不可用的") { menuOpen = false; onTestFailed() },
+                        TAction("全部重测", "库内全部，无视筛选与间隔") { menuOpen = false; onTestCurrent() },
+                    )),
+                    TerminalGroup("测量", listOf(
+                        TAction("批量测速", "补测延迟与下载速度，不改站点可达标记") { menuOpen = false; onTestAll() },
+                        TAction("链路自检", "逐级探测节点，验出口能否真打开站点") { menuOpen = false; onSelfTest() },
+                    )),
+                    TerminalGroup("清理", listOf(
+                        TAction("清理失效", "删失败达 ${state.failLimit} 次的，未达上限的留着") { menuOpen = false; onClearBad() },
+                        TAction("合并重复", "同协议同主机同端口留一条") { menuOpen = false; onDeleteDupes() },
+                    )),
+                    TerminalGroup("导出", listOf(
+                        TAction("导出 JSON", "仅可用节点 · 含配置，可再导入") { menuOpen = false; onExportJson() },
+                        TAction("导出 TXT", "仅可用节点 · 只导分享链接") { menuOpen = false; onExportTxt() },
+                    )),
+                    TerminalGroup("危险操作", listOf(
+                        TAction("清空全部", "连库一起清，不可恢复") { menuOpen = false; showClearConfirm = true },
+                    )),
                         ),
                     )
                 },

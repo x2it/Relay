@@ -426,7 +426,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         val kept = repo.count()
         progressText.value = getStr(com.freeproxy.app.R.string.msg_fetch_done, kept) +
             if (trimmed > 0) " · 已去重清理 $trimmed 条" else ""
-        // 抓取完成即自动进入首轮分批探测，用户无需再手动点一次
+        // 抓取完成即自动进入首轮探测，用户无需再手动点一次
         runScan()
     }
 
@@ -475,7 +475,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ========================================================================
-    // 分批探测：Screen → Probe → Publish（与桌面 core/batch_probe.py 同口径）
+    // 批量探测：Screen → Probe → Publish（与桌面 core/batch_probe.py 同口径）
     // 每轮上限 240 条，首可用即发布；不再一次性把数万条塞进队列跑数小时。
     // ========================================================================
     companion object {
@@ -558,8 +558,6 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                 .thenByDescending { it.createdAt }
         )
     }
-
-    fun smartScan() = launchTask("分批探测") { runScan() }
 
     // ========================================================================
     // 一键找可用：目标站点 + 够用标准，达标即停（不为找代理而找代理）
@@ -735,7 +733,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
         progressText.value = buildString {
             append("本轮完成 · 验证 $total 条，可用 ${scanAlive.value} 条")
             if (bad > 0) append(" · 连续失败达 $maxFail 次 $bad 条，可在「清理失效」里删")
-            if (scanHasMore.value) append(" · 可再次点击「分批探测」继续")
+            if (scanHasMore.value) append(" · 可再次点击「验证待测」继续")
         }
         scanStage.value = "完成"
     }
@@ -854,7 +852,7 @@ class ProxyListViewModel(app: Application) : AndroidViewModel(app) {
                                 p, levels, timeout,
                                 targetUrl = bar.targetUrl, targetKey = bar.targetKey,
                             )
-                            // 与分批探测同口径：隧道通的节点顺手补跑 L4，
+                            // 与批量探测同口径：隧道通的节点顺手补跑 L4，
                             // 让 GitHub / Facebook 的能力位也随这次验证更新，
                             // 而不是只有 Google 一列有数据、站点筛选形同虚设。
                             if (r.ok && r.okL3 && ValLevel.L4_SITES !in levels) {

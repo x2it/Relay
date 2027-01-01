@@ -45,7 +45,7 @@ def test_action_sheet_rows_use_the_same_stacked_layout():
 
 def test_menu_groups_follow_the_workflow():
     s = _src()
-    for title in ("抓取", "验证", "测量", "清理", "导入导出", "危险操作"):
+    for title in ("获取", "验证", "测量", "清理", "导出", "危险操作"):
         assert f'TerminalGroup("{title}"' in s, f"缺少分组「{title}」"
     # 一组最多四个动作，再多眼睛就没有落脚点
     for block in re.finditer(r'TerminalGroup\("([^"]+)", listOf\((.*?)\n\s*\)\),', s, re.S):

@@ -341,7 +341,6 @@ class MainActivity : ComponentActivity() {
                                 onToggleCountry = { code -> listVm.toggleCountry(code) },
                                 onSetCountries = { codes -> listVm.setCountriesFrom(codes) },
                                 onResetFilters = { listVm.resetFilters() },
-                                onSmartScan = { listVm.smartScan() },
                                 onFindReady = { listVm.findReady() },
                                 onCancelScan = { listVm.cancelScan() },
                                 onLoadMore = { listVm.loadMore() },
