@@ -525,13 +525,13 @@ async function loadNodes(reset = false) {
   syncFilteredButton();
 }
 
-/* 「重测筛选」只在真的收窄了范围时可点：没有筛选时它和「重测全部」是同一件事，
+/* 「重测当前列表」只在真的收窄了范围时可点：没有筛选时它和「全部重测」是同一件事，
    让用户点下去再被拒绝，是把无解的状态摆出来。 */
 function syncFilteredButton() {
   const b = $('#btnFiltered');
   if (!b) return;
   const f = state.filters;
-  const has = ['q', 'alive', 'proto', 'https', 'cert'].some(k => String(f[k] || '').trim());
+  const has = ['q', 'alive', 'proto', 'https', 'cert', 'country'].some(k => String(f[k] || '').trim());
   b.disabled = !has;
   b.title = has
     ? `只重测当前筛选命中的 ${state.nodes.total} 个节点，无视新鲜度`
@@ -1172,7 +1172,7 @@ function bind() {
           const qs = await api('/ui/api/v1/quickscan', { method: 'POST', body: {} });
           toast(qs.label + '：' + qs.advice, qs.verdict === 'ok' ? 'ok' : 'bad');
           if (qs.verdict === 'ok' || qs.verdict === 'http_only') {
-            await api('/ui/api/nodes/check', { method: 'POST', body: { scope: 'untested' } });
+            await api('/ui/api/nodes/check', { method: 'POST', body: { scope: 'pending' } });
             toast('抽样试测通过，开始验证待测节点', 'ok');
             pollTasks();
           }
@@ -1195,25 +1195,25 @@ function bind() {
   };
   $('#btnCheck').onclick = async () => {
     try {
-      await api('/ui/api/nodes/check', { method: 'POST', body: { scope: 'untested' } });
+      await api('/ui/api/nodes/check', { method: 'POST', body: { scope: 'pending' } });
       toast('已提交验证', 'ok');
       pollTasks();
     } catch (e) { toast(e.message, 'bad'); }
   };
-  // 重测筛选：只测当前筛选命中的这一批。
+  // 重测当前列表：只测当前筛选命中的这一批。
   // 以前没有这个入口，筛选后想复测只能点「全部重测」，等于把范围放大回全池。
   const bf = $('#btnFiltered');
   if (bf) bf.onclick = async () => {
     const f = state.filters;
-    const has = ['q', 'alive', 'proto', 'https', 'cert'].some(k => String(f[k] || '').trim());
+    const has = ['q', 'alive', 'proto', 'https', 'cert', 'country'].some(k => String(f[k] || '').trim());
     if (!has) { toast('当前没有筛选条件，用「全部重测」更直白', 'bad'); return; }
     bf.disabled = true;
     try {
       const r = await api('/ui/api/nodes/check', {
         method: 'POST',
-        body: { scope: 'filtered', filters: { q: f.q, alive: f.alive, proto: f.proto, https: f.https, cert: f.cert } },
+        body: { scope: 'filtered', filters: { q: f.q, alive: f.alive, proto: f.proto, https: f.https, cert: f.cert, country: f.country } },
       });
-      toast(`已提交重测筛选 ${r.targets || 0} 个`, 'ok');
+      toast(`已提交重测当前列表 ${r.targets || 0} 个`, 'ok');
       pollTasks();
     } catch (e) { toast(e.message, 'bad'); }
     finally { bf.disabled = false; }

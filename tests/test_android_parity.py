@@ -65,15 +65,15 @@ def test_verification_scopes_are_named_the_same_on_every_surface():
     assert "ALIVE_TTL_MS" in vm and "lastChecked" in vm
 
     main_win = (ROOT / "ui/main_window.py").read_text(encoding="utf-8")
-    for label in ("重测筛选", "重验失败"):
+    for label in ("重测当前列表", "重验失败"):
         assert label in main_win, f"桌面按钮缺「{label}」"
     assert "SCOPE_FILTERED" in main_win and "SCOPE_FAILED" in main_win
 
     probe = (ROOT / "console/plugins/probe.py").read_text(encoding="utf-8")
     assert 'scope == "filtered"' in probe, "网页接口没有按筛选重测的分支"
-    assert "core.nodefilter" in probe, "重测筛选必须与节点表用同一份筛选实现"
+    assert "core.nodefilter" in probe, "重测当前列表必须与节点表用同一份筛选实现"
     web = (ROOT / "console/web/index.html").read_text(encoding="utf-8")
-    assert "重测筛选" in web and "重验失败" in web
+    assert "重测当前列表" in web and "重验失败" in web
 
 
 def test_clear_bad_uses_the_failure_limit_from_settings():

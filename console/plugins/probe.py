@@ -64,12 +64,12 @@ def apply(ctx, config):
         elif scope == "alive":
             targets = [p for p in nodes if p.get("alive")]
         elif scope == "filtered":
-            # 「重测筛选」：只测当前筛选命中的那一批，判据与节点表同一份实现
+            # 「重测当前列表」：只测当前筛选命中的那一批，判据与节点表同一份实现
             from core.nodefilter import active, filter_items
             f = data.get("filters") or {}
             if not active(f):
                 return json_res({"error": "no_filter",
-                                 "detail": "当前没有筛选条件，重测筛选等同于全部重测，请用「全部重测」"},
+                                 "detail": "当前没有筛选条件，重测当前列表等同于全部重测，请用「全部重测」"},
                                 400)
             targets = filter_items(nodes, f.get("q", ""), f.get("proto", ""),
                                    f.get("alive", ""), f.get("https", ""),

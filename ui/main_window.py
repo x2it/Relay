@@ -671,7 +671,7 @@ class MainWindow:
         self.btn_recheck.pack(side="left", padx=(0, 6))
         # 两个补口：筛选后只想重测眼前这一批；首验失败后节点可能早就好了却没入口捞回。
         # 做得成才显示为可点，做不成（没筛选 / 没有失败节点）就置灰并说明原因。
-        self.btn_refilter = RoundedButton(self._check_group, "重测筛选",
+        self.btn_refilter = RoundedButton(self._check_group, "重测当前列表",
                                           command=self._on_recheck_filtered, kind="ghost")
         self.btn_refilter.pack(side="left", padx=(0, 6))
         self.btn_refail = RoundedButton(self._check_group, "重验失败",
@@ -1884,7 +1884,7 @@ class MainWindow:
             btn.set_enabled(ok and not busy, why=why if not ok else "正在跑别的任务")
 
     def _aux_check_availability(self):
-        """「重测筛选」「重验失败」此刻有没有活干：没活干就置灰并给原因。"""
+        """「重测当前列表」「重验失败」此刻有没有活干：没活干就置灰并给原因。"""
         out = []
         try:
             shown = len(self._filter())
@@ -1905,7 +1905,7 @@ class MainWindow:
         """重测当前列表：只测筛选命中的这一批，无视新鲜度。"""
         rows = self._filter()
         if len(rows) == len(self.proxies) or not rows:
-            self.prog_lbl.configure(text="先在筛选栏里收窄范围，再点「重测筛选」")
+            self.prog_lbl.configure(text="先在筛选栏里收窄范围，再点「重测当前列表」")
             return
         targets, label = DETECTION.plan([p for _i, p in rows], self.settings,
                                         scope=DETECTION.SCOPE_FILTERED)
