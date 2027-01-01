@@ -4,6 +4,16 @@
 
 每条写四件事：现象、根因、修法、由哪条断言钉住。不写需求来源与处理过程。
 
+## v3.17.15
+
+上一版收的是系统级开关，这一版收节点菜单与验证范围两类动作：先在 Android 端合并重复分组与重复探测入口，再把四端对同一范围的叫法统一到同一份标签。
+
+| 现象 | 根因与修法 | 断言 |
+| --- | --- | --- |
+| 「一键找可用」在菜单和顶栏各放一份；「分批探测」与「验证待测」跑的是同一批待测节点 | 菜单移除重复入口（顶栏已有常驻）；两档探测合并为「验证待测」，清掉无调用的 `smartScan()` 死代码；分组改为 获取 / 验证 / 测量 / 清理 / 导出 / 危险操作 | `test_menu_groups_follow_the_workflow` |
+| 链路自检、批量测速、导出 JSON/TXT 的说明与真实实现不符 | 三条说明按真实口径改写：链路自检走出口自检，批量测速随验证一并完成，导出只含可用节点 | `test_menu_groups_follow_the_workflow` |
+| 同一筛选范围四端叫法不一，Web 传未枚举的 `untested`，重测又漏传国家筛选 | filtered 统一为「重测当前列表」，scope 对齐 `pending`；Web 重测当前列表补齐 `country` 字段，与 `core/nodefilter` 共用同一份筛选；能力矩阵据实登记 | `test_verification_scopes_are_named_the_same_on_every_surface` |
+
 ## v3.17.14
 
 上一版把界面上的描边与裁切收了口，这一版收的是「系统级开关」这一类：全局唤回键、开机自启、任务栏可见性原来散落在代码与帮助文案里，现在收进「配置 · 启动与键盘」，每项都现场执行并读回。
@@ -33,33 +43,13 @@
 | v3.17.12 | 圆角改按四分之一圆逐点成边并关掉平滑样条（禁用态描边不再只剩顶上一线）；顶栏先扣分隔线再装控件（底边不被切）；工具条分组改用留白 | `test_desktop_layout_guards.py` |
 | v3.17.11 | 卡面只报判定站点，其余站点证据移入长按；修掉节点探测超时被当成停止而连锁取消整个作用域、主机名解析无时限导致一轮验证永不结束、进度按 await 顺序上报停在 0/N 三处「点了没反应」 | `test_android_memory.py` |
 
-## v3.17.10
+## v3.17.10（索引）
 
-上一版把「同时探测的节点」的上限从 24 放开到 64，这一版把它真正调到 39 这种具体数目时该有的手感补齐，并把桌面端的同一件事接进设置。
-
-### 24 调到 39 要点十五下
-
-**现象**：上限放开后，一格一格的加减让「按库内条数一次测完」变成点十几次。
-
-**修法**：加减按钮改成轻点一步、按住每 90ms 一步。数值从 `rememberUpdatedState` 读最新值，避免闭包捕获旧值后「按了数字不动」。并说明上限 64 来自内核可同时挂载的节点数，候选少于设定值时按候选数探测。
-
-**断言**：`test_android_memory.test_stepper_reads_latest_value_and_supports_hold`。
-
-### 桌面端没有这个数，且暗里写死
-
-**现象**：安卓能调「同时探测的节点」，桌面端界面上没有入口，`core/ready` 里却写死 16 与 32 两个上限，谁也不知道自己实际按几路在探测。
-
-**修法**：桌面「验证与选路」补同名字段，范围 1 到 `core/ready.MAX_PROBE_WORKERS`（64，与安卓同数）；`find_ready` 与自动换出口都从设置读，不再写死。设置项 `probe_workers` 进默认表。
-
-**断言**：`test_pref_ranges.test_probe_concurrency_is_one_number_on_both_ends`、`test_call_sites_pass_the_setting_not_a_literal`。
-
-### 回退值两套数
-
-**现象**：设置里延迟上限显示 3000，读不到设置时的回退值却写成 1500；检测超时界面默认 8000，回退写成 5000。设置读得慢一点，判定口径就换了。
-
-**修法**：ViewModel 的回退值全部改引 `PrefRange` 的默认常量，一处定义。
-
-**断言**：`test_pref_ranges.test_android_fallbacks_match_the_same_defaults`。
+| 条目 | 现象与修法 | 断言 |
+|---|---|---|
+| 加减步长按十几次 | 上限放开后一格一格加减太慢；加减按钮轻点一步、按住每 90ms 一步，数值从 `rememberUpdatedState` 读最新值；上限 64 来自内核可挂载节点数，候选不足按候选探测 | `test_android_memory.test_stepper_reads_latest_value_and_supports_hold` |
+| 桌面缺并发数且写死 | 桌面「验证与选路」补同名字段，范围 1 到 `MAX_PROBE_WORKERS`（64）；`find_ready` 与自动换出口从设置读，`probe_workers` 进默认表 | `test_pref_ranges.test_probe_concurrency_is_one_number_on_both_ends`、`test_call_sites_pass_the_setting_not_a_literal` |
+| 回退值两套数 | 延迟上限、检测超时界面初值与读不到设置时的回退值不一致；ViewModel 回退值全部改引 `PrefRange` 默认常量，一处定义 | `test_pref_ranges.test_android_fallbacks_match_the_same_defaults` |
 
 ## v3.17.9（索引）
 
